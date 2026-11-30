@@ -1003,7 +1003,7 @@ describe("email HTML security", () => {
     );
 
     expect(document).toContain("background-color: #b0b0b0 !important");
-    expect(document).toContain("color: #3b3b3b !important");
+    expect(document).toContain("color: #3c3c3c !important");
     expect(document).toContain("<span>Child text</span>");
   });
 
