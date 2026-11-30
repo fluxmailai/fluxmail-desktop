@@ -86,6 +86,34 @@ const MAX_THREAD_PREFETCH = 10;
 const THREAD_PREFETCH_CONCURRENCY = 2;
 const MAX_THREAD_LOAD_ATTEMPTS = 3;
 const SEND_AS_CACHE_MS = 10 * 60_000;
+/**
+ * The recent-Sent sync reads Sent pages of this size, newest first, until a page holds only
+ * cached messages. A poll usually needs one page. After a long gap it reads at most the page
+ * limit per sync and continues from there on later syncs, down to the depth limit. Mail sent
+ * elsewhere below that depth joins its conversation once a Sent or All Mail listing reaches it.
+ */
+const RECENT_SENT_PAGE_SIZE = 25;
+const RECENT_SENT_MAX_PAGES = 8;
+const RECENT_SENT_MAX_DEPTH = 20;
+/** Gaps each account remembers, newest last. A gap whose page keeps failing is dropped. */
+const RECENT_SENT_MAX_GAPS = 3;
+const RECENT_SENT_MAX_GAP_FAILURES = 3;
+
+/** Where a recent-Sent sync stopped before it reached mail the cache already had. */
+interface SentGap {
+  pageToken: string;
+  depth: number;
+  failures: number;
+}
+
+/** Whether a Sent read reached cached mail, and if not, where to continue. */
+type SentReadResult = { caughtUp: true } | { caughtUp: false; next?: SentGap; failed: boolean };
+
+/** Counts consecutive failures at the same Sent position. Progress or success resets it. */
+function sentGapFailures(gap: SentGap, next: SentGap, failed: boolean): number {
+  if (!failed) return 0;
+  return next.pageToken === gap.pageToken ? gap.failures + 1 : 1;
+}
 
 export class FluxmailRuntime {
   private context!: AppContext;
@@ -105,6 +133,8 @@ export class FluxmailRuntime {
   /** Counts provider syncs that list requests started, keyed like background refreshes. */
   private readonly viewSyncs = new Map<string, number>();
   private readonly committedViewRefreshes = new Map<string, number>();
+  /** Where each account's recent-Sent syncs stopped before they reached cached mail. */
+  private readonly recentSentGaps = new Map<string, SentGap[]>();
   private readonly scheduledCacheTimers = new Map<string, ScheduledCacheTimer>();
   private readonly undoScheduleIds = new Set<string>();
   private readonly providerMutationQueues = new Map<string, Promise<void>>();
@@ -1626,27 +1656,27 @@ export class FluxmailRuntime {
       this.reconcileCachedAccounts(this.accounts());
       await this.folders(true);
       const inboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
-      const draftInput: ThreadListInput = { view: "drafts", pageSize: 100 };
-      const activeViewKey = viewKey(activeInput);
-      let count = await this.syncView(inboxInput, trigger, "refresh");
-      let draftsSynced = false;
-      if (["startup", "manual", "resume", "mutation"].includes(trigger)) {
-        try {
-          count += await this.syncCompleteView(draftInput, trigger);
-          draftsSynced = true;
-        } catch {
-          // Draft counts are supplemental unless Drafts is the active mailbox.
-        }
-      }
-      if (
-        activeInput.view !== "scheduled" &&
-        activeViewKey !== viewKey(inboxInput) &&
-        !(draftsSynced && activeViewKey === viewKey(draftInput))
-      ) {
-        count +=
-          activeInput.view === "drafts"
-            ? await this.syncCompleteView(activeInput, trigger)
-            : await this.syncView(activeInput, trigger, "refresh");
+      const inboxFailed = new Set<string>();
+      let count = await this.syncView(inboxInput, trigger, "refresh", undefined, inboxFailed);
+      // The active mailbox sync already covers Sent for the accounts it shows.
+      const sentOpenFor =
+        viewKey(activeInput) === viewKey({ view: "sent" })
+          ? new Set(this.accountsFor(activeInput).map((account) => account.id))
+          : new Set<string>();
+      // Skip accounts whose Inbox sync failed, such as ones that need reconnecting.
+      const recentSent = this.syncRecentSent(
+        this.accounts().filter(
+          (account) => !inboxFailed.has(account.id) && !sentOpenFor.has(account.id),
+        ),
+        // Connecting an account waits for this refresh, so it reads one page and later syncs
+        // continue from there.
+        trigger === "mutation" ? 1 : RECENT_SENT_MAX_PAGES,
+      );
+      try {
+        count += await this.syncDraftsAndActiveView(trigger, activeInput);
+      } finally {
+        // Waiting here keeps a failed refresh from overlapping the next one's Sent sync.
+        count += await recentSent;
       }
       this.options.analytics.captureSync({
         trigger,
@@ -1664,6 +1694,147 @@ export class FluxmailRuntime {
       });
       throw error;
     }
+  }
+
+  private async syncDraftsAndActiveView(
+    trigger: SyncTrigger,
+    activeInput: ThreadListInput,
+  ): Promise<number> {
+    const inboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
+    const draftInput: ThreadListInput = { view: "drafts", pageSize: 100 };
+    const activeViewKey = viewKey(activeInput);
+    let count = 0;
+    let draftsSynced = false;
+    if (["startup", "manual", "resume", "mutation"].includes(trigger)) {
+      try {
+        count += await this.syncCompleteView(draftInput, trigger);
+        draftsSynced = true;
+      } catch {
+        // Draft counts are supplemental unless Drafts is the active mailbox.
+      }
+    }
+    if (
+      activeInput.view !== "scheduled" &&
+      activeViewKey !== viewKey(inboxInput) &&
+      !(draftsSynced && activeViewKey === viewKey(draftInput))
+    ) {
+      count +=
+        activeInput.view === "drafts"
+          ? await this.syncCompleteView(activeInput, trigger)
+          : await this.syncView(activeInput, trigger, "refresh");
+    }
+    return count;
+  }
+
+  /**
+   * Caches recent Sent messages so their conversations include them. Gmail lists a reply sent
+   * from another client, such as Gmail on the web, under Sent but not Inbox, so the Inbox sync
+   * alone leaves its conversation without the reply. This reads newer pages until a page holds
+   * only messages the cache already has. It leaves the Sent mailbox's own listing alone, because
+   * opening Sent refreshes it. It never throws, because Sent is supplemental unless it is the
+   * active mailbox. It returns how many messages it newly cached.
+   */
+  private async syncRecentSent(accounts: AccountInfo[], maxPages: number): Promise<number> {
+    const results = await Promise.all(
+      accounts.map((account) => this.syncRecentSentFor(account, maxPages)),
+    );
+    if (results.some((result) => result.changed)) this.options.onCacheChanged();
+    return results.reduce((sum, result) => sum + result.added, 0);
+  }
+
+  /** Returns how many messages it newly cached and whether it changed any conversation. */
+  private async syncRecentSentFor(
+    account: AccountInfo,
+    maxPages: number,
+  ): Promise<{ added: number; changed: boolean }> {
+    let pagesLeft = maxPages;
+    let added = 0;
+    let changed = false;
+    /**
+     * Reads Sent from a position, newest first. It reports whether it reached cached mail and,
+     * if not, the position to continue from. Errors and stale pages stop it without throwing.
+     */
+    const read = async (start?: SentGap): Promise<SentReadResult> => {
+      let pageToken = start?.pageToken;
+      let depth = start?.depth ?? 0;
+      const position = (failed: boolean) => ({
+        caughtUp: false as const,
+        failed,
+        ...(pageToken ? { next: { pageToken, depth, failures: 0 } } : {}),
+      });
+      while (pagesLeft > 0 && depth < RECENT_SENT_MAX_DEPTH) {
+        pagesLeft -= 1;
+        const cacheGeneration = this.cacheGeneration;
+        let page: Awaited<ReturnType<AppContext["service"]["listMessages"]>>;
+        try {
+          page = await this.context.service.listMessages(
+            account.id,
+            { folder: "sent" },
+            { pageSize: RECENT_SENT_PAGE_SIZE, ...(pageToken ? { pageToken } : {}) },
+          );
+        } catch {
+          return position(true);
+        }
+        // A mutation made this page stale. Removing an account doesn't change the cache
+        // generation, so check that it is still connected too.
+        if (
+          cacheGeneration !== this.cacheGeneration ||
+          !this.accounts().some((candidate) => candidate.id === account.id)
+        )
+          return position(false);
+        const cached = this.options.cache.cachedMessageIds(
+          account.id,
+          page.items.map((message) => message.id),
+        );
+        if (this.options.cache.putMessages(account, page.items)) changed = true;
+        added += page.items.length - cached.size;
+        depth += 1;
+        // An empty page with a next token has not reached cached mail yet.
+        if (!page.nextPageToken || (page.items.length && cached.size === page.items.length))
+          return { caughtUp: true };
+        pageToken = page.nextPageToken;
+      }
+      // Past the depth limit, older mail waits for a Sent or All Mail listing.
+      return depth < RECENT_SENT_MAX_DEPTH ? position(false) : { caughtUp: true };
+    };
+
+    try {
+      await this.followRecentSentGaps(account, read, () => pagesLeft > 0);
+    } catch {
+      // Provider errors stop a read without throwing, so only a cache error reaches here. Keep
+      // what earlier pages cached.
+    }
+    return { added, changed };
+  }
+
+  private async followRecentSentGaps(
+    account: AccountInfo,
+    read: (start?: SentGap) => Promise<SentReadResult>,
+    hasPagesLeft: () => boolean,
+  ): Promise<void> {
+    const gaps = this.recentSentGaps.get(account.id) ?? [];
+    const latest = await read();
+    if (!latest.caughtUp) {
+      if (latest.next) gaps.push(latest.next);
+    } else {
+      // Continue the newest gap first, then older ones while pages remain.
+      while (hasPagesLeft() && gaps.length) {
+        const gap = gaps.at(-1)!;
+        const result = await read(gap);
+        if (result.caughtUp) {
+          gaps.pop();
+          continue;
+        }
+        const next = result.next ?? gap;
+        const failures = sentGapFailures(gap, next, result.failed);
+        // A page that keeps failing, such as one with an expired token, is given up.
+        if (failures >= RECENT_SENT_MAX_GAP_FAILURES) gaps.pop();
+        else gaps[gaps.length - 1] = { ...next, failures };
+        break;
+      }
+    }
+    if (gaps.length) this.recentSentGaps.set(account.id, gaps.slice(-RECENT_SENT_MAX_GAPS));
+    else this.recentSentGaps.delete(account.id);
   }
 
   private async syncCompleteView(input: ThreadListInput, trigger: SyncTrigger): Promise<number> {
@@ -1686,6 +1857,7 @@ export class FluxmailRuntime {
     trigger: SyncTrigger,
     mode: "refresh" | "loadMore",
     refreshedAccounts?: Set<string>,
+    failedAccounts?: Set<string>,
   ): Promise<number> {
     const accounts = this.accountsFor(input);
     const currentViewKey = viewKey(input);
@@ -1742,6 +1914,9 @@ export class FluxmailRuntime {
     const pages = pageResults.flatMap((result) =>
       result.status === "fulfilled" && result.value !== undefined ? [result.value] : [],
     );
+    pageResults.forEach((result, index) => {
+      if (result.status === "rejected") failedAccounts?.add(accounts[index]!.id);
+    });
     const failure = pageResults.find((result) => result.status === "rejected");
     if (!pages.length && failure) throw failure.reason;
     if (pages.length) this.options.onCacheChanged();
@@ -1758,6 +1933,8 @@ export class FluxmailRuntime {
     const connected = new Set(accounts.map((account) => account.id));
     for (const accountId of this.options.cache.accountIds())
       if (!connected.has(accountId)) this.options.cache.deleteAccount(accountId);
+    for (const accountId of this.recentSentGaps.keys())
+      if (!connected.has(accountId)) this.recentSentGaps.delete(accountId);
   }
 
   private hasNextPage(accounts: AccountInfo[], currentViewKey: string): boolean {

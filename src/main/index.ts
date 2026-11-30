@@ -92,6 +92,8 @@ import { isAllowedFrameUrl } from "./ipc-security";
 import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
 import { DesktopPreferences } from "./preferences";
+import { shouldSyncOnFocus } from "./focus-sync";
+import { createSyncQueue, type SyncTrigger } from "./sync-queue";
 import { DesktopUpdater, type UpdateClient } from "./updater";
 import { WindowCloseState } from "./window-close";
 
@@ -123,6 +125,9 @@ let imageRelay: HostedImageRelay | null = null;
 let imageRelayAccess: HostedImageRelayAccess | null = null;
 let pollTimer: NodeJS.Timeout | undefined;
 let syncState: SyncState = { status: "idle" };
+let lastSyncStartedAt: number | undefined;
+const syncQueue = createSyncQueue(runSync);
+const refresh = syncQueue.request;
 let activeMailboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
 let activeViewSyncing = false;
 const windowClose = new WindowCloseState<BrowserWindow>();
@@ -318,7 +323,10 @@ function createWindow(): void {
     });
     if (process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS !== "1") window.show();
   });
-  window.on("focus", schedulePolling);
+  window.on("focus", () => {
+    if (shouldSyncOnFocus(lastSyncStartedAt, performance.now())) void refresh("poll");
+    else schedulePolling();
+  });
   window.on("blur", schedulePolling);
   window.on("close", (event) => {
     if (!windowClose.holdClose(window)) return;
@@ -466,7 +474,7 @@ function registerIpc(): void {
     const account =
       provider === "outlook" ? await runtime.connectOutlook() : await runtime.connectGmail();
     sendEvent({ type: "accounts-changed" });
-    await refresh("mutation");
+    await refreshAfterAccountAdded();
     return account;
   });
   handle(
@@ -476,7 +484,7 @@ function registerIpc(): void {
     async (input) => {
       const result = await requireRuntime().connectImap(input);
       sendEvent({ type: "accounts-changed" });
-      await refresh("mutation");
+      await refreshAfterAccountAdded();
       return result;
     },
   );
@@ -740,11 +748,12 @@ function isAppUrl(url: string): boolean {
   return isAllowedFrameUrl(url, MAIN_WINDOW_VITE_DEV_SERVER_URL);
 }
 
-async function refresh(
-  trigger: "startup" | "poll" | "manual" | "resume" | "mutation",
+async function runSync(
+  trigger: SyncTrigger,
   input: ThreadListInput = activeMailboxInput,
 ): Promise<void> {
-  if (!runtime || syncState.status === "syncing") return;
+  if (!runtime) return;
+  lastSyncStartedAt = performance.now();
   setSyncState({ status: "syncing", lastSyncedAt: syncState.lastSyncedAt });
   try {
     await runtime.refresh(trigger, input);
@@ -758,6 +767,17 @@ async function refresh(
   } finally {
     schedulePolling();
   }
+}
+
+/**
+ * Syncs after an account is added. The request waits only for its own sync, not for one already
+ * running ahead of it, because loading the thread list afterwards fetches a new account's Inbox
+ * on demand. A reconnected account keeps its cached pages, so reconnecting waits for its sync.
+ */
+function refreshAfterAccountAdded(): Promise<void> {
+  const behindRunningSync = syncQueue.isBusy();
+  const sync = refresh("mutation");
+  return behindRunningSync ? Promise.resolve() : sync;
 }
 
 function schedulePolling(): void {
