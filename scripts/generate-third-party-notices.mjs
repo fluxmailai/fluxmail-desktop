@@ -119,38 +119,38 @@ const reviewedLicenseConflicts = new Map([
     },
   ],
   [
-    "@posthog/core@1.65.0",
+    "@posthog/core@1.69.2",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/packages/core/package.json",
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/packages/core/package.json",
+        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/LICENSE",
       ],
     },
   ],
   [
-    "@posthog/types@1.422.0",
+    "@posthog/types@1.427.0",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/packages/types/package.json",
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/packages/types/package.json",
+        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/LICENSE",
       ],
     },
   ],
   [
-    "posthog-node@5.64.0",
+    "posthog-node@5.74.0",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/packages/node/package.json",
-        "https://github.com/PostHog/posthog-js/blob/7fbc6100595e221b721382dc0f06e77f987784df/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/63bc454a45a86c35bf5a11a84cc876b5345da0ca/packages/node/package.json",
+        "https://github.com/PostHog/posthog-js/blob/63bc454a45a86c35bf5a11a84cc876b5345da0ca/LICENSE",
       ],
     },
   ],
