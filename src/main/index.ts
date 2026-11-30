@@ -308,6 +308,7 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
+  resetPendingAttachments();
   windowClose.open(window);
   window.once("ready-to-show", () => {
     analytics?.capturePerformance({
@@ -326,9 +327,10 @@ function createWindow(): void {
   });
   window.on("closed", () => {
     // A replaced window can report `closed` after `activate` opened the next one.
-    if (!windowClose.closed(window)) return;
-    resetPendingAttachments();
-    mainWindow = null;
+    if (windowClose.closed(window)) {
+      resetPendingAttachments();
+      mainWindow = null;
+    }
     if (quitAfterWindowClose) void shutdownAndExit();
   });
   window.webContents.on("did-finish-load", () => windowClose.rendererLoaded(window));
@@ -656,12 +658,15 @@ function registerIpc(): void {
       openPath: (filePath) => shell.openPath(filePath),
     }),
   );
-  handle(IPC.systemWindowCloseCancel, z.undefined(), z.void(), () => {
+  handle(IPC.systemWindowCloseCancel, z.undefined(), z.void(), (_input, event) => {
+    // Replies from a replaced window's renderer must not cancel the current window's quit.
+    if (event.sender !== mainWindow?.webContents) return;
     windowClose.cancelClose();
     quitAfterWindowClose = false;
     installUpdateOnExit = false;
   });
-  handle(IPC.systemWindowCloseConfirm, z.undefined(), z.void(), () => {
+  handle(IPC.systemWindowCloseConfirm, z.undefined(), z.void(), (_input, event) => {
+    if (event.sender !== mainWindow?.webContents) return;
     windowClose.confirmClose()?.close();
   });
   handle(
