@@ -6,6 +6,10 @@ strictPeerDependencies: false
 
 overrides:
   better-sqlite3: 12.11.1
+  # extract-zip 2.0.1 (used by @electron/packager 18) depends on yauzl 2, whose
+  # fd-slicer stream stops before the end of large entries on Node 26. Packaging
+  # then exits 0 without writing out/. yauzl 3 has its own fixed fd-slicer.
+  extract-zip>yauzl: 3.4.0
 
 allowBuilds:
   better-sqlite3: true
