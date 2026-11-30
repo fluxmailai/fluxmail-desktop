@@ -12,8 +12,8 @@ importers:
   .:
     dependencies:
       '@fluxmail/core':
-        specifier: 0.33.0
-        version: 0.33.0
+        specifier: 0.33.1
+        version: 0.33.1
       '@tiptap/extension-link':
         specifier: ^3.35.0
         version: 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
@@ -36,8 +36,8 @@ importers:
         specifier: ^3.5.0
         version: 3.5.0
       fluxmail:
-        specifier: 0.33.0
-        version: 0.33.0(@types/better-sqlite3@9.6.0)(supports-color@8.1.1)
+        specifier: 0.33.1
+        version: 0.33.1(@types/better-sqlite3@9.6.0)(supports-color@8.1.1)
       google-auth-library:
         specifier: 10.5.0
         version: 10.5.0(supports-color@8.1.1)
@@ -537,19 +537,19 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fluxmail/core@0.33.0':
-    resolution: {integrity: sha512-fj4cGk06PwiVuvMZKW+0ey1ZP8+MArLDw6z5GWg8XGHMtC8aIlWWnwvCdv/AgT1xbkC/Tw962cNuCR5zZ4jvTQ==}
+  '@fluxmail/core@0.33.1':
+    resolution: {integrity: sha512-dj3YoveYzvDSHMZBzIpscXIZvy3vEAiuXLQaK3yBpEDo+MA3uz4ipvLCbH3jcZw4JL5Qh7xbsLixGkbCVrRscw==}
 
-  '@fluxmail/provider-gmail@0.33.0':
-    resolution: {integrity: sha512-8lXAHlwBN8VvwIm5rCrZVIMqAsABvNU1PtXkbLL3ua8xutK/2h8QZOladPPdQb8SUGxwOgPFGBFqCIafz0Az3w==}
+  '@fluxmail/provider-gmail@0.33.1':
+    resolution: {integrity: sha512-5xmqmXxQvT4uCtTRSho2ke/IpfZR69o3MIXnAvUY4xcSS0s19zecY2sMdTM7YGxk0QIGAJqTlanfxERAF41OeA==}
     peerDependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
       nodemailer: ^10.4.0
 
-  '@fluxmail/provider-imap@0.33.0':
-    resolution: {integrity: sha512-dWQhD62wA1aduI4Fc6MFrw9ENRJOLZD4i6s41r287+SpzjXXodaIyiWiITDrH7b8+Px5nMsidYxIDSJ5UVo9fQ==}
+  '@fluxmail/provider-imap@0.33.1':
+    resolution: {integrity: sha512-JUOvSJLMq/REJBg24BN53mKUSWmnNhwdofBsz4sqHVVakA5WMiSmG+bU6PdzB1PI/FimwjfJIuwcDlkwWUH1xw==}
     peerDependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
       '@types/nodemailer': ^8.0.2
       imapflow: ^2.11.0
       nodemailer: ^10.4.0
@@ -558,10 +558,10 @@ packages:
       '@types/nodemailer':
         optional: true
 
-  '@fluxmail/provider-outlook@0.33.0':
-    resolution: {integrity: sha512-CGdVXeNt2+eVk4sibySSKh6DdWFcBFW+2KeZ1LPO/Y9cMUHzffs0XcHecaNuBO6Oytp6KWBFzQKvI43CT6JNpQ==}
+  '@fluxmail/provider-outlook@0.33.1':
+    resolution: {integrity: sha512-ScMAYKpDAqDbkKd/F7uSFqP1aoHEei3SGHMJoBMiFJVIz7Y0BWXua3pCtUGZq8zHYV7TsA6gS6qXXXRv7YVjjQ==}
     peerDependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
 
   '@gar/promisify@1.1.3':
     resolution: {integrity: sha512-k2Ty1JcVojjJFwrg/ThKi2ujJ7XNLYaFGNB/bWT9wGR+oSMJHMa5w+CUq6p/pVrKeNNgA7pCqEcjSnHVoqJQFw==}
@@ -570,8 +570,8 @@ packages:
     resolution: {integrity: sha512-qC8CaF3mgi8ZMm7IYK1Pk6AF3z2v1IE++8rtn+Mmpx+zIhbS9MMazY7+WicwgLKKskn5zQLXCoNv0Jn7OdFfPg==}
     engines: {node: '>=12.0.0'}
 
-  '@hono/node-server@2.1.6':
-    resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
+  '@hono/node-server@2.1.11':
+    resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4 || ^5.0.0-0
@@ -1083,11 +1083,11 @@ packages:
     resolution: {integrity: sha512-//0sR/cow/s4ICQaYoAobOl4aU8cjU6x/V24V7XkKotb9+O+3zySIYp146vpaobYHnxa4pZX8NkV54Z5AwbDKA==}
     engines: {node: '>=12'}
 
-  '@posthog/core@1.65.0':
-    resolution: {integrity: sha512-eXbEpErslRjNLbOWx2GdBiYmJ70Yzq2JPuuQaFGJHNv//5DwbsVVF4R0yPCOIT1AqUrd4cW0faamrN8ijnPMTw==}
+  '@posthog/core@1.69.2':
+    resolution: {integrity: sha512-toMfPKklwLW+a4ZY3/EzM3GNMVXmk2ylGb8NPJXRH4igXMoI8wgNL2jqXOiglWAXqFBLZGYFN1oQx6LVmUTxTg==}
 
-  '@posthog/types@1.422.0':
-    resolution: {integrity: sha512-65cWefuvAiyTNe+cv8btywtdXLPwmM0ATggoH4l9rJkam0n2kJCIb5HeaLJ9GQ6dSs5MAbney2QgW0MVeBtiOg==}
+  '@posthog/types@1.427.0':
+    resolution: {integrity: sha512-2RPVfuGIx0iys78mTOcfdzN7/w7AM1Ak3yu9++4/FonPf08mwGqDkJjThz2dA/34666ToNw5Q4fZoFdgvfNUHw==}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -1778,8 +1778,8 @@ packages:
   '@xtuc/long@4.2.2':
     resolution: {integrity: sha512-NuHqBY1PB/D8xU6s/thBgOAiAP7HOYDQ32+BFZILJ8ivkUkAHQnWfn6WhL79Owj1qmUnoN/YPhktdIoucipkAQ==}
 
-  '@zone-eu/mailsplit@5.4.30':
-    resolution: {integrity: sha512-qN0KT6/ziAFvo5TzscaqpurIJaJQEXPPtqBZnpyhiGrACOKLDVMV6Lm57kXt5e/8zZUWoYiSC8oKl/aewtrJDQ==}
+  '@zone-eu/mailsplit@5.4.31':
+    resolution: {integrity: sha512-P031SeyobwXE/aZf1f/hN9RZm/t8ZSibCUYA7Us6Fory4b1p5HxNEA08YcfTynkPnvJ3nFjMFguwSp30TXc4Tw==}
     engines: {node: '>=20.0.0'}
 
   abbrev@1.1.1:
@@ -2569,8 +2569,8 @@ packages:
     resolution: {integrity: sha512-dz4HxH6pOvbUzZpZ/yXhafjbR2I8cenK5xL0KtBFb7U2ADsR+OwXifnxZjij/pZWF775uSCMzWVd+jDik2H2IA==}
     engines: {node: '>= 12'}
 
-  fluxmail@0.33.0:
-    resolution: {integrity: sha512-FRiErQxGUv4sEwx1aRpp6nQU3qhvYtpy9A1ixKvFwU8WJQ5fSIIT2Qsru8LrZ72irl9eb7pL5MwcGZiPTb/xfA==}
+  fluxmail@0.33.1:
+    resolution: {integrity: sha512-uwyfLgH9RgyDkIn1RqCYsDW75z8XShTOESTqqPDgeHsh/efMLuFhKnx/+8ZnNCoJ0Yr2ASE8d4PP4+Td8x024g==}
     engines: {node: '>=22.22.0'}
     hasBin: true
 
@@ -2763,8 +2763,8 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
-  hono@4.13.17:
-    resolution: {integrity: sha512-vZIcbkvjOR5hHRWERbGkr8fGfF0GGM1ooYkuH448iO3b2AdVEr3AXZSw4Z3Kn+1L5z0CVoVeyV29VGYmFh05kQ==}
+  hono@4.13.20:
+    resolution: {integrity: sha512-xo6gecEJQ+CjTtOUUbcLHE8CdRKMeF4qITe+DT+OhFnSUmZR/ZBa9XavAfiGh4HlukmlaHFdaK4dz5tkTYFNmA==}
     engines: {node: '>=16.9.0'}
 
   hosted-git-info@2.8.9:
@@ -2821,8 +2821,8 @@ packages:
     deprecated: Please migrate to image-size@2.x
     hasBin: true
 
-  imapflow@2.11.0:
-    resolution: {integrity: sha512-Jv/PBBbBsKjBkdN5DUbELRCo7Xm3DQz+gYBkAy4h87ObQthTRd7nu53WV/dKDf2M8imoJZY+eQFBVkQAJagC6g==}
+  imapflow@2.12.2:
+    resolution: {integrity: sha512-GnccN3rytpmsbEriYi3R1gLqWnXH2Dp4iAWYcY3sAUNRZ2zpBz8qSB0YSDTa58NSeTA6VGlAPMfbauQo0gnUGA==}
     engines: {node: '>=20.0.0'}
 
   imul@1.0.1:
@@ -3021,12 +3021,12 @@ packages:
     resolution: {integrity: sha512-Nyh3H90B3gRtrcxIe56Ayy7635J0jmh6AbxbQgQae8wrSPQMH5wFqJChiMTB13yKG512L3YspbA5DzumhFTITA==}
     engines: {node: '>=20.0.0'}
 
-  libmime@5.6.4:
-    resolution: {integrity: sha512-QWiiwq3ujIUSsCCjFDldDN7FfXuLYSTnEln0oeYfOjgqyVlRV6WQ3UyJ/paguoz8Ynxy1s7k3kh6xomS3bJkCw==}
+  libmime@5.6.5:
+    resolution: {integrity: sha512-2mbKYlwUP2mWys7kUE0MBHNdOndOe++8TIdmGXtt/hMYWSgbjHkSIXyC4jCpVSc/sAox3GSxWn1dSmyiQimLNA==}
     engines: {node: '>=20.0.0'}
 
-  libqp@3.0.1:
-    resolution: {integrity: sha512-7QZxpPX25pga1WiMueduWxmrHMVBFrZPH6ZUaozGYa/H98JH6NVBSET3qVw+4NxzoraIW7rJ81YxSU9IalvCpg==}
+  libqp@3.0.2:
+    resolution: {integrity: sha512-24oL5vCMpFd6lGLbD3vPrmcAEGFScDPX9eARY8TXsRVBSde93xP2iG7+8pg5M56Yiu9Uy14hCVN1E+yj5LMtyQ==}
     engines: {node: '>=20.0.0'}
 
   lightningcss-android-arm64@1.33.0:
@@ -3407,8 +3407,8 @@ packages:
     resolution: {integrity: sha512-wRNIrw4DmVLKQlbgOMdkMx27Wrpzes2hh5Jtbi2bjPd+4wJstWIqP5A+lscnqbm0xxmT5Bpg8Lec5ItEBwx6BQ==}
     engines: {node: '>=18'}
 
-  nodemailer@10.5.0:
-    resolution: {integrity: sha512-L/w/HH5MqpzMDuZD7fQdt/+KqymuvrpaApaIjAH2XA3ILePwlcvXCVVvP75xVrXCEt2ggK2marrrHHFB5Qu0kA==}
+  nodemailer@10.6.1:
+    resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
     engines: {node: '>=20.0.0'}
 
   nopt@6.0.0:
@@ -3651,14 +3651,17 @@ packages:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
     engines: {node: ^10 || ^12 || >=14}
 
-  posthog-node@5.64.0:
-    resolution: {integrity: sha512-io0NI/qqWvpxxHUyIg9GeZrt092Q6jRwqFOC/+ir98AiDG3T+xNgNrfxtz85GVfVcVCLs1BT40WlHjipxJZv8Q==}
+  posthog-node@5.74.0:
+    resolution: {integrity: sha512-lAnGzPVobruQ7rZe45kzcXKZAcCK3J+1dMNS3WOOdx9mnM4ECRc2WRxBdS1ncBO/h/vDtHIEmcuIr/LUxxze5w==}
     engines: {node: ^20.20.0 || >=22.22.0}
     peerDependencies:
       '@opentelemetry/api': ^1.2.0
+      '@react-email/render': ^2.1.0
       rxjs: ^7.0.0
     peerDependenciesMeta:
       '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
         optional: true
       rxjs:
         optional: true
@@ -4016,8 +4019,8 @@ packages:
     resolution: {integrity: sha512-Fgl0YPZ902wEsAyiQ+idGd1A7rSFx/ayC1CQVMw5P+EQx2V0SgpGtf6OKFhVjPflPUl9YMmEOnmfjCdMUsygww==}
     engines: {node: '>= 10'}
 
-  socks@2.8.10:
-    resolution: {integrity: sha512-e0VyvkVTwVYViNovRkZ9aodhxVlyoMn7eJhVUPxZ+eK9P/7CBkxvvsBOHqFPEH416726W8tLXXXjKwqgTErrCQ==}
+  socks@2.8.11:
+    resolution: {integrity: sha512-2H/uQ7+SNP0hK16RorTak0mWrFoqo4AnAVGSUl2dT07obgWdWt9grml+VDl1LklgUOPWM4Abo0u86Cvp8vFjYw==}
     engines: {node: '>= 10.0.0', npm: '>= 3.0.0'}
 
   sonic-boom@4.2.1:
@@ -4292,13 +4295,16 @@ packages:
     resolution: {integrity: sha512-b2/KCUlYZUeA7JFUuRJZPUtr4gZvBh7tavtv4fvk4+KV9pfGiR6CQAQAWl49ZpR3ts2dk4FYkP7EIgDJoiOLDA==}
     engines: {node: '>= 0.4.0'}
 
-  unpdf@2.1.0:
-    resolution: {integrity: sha512-G/Hsrm++g0EoubUhV8TDFItq6oQ+FUu9EMvIRtHUwseKXB0iJoCvaLvBGOpYUBqyvggv/XfxhYYtohL2QpE3xQ==}
+  unpdf@2.2.1:
+    resolution: {integrity: sha512-tstQpe/fhxkDGY1ZtpejwnU14QZ9w0SYLo9lIZooB1zQ7QXVE4t+SBQUN/2a9+EBg9UrrO2bWlqdzV+UtoebHw==}
     engines: {node: '>=24'}
     peerDependencies:
       '@napi-rs/canvas': ^0.1.69 || ^1.0.0
+      pdfjs-dist: '*'
     peerDependenciesMeta:
       '@napi-rs/canvas':
+        optional: true
+      pdfjs-dist:
         optional: true
 
   update-browserslist-db@1.2.3:
@@ -5152,33 +5158,33 @@ snapshots:
   '@floating-ui/utils@0.2.12':
     optional: true
 
-  '@fluxmail/core@0.33.0':
+  '@fluxmail/core@0.33.1':
     dependencies:
       htmlparser2: 12.0.0
 
-  '@fluxmail/provider-gmail@0.33.0(@fluxmail/core@0.33.0)(nodemailer@10.5.0)(supports-color@8.1.1)':
+  '@fluxmail/provider-gmail@0.33.1(@fluxmail/core@0.33.1)(nodemailer@10.6.1)(supports-color@8.1.1)':
     dependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
       '@googleapis/gmail': 18.0.0(supports-color@8.1.1)
       googleapis-common: 8.0.3(supports-color@8.1.1)
       https-proxy-agent: 7.0.6(supports-color@8.1.1)
       iconv-lite: 0.7.3
-      nodemailer: 10.5.0
+      nodemailer: 10.6.1
     transitivePeerDependencies:
       - supports-color
 
-  '@fluxmail/provider-imap@0.33.0(@fluxmail/core@0.33.0)(imapflow@2.11.0)(nodemailer@10.5.0)(postal-mime@4.2.1)':
+  '@fluxmail/provider-imap@0.33.1(@fluxmail/core@0.33.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)':
     dependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
       iconv-lite: 0.7.3
-      imapflow: 2.11.0
-      libmime: 5.6.4
-      nodemailer: 10.5.0
+      imapflow: 2.12.2
+      libmime: 5.6.5
+      nodemailer: 10.6.1
       postal-mime: 4.2.1
 
-  '@fluxmail/provider-outlook@0.33.0(@fluxmail/core@0.33.0)':
+  '@fluxmail/provider-outlook@0.33.1(@fluxmail/core@0.33.1)':
     dependencies:
-      '@fluxmail/core': 0.33.0
+      '@fluxmail/core': 0.33.1
 
   '@gar/promisify@1.1.3': {}
 
@@ -5188,21 +5194,21 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@hono/node-server@2.1.6(hono@4.13.17)':
+  '@hono/node-server@2.1.11(hono@4.13.20)':
     dependencies:
-      hono: 4.13.17
+      hono: 4.13.20
 
-  '@hono/zod-openapi@1.6.3(hono@4.13.17)(zod@4.6.7)':
+  '@hono/zod-openapi@1.6.3(hono@4.13.20)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 9.1.0(zod@4.6.7)
-      '@hono/zod-validator': 0.9.1(hono@4.13.17)(zod@4.6.7)
-      hono: 4.13.17
+      '@hono/zod-validator': 0.9.1(hono@4.13.20)(zod@4.6.7)
+      hono: 4.13.20
       openapi3-ts: 4.6.0
       zod: 4.6.7
 
-  '@hono/zod-validator@0.9.1(hono@4.13.17)(zod@4.6.7)':
+  '@hono/zod-validator@0.9.1(hono@4.13.20)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.17
+      hono: 4.13.20
       zod: 4.6.7
 
   '@inquirer/checkbox@3.0.1':
@@ -5591,11 +5597,11 @@ snapshots:
       '@pnpm/network.ca-file': 1.0.2
       config-chain: 1.1.13
 
-  '@posthog/core@1.65.0':
+  '@posthog/core@1.69.2':
     dependencies:
-      '@posthog/types': 1.422.0
+      '@posthog/types': 1.427.0
 
-  '@posthog/types@1.422.0': {}
+  '@posthog/types@1.427.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true
@@ -6209,11 +6215,11 @@ snapshots:
 
   '@xtuc/long@4.2.2': {}
 
-  '@zone-eu/mailsplit@5.4.30':
+  '@zone-eu/mailsplit@5.4.31':
     dependencies:
       libbase64: 1.4.1
-      libmime: 5.6.4
-      libqp: 3.0.1
+      libmime: 5.6.5
+      libqp: 3.0.2
 
   abbrev@1.1.1: {}
 
@@ -6924,14 +6930,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fluxmail@0.33.0(@types/better-sqlite3@9.6.0)(supports-color@8.1.1):
+  fluxmail@0.33.1(@types/better-sqlite3@9.6.0)(supports-color@8.1.1):
     dependencies:
-      '@fluxmail/core': 0.33.0
-      '@fluxmail/provider-gmail': 0.33.0(@fluxmail/core@0.33.0)(nodemailer@10.5.0)(supports-color@8.1.1)
-      '@fluxmail/provider-imap': 0.33.0(@fluxmail/core@0.33.0)(imapflow@2.11.0)(nodemailer@10.5.0)(postal-mime@4.2.1)
-      '@fluxmail/provider-outlook': 0.33.0(@fluxmail/core@0.33.0)
-      '@hono/node-server': 2.1.6(hono@4.13.17)
-      '@hono/zod-openapi': 1.6.3(hono@4.13.17)(zod@4.6.7)
+      '@fluxmail/core': 0.33.1
+      '@fluxmail/provider-gmail': 0.33.1(@fluxmail/core@0.33.1)(nodemailer@10.6.1)(supports-color@8.1.1)
+      '@fluxmail/provider-imap': 0.33.1(@fluxmail/core@0.33.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)
+      '@fluxmail/provider-outlook': 0.33.1(@fluxmail/core@0.33.1)
+      '@hono/node-server': 2.1.11(hono@4.13.20)
+      '@hono/zod-openapi': 1.6.3(hono@4.13.20)(zod@4.6.7)
       '@modelcontextprotocol/client': 2.4.0
       '@modelcontextprotocol/core': 2.4.0
       '@modelcontextprotocol/server': 2.4.0
@@ -6939,14 +6945,14 @@ snapshots:
       better-sqlite3: 12.11.1
       commander: 13.1.0
       drizzle-orm: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@12.11.1)
-      hono: 4.13.17
-      imapflow: 2.11.0
+      hono: 4.13.20
+      imapflow: 2.12.2
       mime-types: 3.0.2
-      nodemailer: 10.5.0
+      nodemailer: 10.6.1
       postal-mime: 4.2.1
-      posthog-node: 5.64.0
+      posthog-node: 5.74.0
       smol-toml: 1.9.1
-      unpdf: 2.1.0
+      unpdf: 2.2.1
       update-notifier: 7.3.1
       zod: 4.6.7
     transitivePeerDependencies:
@@ -6962,6 +6968,7 @@ snapshots:
       - '@opentelemetry/api'
       - '@planetscale/database'
       - '@prisma/client'
+      - '@react-email/render'
       - '@tidbcloud/serverless'
       - '@types/better-sqlite3'
       - '@types/nodemailer'
@@ -6976,6 +6983,7 @@ snapshots:
       - knex
       - kysely
       - mysql2
+      - pdfjs-dist
       - pg
       - postgres
       - prisma
@@ -7249,7 +7257,7 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
-  hono@4.13.17: {}
+  hono@4.13.20: {}
 
   hosted-git-info@2.8.9: {}
 
@@ -7317,16 +7325,16 @@ snapshots:
   image-size@0.7.5:
     optional: true
 
-  imapflow@2.11.0:
+  imapflow@2.12.2:
     dependencies:
-      '@zone-eu/mailsplit': 5.4.30
+      '@zone-eu/mailsplit': 5.4.31
       encoding-japanese: 2.5.0
       iconv-lite: 0.7.3
       libbase64: 1.4.1
-      libmime: 5.6.4
-      libqp: 3.0.1
+      libmime: 5.6.5
+      libqp: 3.0.2
       pino: 10.3.1
-      socks: 2.8.10
+      socks: 2.8.11
 
   imul@1.0.1:
     optional: true
@@ -7507,14 +7515,14 @@ snapshots:
 
   libbase64@1.4.1: {}
 
-  libmime@5.6.4:
+  libmime@5.6.5:
     dependencies:
       encoding-japanese: 2.5.0
       iconv-lite: 0.7.3
       libbase64: 1.4.1
-      libqp: 3.0.1
+      libqp: 3.0.2
 
-  libqp@3.0.1: {}
+  libqp@3.0.2: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -7838,7 +7846,7 @@ snapshots:
 
   node-releases@2.0.51: {}
 
-  nodemailer@10.5.0: {}
+  nodemailer@10.6.1: {}
 
   nopt@6.0.0:
     dependencies:
@@ -8077,9 +8085,9 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
-  posthog-node@5.64.0:
+  posthog-node@5.74.0:
     dependencies:
-      '@posthog/core': 1.65.0
+      '@posthog/core': 1.69.2
 
   postject@1.0.0-alpha.6:
     dependencies:
@@ -8480,11 +8488,11 @@ snapshots:
     dependencies:
       agent-base: 6.0.2(supports-color@8.1.1)
       debug: 4.4.3(supports-color@8.1.1)
-      socks: 2.8.10
+      socks: 2.8.11
     transitivePeerDependencies:
       - supports-color
 
-  socks@2.8.10:
+  socks@2.8.11:
     dependencies:
       ip-address: 10.2.0
       smart-buffer: 4.2.0
@@ -8762,7 +8770,7 @@ snapshots:
   unorm@1.6.0:
     optional: true
 
-  unpdf@2.1.0: {}
+  unpdf@2.2.1: {}
 
   update-browserslist-db@1.2.3(browserslist@4.28.6):
     dependencies:
