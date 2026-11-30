@@ -93,6 +93,7 @@ import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
 import { DesktopPreferences } from "./preferences";
 import { DesktopUpdater, type UpdateClient } from "./updater";
+import { WindowCloseState } from "./window-close";
 
 app.setName("Fluxmail");
 
@@ -124,9 +125,7 @@ let pollTimer: NodeJS.Timeout | undefined;
 let syncState: SyncState = { status: "idle" };
 let activeMailboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
 let activeViewSyncing = false;
-let rendererReady = false;
-let windowCloseConfirmed = false;
-let windowClosePending = false;
+const windowClose = new WindowCloseState<BrowserWindow>();
 let quitAfterWindowClose = false;
 let installUpdateOnExit = false;
 let shutdownStarted = false;
@@ -213,7 +212,7 @@ app.on("before-quit", (event) => {
     return;
   }
   if (!runtime || !analytics || !cache) {
-    windowCloseConfirmed = true;
+    windowClose.allowClose();
     return;
   }
   event.preventDefault();
@@ -290,10 +289,7 @@ async function createServices(): Promise<void> {
 
 function createWindow(): void {
   const launchDuration = createLaunchTimer();
-  rendererReady = false;
-  windowCloseConfirmed = false;
-  windowClosePending = false;
-  mainWindow = new BrowserWindow({
+  const window = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 1040,
@@ -311,43 +307,40 @@ function createWindow(): void {
       webSecurity: true,
     },
   });
-  mainWindow.once("ready-to-show", () => {
+  mainWindow = window;
+  windowClose.open(window);
+  window.once("ready-to-show", () => {
     analytics?.capturePerformance({
       metric: "warm_launch",
       durationMs: launchDuration(),
       cacheHit: cache?.hasCachedMail ?? false,
     });
-    if (process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS !== "1") mainWindow?.show();
+    if (process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS !== "1") window.show();
   });
-  mainWindow.on("focus", schedulePolling);
-  mainWindow.on("blur", schedulePolling);
-  mainWindow.on("close", (event) => {
-    if (windowCloseConfirmed || !rendererReady) return;
+  window.on("focus", schedulePolling);
+  window.on("blur", schedulePolling);
+  window.on("close", (event) => {
+    if (!windowClose.holdClose(window)) return;
     event.preventDefault();
-    windowClosePending = true;
     sendEvent({ type: "window-close-requested" });
   });
-  mainWindow.on("closed", () => {
+  window.on("closed", () => {
+    // A replaced window can report `closed` after `activate` opened the next one.
+    if (!windowClose.closed(window)) return;
     resetPendingAttachments();
     mainWindow = null;
-    rendererReady = false;
-    windowClosePending = false;
     if (quitAfterWindowClose) void shutdownAndExit();
   });
-  mainWindow.webContents.on("did-finish-load", () => {
-    rendererReady = true;
+  window.webContents.on("did-finish-load", () => windowClose.rendererLoaded(window));
+  window.webContents.on("render-process-gone", () => {
+    if (windowClose.rendererGone(window)) resetPendingAttachments();
   });
-  mainWindow.webContents.on("render-process-gone", () => {
-    resetPendingAttachments();
-    rendererReady = false;
-  });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  window.webContents.setWindowOpenHandler(({ url }) => {
     void openTrustedExternal(url).catch(() => undefined);
     return { action: "deny" };
   });
-  mainWindow.webContents.on("context-menu", (_event, params) => {
-    const webContents = mainWindow?.webContents;
-    if (!webContents) return;
+  window.webContents.on("context-menu", (_event, params) => {
+    const webContents = window.webContents;
     const template = contextMenuTemplate(params, {
       openExternal: (url) => void openTrustedExternal(url).catch(() => undefined),
       copyText: (text) => clipboard.writeText(text),
@@ -355,10 +348,9 @@ function createWindow(): void {
       replaceMisspelling: (word) => webContents.replaceMisspelling(word),
       addToDictionary: (word) => webContents.session.addWordToSpellCheckerDictionary(word),
     });
-    if (template.length)
-      Menu.buildFromTemplate(template).popup({ window: mainWindow ?? undefined });
+    if (template.length) Menu.buildFromTemplate(template).popup({ window });
   });
-  mainWindow.webContents.on("will-navigate", (event, url) => {
+  window.webContents.on("will-navigate", (event, url) => {
     if (!isAppUrl(url)) {
       event.preventDefault();
       void openTrustedExternal(url).catch(() => undefined);
@@ -366,9 +358,9 @@ function createWindow(): void {
   });
 
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL).catch(showFatalError);
+    void window.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL).catch(showFatalError);
   } else {
-    void mainWindow.loadURL("app://fluxmail/index.html").catch(showFatalError);
+    void window.loadURL("app://fluxmail/index.html").catch(showFatalError);
   }
 }
 
@@ -665,15 +657,12 @@ function registerIpc(): void {
     }),
   );
   handle(IPC.systemWindowCloseCancel, z.undefined(), z.void(), () => {
-    windowClosePending = false;
+    windowClose.cancelClose();
     quitAfterWindowClose = false;
     installUpdateOnExit = false;
   });
   handle(IPC.systemWindowCloseConfirm, z.undefined(), z.void(), () => {
-    if (!windowClosePending || !mainWindow) return;
-    windowClosePending = false;
-    windowCloseConfirmed = true;
-    mainWindow.close();
+    windowClose.confirmClose()?.close();
   });
   handle(
     IPC.systemUpdateStatus,
