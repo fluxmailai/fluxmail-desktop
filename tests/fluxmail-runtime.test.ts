@@ -718,8 +718,9 @@ describe("FluxmailRuntime thread loading", () => {
       if (accountId === account.id) throw new Error("Reconnect this account");
       return [{ id: "INBOX", name: "Inbox", role: "inbox" as const }];
     });
-    const listMessages = vi.fn(async (accountId: string) => {
+    const listMessages = vi.fn(async (accountId: string, query: { folder?: string }) => {
       if (accountId === account.id) throw new Error("Reconnect this account");
+      if (query.folder !== "inbox") return { items: [] };
       return {
         items: [
           inboxMessage({
@@ -748,7 +749,11 @@ describe("FluxmailRuntime thread loading", () => {
       }),
     ).toHaveLength(1);
     expect(listFolders).toHaveBeenCalledTimes(2);
-    expect(listMessages).toHaveBeenCalledTimes(2);
+    expect(listMessages.mock.calls.map((call) => [call[0], call[1]])).toEqual([
+      [account.id, { folder: "inbox" }],
+      [healthyAccount.id, { folder: "inbox" }],
+      [healthyAccount.id, { folder: "sent" }],
+    ]);
   });
 
   it("does not spin when only the account with a next page fails", async () => {
@@ -797,6 +802,405 @@ describe("FluxmailRuntime thread loading", () => {
     ]);
   });
 
+  it("shows a reply sent from another client in its Inbox conversation", async () => {
+    const original = inboxMessage({ id: "original", threadId: "thread-1" });
+    const reply = inboxMessage({
+      id: "reply",
+      threadId: "thread-1",
+      folder: { id: "SENT", name: "Sent", role: "sent" },
+      from: { email: account.email },
+      to: [{ email: "sender@example.com" }],
+      date: "2026-07-16T13:00:00Z",
+      snippet: "Thanks, sounds good",
+      flags: { read: true, starred: false, draft: false },
+    });
+    const earlierSent = sentMessage({ id: "earlier-sent", threadId: "earlier-thread" });
+    let replied = false;
+    // Gmail lists a reply under Sent only, so an Inbox listing never returns it.
+    const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) => {
+      if (query.folder === "inbox") return { items: [original] };
+      if (query.folder === "sent") return { items: replied ? [reply, earlierSent] : [earlierSent] };
+      if (query.folder === "drafts") return { items: [] };
+      return { items: replied ? [reply, original] : [original] };
+    });
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+    await runtime.refresh("startup");
+
+    replied = true;
+    await runtime.refresh("poll");
+
+    const [thread] = (await runtime.listThreads({ view: "inbox" })).items;
+    expect(thread).toMatchObject({
+      id: "thread-1",
+      messageCount: 2,
+      snippet: "Thanks, sounds good",
+    });
+    const sentPageSizes = listMessages.mock.calls
+      .filter((call) => call[1].folder === "sent")
+      .map((call) => (call as unknown[])[2]);
+    expect(sentPageSizes).toEqual([{ pageSize: 25 }, { pageSize: 25 }]);
+  });
+
+  it("reads older Sent pages after a gap until a page holds only cached messages", async () => {
+    const synced = [
+      sentMessage({ id: "synced-1", threadId: "synced-thread-1" }),
+      sentMessage({ id: "synced-2", threadId: "synced-thread-2", date: "2026-07-16T11:00:00Z" }),
+    ];
+    const newer = Array.from({ length: 25 }, (_, index) =>
+      sentMessage({
+        id: `newer-${index}`,
+        threadId: `newer-thread-${index}`,
+        date: new Date(Date.parse("2026-07-17T12:00:00Z") - index * 60_000).toISOString(),
+      }),
+    );
+    const reply = sentMessage({
+      id: "reply",
+      threadId: "thread-1",
+      date: "2026-07-16T15:00:00Z",
+      snippet: "Thanks, sounds good",
+    });
+    let gap = false;
+    const listMessages = vi.fn(
+      async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) => {
+        if (query.folder === "inbox")
+          return { items: [inboxMessage({ id: "original", threadId: "thread-1" })] };
+        if (query.folder !== "sent") return { items: [] };
+        if (!gap) return { items: synced };
+        if (!page?.pageToken) return { items: newer, nextPageToken: "sent-page-2" };
+        if (page.pageToken === "sent-page-2")
+          return { items: [reply], nextPageToken: "sent-page-3" };
+        return { items: synced, nextPageToken: "sent-page-4" };
+      },
+    );
+    const runtime = createRuntimeWithCache({
+      cache: createCache(),
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+    await runtime.refresh("startup");
+
+    gap = true;
+    listMessages.mockClear();
+    await runtime.refresh("poll");
+
+    expect(
+      listMessages.mock.calls.filter((call) => call[1].folder === "sent").map((call) => call[2]),
+    ).toEqual([
+      { pageSize: 25 },
+      { pageSize: 25, pageToken: "sent-page-2" },
+      { pageSize: 25, pageToken: "sent-page-3" },
+    ]);
+    const [thread] = (await runtime.listThreads({ view: "inbox" })).items;
+    expect(thread).toMatchObject({ id: "thread-1", messageCount: 2 });
+  });
+
+  it("leaves the Sent mailbox's listing and pages alone when it syncs recent Sent mail", async () => {
+    const cache = createCache();
+    const loaded = ["sent-1", "sent-2", "sent-3"].map((id) =>
+      sentMessage({ id, threadId: `${id}-thread` }),
+    );
+    cache.putMessages(account, loaded);
+    cache.recordResultPage(
+      account.id,
+      "sent::",
+      loaded.map((message) => message.threadId),
+      true,
+    );
+    cache.setPageToken(account.id, "sent::", "sent-page-4");
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages: vi.fn(async (_accountId: string, query: { folder?: string }) => ({
+          items:
+            query.folder === "sent" ? [sentMessage({ id: "new", threadId: "new-thread" })] : [],
+        })),
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("poll");
+
+    expect(cache.getPageState(account.id, "sent::").nextToken).toBe("sent-page-4");
+    expect(cache.countThreads({ view: "sent", resultSetKey: "sent::" })).toBe(3);
+  });
+
+  it("syncs recent Sent mail for every account while one account's Sent is open", async () => {
+    const otherAccount: AccountInfo = {
+      id: "account-2",
+      email: "other@example.com",
+      provider: "gmail",
+      status: "active",
+    };
+    const listMessages = vi.fn(async () => ({ items: [] }));
+    const runtime = createRuntimeWithCache({
+      cache: createCache(),
+      accounts: [account, otherAccount],
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("poll", { view: "sent", accountIds: [account.id], pageSize: 100 });
+
+    expect(
+      listMessages.mock.calls
+        .map((call) => (call as unknown[]).slice(0, 2))
+        .filter((call) => (call[1] as { folder?: string }).folder === "sent"),
+    ).toEqual([
+      [otherAccount.id, { folder: "sent" }],
+      [account.id, { folder: "sent" }],
+    ]);
+  });
+
+  it("reads one Sent page and reports no change when nothing new was sent", async () => {
+    const sent = sentMessage({ id: "sent-1", threadId: "sent-thread-1" });
+    const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) =>
+      query.folder === "sent" ? { items: [sent], nextPageToken: "sent-page-2" } : { items: [] },
+    );
+    const onCacheChanged = vi.fn();
+    const cache = createCache();
+    cache.putMessages(account, [sent]);
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged,
+    });
+
+    await expect(runtime.refresh("poll")).resolves.toBe(0);
+    expect(onCacheChanged).toHaveBeenCalledOnce();
+
+    expect(listMessages.mock.calls.filter((call) => call[1].folder === "sent")).toHaveLength(1);
+  });
+
+  it("reads one Sent page when a mutation refresh, such as connecting an account, waits", async () => {
+    const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) =>
+      query.folder === "sent"
+        ? {
+            items: [sentMessage({ id: `sent-${listMessages.mock.calls.length}` })],
+            nextPageToken: "more",
+          }
+        : { items: [] },
+    );
+    const runtime = createRuntimeWithCache({
+      cache: createCache(),
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("mutation");
+
+    expect(listMessages.mock.calls.filter((call) => call[1].folder === "sent")).toHaveLength(1);
+  });
+
+  it("continues a Sent gap that an earlier sync stopped short of", async () => {
+    const pages: Record<string, { items: Message[]; nextPageToken?: string }> = {
+      first: { items: [sentMessage({ id: "a", threadId: "a-thread" })], nextPageToken: "p2" },
+      p2: { items: [sentMessage({ id: "b", threadId: "b-thread" })], nextPageToken: "p3" },
+      p3: { items: [sentMessage({ id: "c", threadId: "c-thread" })] },
+    };
+    const listMessages = vi.fn(
+      async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) =>
+        query.folder === "sent" ? pages[page?.pageToken ?? "first"]! : { items: [] },
+    );
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+    const sentTokens = () =>
+      listMessages.mock.calls
+        .filter((call) => call[1].folder === "sent")
+        .map((call) => call[2]?.pageToken);
+
+    await runtime.refresh("mutation");
+    expect(sentTokens()).toEqual([undefined]);
+    expect(cache.cachedMessageIds(account.id, ["a", "b", "c"])).toEqual(new Set(["a"]));
+
+    listMessages.mockClear();
+    await runtime.refresh("poll");
+    expect(sentTokens()).toEqual([undefined, "p2", "p3"]);
+    expect(cache.cachedMessageIds(account.id, ["a", "b", "c"]).size).toBe(3);
+
+    listMessages.mockClear();
+    await runtime.refresh("poll");
+    expect(sentTokens()).toEqual([undefined]);
+  });
+
+  it("keeps a Sent gap when a page fails partway and retries it on the next sync", async () => {
+    let failPageTwo = true;
+    const pages: Record<string, { items: Message[]; nextPageToken?: string }> = {
+      first: { items: [sentMessage({ id: "a", threadId: "a-thread" })], nextPageToken: "p2" },
+      p2: { items: [sentMessage({ id: "b", threadId: "b-thread" })] },
+    };
+    const listMessages = vi.fn(
+      async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) => {
+        if (query.folder !== "sent") return { items: [] };
+        if (page?.pageToken === "p2" && failPageTwo) throw new Error("Network unavailable");
+        return pages[page?.pageToken ?? "first"]!;
+      },
+    );
+    const cache = createCache();
+    const onCacheChanged = vi.fn();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged,
+    });
+
+    await expect(runtime.refresh("poll")).resolves.toBe(1);
+    expect(onCacheChanged).toHaveBeenCalledTimes(2);
+
+    failPageTwo = false;
+    await runtime.refresh("poll");
+    expect(cache.cachedMessageIds(account.id, ["a", "b"]).size).toBe(2);
+  });
+
+  it("keeps a deeper Sent gap when a connect refresh finds a newer one", async () => {
+    let stage = "gap";
+    const listMessages = vi.fn(
+      async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) => {
+        if (query.folder !== "sent") return { items: [] };
+        const token = page?.pageToken ?? "first";
+        if (stage === "gap") {
+          // An earlier poll read only the newest page of a long gap.
+          return { items: [sentMessage({ id: "new-1", threadId: "t1" })], nextPageToken: "deep" };
+        }
+        if (token === "first")
+          return { items: [sentMessage({ id: "new-2", threadId: "t2" })], nextPageToken: "near" };
+        if (token === "near") return { items: [sentMessage({ id: "new-1", threadId: "t1" })] };
+        return { items: [sentMessage({ id: "deep-reply", threadId: "t3" })] };
+      },
+    );
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("mutation");
+    stage = "later";
+    await runtime.refresh("mutation");
+    await runtime.refresh("poll");
+
+    expect(cache.cachedMessageIds(account.id, ["deep-reply"]).size).toBe(1);
+  });
+
+  it("keeps reading past an empty Sent page that has a next page", async () => {
+    const listMessages = vi.fn(
+      async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) => {
+        if (query.folder !== "sent") return { items: [] };
+        if (!page?.pageToken) return { items: [], nextPageToken: "p2" };
+        return { items: [sentMessage({ id: "reply", threadId: "thread-1" })] };
+      },
+    );
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("poll");
+
+    expect(cache.cachedMessageIds(account.id, ["reply"]).size).toBe(1);
+  });
+
+  it("does not cache Sent mail for an account removed while its page loads", async () => {
+    const cache = createCache();
+    let runtime: FluxmailRuntime | undefined;
+    const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) => {
+      if (query.folder !== "sent") return { items: [] };
+      (
+        runtime as unknown as { context: { registry: { removeAccount(id: string): void } } }
+      ).context.registry.removeAccount(account.id);
+      return { items: [sentMessage()] };
+    });
+    runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("poll");
+
+    expect(cache.cachedMessageIds(account.id, ["message"]).size).toBe(0);
+  });
+
+  it("leaves the Sent mailbox to its own first load", async () => {
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages: vi.fn(async (_accountId: string, query: { folder?: string }) => ({
+          items: query.folder === "sent" ? [sentMessage()] : [],
+        })),
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.refresh("poll");
+
+    expect(cache.getPageState(account.id, "sent::").initialized).toBe(false);
+    expect(cache.countThreads({ view: "sent", resultSetKey: "sent::" })).toBe(0);
+  });
+
+  it("keeps syncing Inbox when the Sent listing fails", async () => {
+    const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) => {
+      if (query.folder === "sent") throw new Error("Sent is unavailable");
+      return { items: query.folder === "inbox" ? [inboxMessage()] : [] };
+    });
+    const cache = createCache();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    await expect(runtime.refresh("poll")).resolves.toBe(1);
+    expect(cache.listThreads({ view: "inbox", offset: 0, limit: 10 })).toHaveLength(1);
+  });
+
   it("loads every Drafts page during startup so the count is complete", async () => {
     const cache = createCache();
     cache.putMessages(account, [
@@ -809,7 +1213,7 @@ describe("FluxmailRuntime thread loading", () => {
     ]);
     const listMessages = vi.fn(
       async (_accountId: string, query: { folder?: string }, page?: { pageToken?: string }) => {
-        if (query.folder === "inbox") return { items: [] };
+        if (query.folder !== "drafts") return { items: [] };
         if (!page?.pageToken)
           return {
             items: [
@@ -846,7 +1250,12 @@ describe("FluxmailRuntime thread loading", () => {
     await runtime.refresh("startup");
 
     expect(cache.draftCount()).toBe(2);
-    expect(listMessages).toHaveBeenCalledTimes(3);
+    expect(listMessages.mock.calls.map((call) => call[1])).toEqual([
+      { folder: "inbox" },
+      { folder: "sent" },
+      { folder: "drafts" },
+      { folder: "drafts" },
+    ]);
   });
 
   it("uses provider folder totals for unread counts", () => {
@@ -1814,12 +2223,14 @@ describe("FluxmailRuntime conversation mutations", () => {
     const unread = inboxMessage({ id: "message-1", threadId: "thread-1" });
     cache.putMessages(account, [unread]);
     let resolvePage: ((page: { items: Message[] }) => void) | undefined;
-    const listMessages = vi.fn(
-      () =>
-        new Promise<{ items: Message[] }>((resolve) => {
-          resolvePage = resolve;
-        }),
-    );
+    const listMessages = vi
+      .fn(async (): Promise<{ items: Message[] }> => ({ items: [] }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ items: Message[] }>((resolve) => {
+            resolvePage = resolve;
+          }),
+      );
     let modified = false;
     const getThread = vi.fn(async () => ({
       id: "thread-1",
@@ -3946,6 +4357,16 @@ function inboxMessage(overrides: Partial<Message> = {}): Message {
     flags: { read: false, starred: false, draft: false },
     ...overrides,
   };
+}
+
+function sentMessage(overrides: Partial<Message> = {}): Message {
+  return inboxMessage({
+    folder: { id: "SENT", name: "Sent", role: "sent" },
+    from: { email: account.email },
+    to: [{ email: "sender@example.com" }],
+    flags: { read: true, starred: false, draft: false },
+    ...overrides,
+  });
 }
 
 function draftMessage(overrides: Partial<Message> = {}): Message {

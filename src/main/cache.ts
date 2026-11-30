@@ -383,11 +383,12 @@ export class MailCache {
       .sort((left, right) => Date.parse(left.date) - Date.parse(right.date));
   }
 
+  /** Caches listed messages and returns how many conversations they changed. */
   putMessages(
     account: AccountInfo,
     messages: Message[],
     options: { invalidateBodies?: boolean } = {},
-  ): void {
+  ): number {
     const put = this.db.prepare(`
       INSERT INTO messages(account_id, message_id, thread_id, payload_json, date)
       VALUES (?, ?, ?, ?, ?)
@@ -453,6 +454,7 @@ export class MailCache {
         this.rebuildThread(account, threadId);
       }
     })();
+    return threadIds.size;
   }
 
   putOptimisticDraft(account: AccountInfo, draft: Message): void {
@@ -725,6 +727,12 @@ export class MailCache {
       count: number;
     };
     return row.count;
+  }
+
+  /** Returns which of these provider message ids the cache already holds for the account. */
+  cachedMessageIds(accountId: string, messageIds: string[]): Set<string> {
+    const find = this.db.prepare("SELECT 1 FROM messages WHERE account_id = ? AND message_id = ?");
+    return new Set(messageIds.filter((messageId) => find.get(accountId, messageId)));
   }
 
   messageIds(accountId: string, threadId: string): string[] {
