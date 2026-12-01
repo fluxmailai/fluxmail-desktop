@@ -18,13 +18,13 @@ const packagesCoveredByParentNotice = new Set([
 // Keep immutable upstream sources beside each fallback so license changes can be reviewed.
 const reviewedLicenseFallbacks = new Map([
   [
-    "@googleapis/gmail@18.0.0",
+    "@googleapis/gmail@22.1.0",
     {
       license: "Apache-2.0",
       file: "googleapis-nodejs-client.txt",
       sources: [
-        "https://github.com/googleapis/google-api-nodejs-client/blob/00487776c3500c407b031237be8de3e156380743/src/apis/gmail/package.json",
-        "https://github.com/googleapis/google-api-nodejs-client/blob/00487776c3500c407b031237be8de3e156380743/LICENSE",
+        "https://github.com/googleapis/google-api-nodejs-client/blob/cca42a894b9a7eb6d217e07b99cabe3633430ae3/src/apis/gmail/package.json",
+        "https://github.com/googleapis/google-api-nodejs-client/blob/cca42a894b9a7eb6d217e07b99cabe3633430ae3/LICENSE",
       ],
     },
   ],
@@ -90,34 +90,10 @@ const reviewedLicenseFallbacks = new Map([
       ],
     },
   ],
-  [
-    "eastasianwidth@0.2.0",
-    {
-      license: "MIT",
-      file: "eastasianwidth.txt",
-      sources: [
-        "https://github.com/komagata/eastasianwidth/blob/b89f04d44dc786885615e94cd6e2ba1ef7866fa4/package.json",
-        "https://spdx.org/licenses/MIT.html",
-      ],
-    },
-  ],
 ]);
 // Some packages declare one license in package.json but bundle a notice led by another.
 // Prepend the missing declared-license notice while retaining the package's notice.
 const reviewedLicenseConflicts = new Map([
-  [
-    "@pkgjs/parseargs@0.11.0",
-    {
-      license: "MIT",
-      bundledLicense: "Apache-2.0",
-      file: "pkgjs-parseargs.txt",
-      sources: [
-        "https://github.com/pkgjs/parseargs/blob/1e3a94a5f8fd42e7b56ac4a672adcb224ee3c9ff/package.json",
-        "https://github.com/pkgjs/parseargs/blob/1e3a94a5f8fd42e7b56ac4a672adcb224ee3c9ff/LICENSE",
-        "https://github.com/pkgjs/parseargs/blob/1e3a94a5f8fd42e7b56ac4a672adcb224ee3c9ff/internal/primordials.js",
-      ],
-    },
-  ],
   [
     "@posthog/core@1.69.2",
     {
@@ -143,14 +119,14 @@ const reviewedLicenseConflicts = new Map([
     },
   ],
   [
-    "posthog-node@5.74.0",
+    "posthog-node@6.0.6",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/63bc454a45a86c35bf5a11a84cc876b5345da0ca/packages/node/package.json",
-        "https://github.com/PostHog/posthog-js/blob/63bc454a45a86c35bf5a11a84cc876b5345da0ca/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/b7ace5ddb3f56dff71b912f13281c7524f20bdb9/packages/node/package.json",
+        "https://github.com/PostHog/posthog-js/blob/b7ace5ddb3f56dff71b912f13281c7524f20bdb9/LICENSE",
       ],
     },
   ],
