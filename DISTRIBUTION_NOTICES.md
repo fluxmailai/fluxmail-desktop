@@ -4,7 +4,7 @@ Fluxmail Desktop combines software distributed under separate licenses.
 
 ## Fluxmail Desktop
 
-Files owned by Fluxmail in this repository are Source Code Form under the Mozilla Public License 2.0. The full license is in `LICENSE`.
+Files owned by Fluxmail LLC in this repository are Source Code Form under the Mozilla Public License 2.0. The full license is in `LICENSE`.
 
 The corresponding source code is available at:
 
