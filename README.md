@@ -110,7 +110,7 @@ Fluxmail in the Applications folder checks GitHub Releases at launch and every s
 
 ## License
 
-Files owned by Fluxmail in this repository are licensed under the [Mozilla Public License 2.0](LICENSE). Source code for released versions is available from this repository and its tags.
+Files owned by Fluxmail LLC in this repository are licensed under the [Mozilla Public License 2.0](LICENSE). Source code for released versions is available from this repository and its tags.
 
 Fluxmail Desktop bundles the Fluxmail engine as a separate component. The engine packages keep their own license and source files, and their code is not copied into Desktop-owned source files. Other bundled software remains subject to its own license.
 
