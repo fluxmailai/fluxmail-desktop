@@ -24,10 +24,6 @@ minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
   - '@fluxmail/*'
   - fluxmail
-  # Renovate security update: dompurify@3.4.17
-  - dompurify@3.4.17
-  # Renovate security update: vite@7.3.7
-  - vite@7.3.7
 minimumReleaseAgeExcludePrune: true
 trustPolicy: no-downgrade
 trustPolicyExclude:

@@ -13,8 +13,8 @@ importers:
   .:
     dependencies:
       '@fluxmail/core':
-        specifier: 0.33.1
-        version: 0.33.1
+        specifier: 0.33.2
+        version: 0.33.2
       '@tiptap/extension-link':
         specifier: ^3.35.0
         version: 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
@@ -37,11 +37,11 @@ importers:
         specifier: ^3.5.0
         version: 3.5.0
       fluxmail:
-        specifier: 0.33.1
-        version: 0.33.1(@types/better-sqlite3@9.6.0)(supports-color@8.1.1)
+        specifier: 0.33.2
+        version: 0.33.2(@types/better-sqlite3@9.6.0)(supports-color@8.1.1)
       google-auth-library:
-        specifier: 10.5.0
-        version: 10.5.0(supports-color@8.1.1)
+        specifier: 11.3.4
+        version: 11.3.4(supports-color@8.1.1)
       lucide-react:
         specifier: ^0.577.0
         version: 0.577.0(react@19.3.1)
@@ -538,19 +538,19 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fluxmail/core@0.33.1':
-    resolution: {integrity: sha512-dj3YoveYzvDSHMZBzIpscXIZvy3vEAiuXLQaK3yBpEDo+MA3uz4ipvLCbH3jcZw4JL5Qh7xbsLixGkbCVrRscw==}
+  '@fluxmail/core@0.33.2':
+    resolution: {integrity: sha512-U7/gZA/RB6q3KfZ26e+MFruxrbI9OsyImmG9KGYN/PTRXWScNJUrG/yuoGavLv6F1h1WO0CgbP5KpkE7X6tWpQ==}
 
-  '@fluxmail/provider-gmail@0.33.1':
-    resolution: {integrity: sha512-5xmqmXxQvT4uCtTRSho2ke/IpfZR69o3MIXnAvUY4xcSS0s19zecY2sMdTM7YGxk0QIGAJqTlanfxERAF41OeA==}
+  '@fluxmail/provider-gmail@0.33.2':
+    resolution: {integrity: sha512-G6HNWyzX0wwCQRZnbKob3ijewB2tKsh7+cB/IleCecBAx1HpuneecE5w4LtiBbcGPq5Pwb1fQiyqPoWrznDIqw==}
     peerDependencies:
-      '@fluxmail/core': 0.33.1
+      '@fluxmail/core': 0.33.2
       nodemailer: ^10.4.0
 
-  '@fluxmail/provider-imap@0.33.1':
-    resolution: {integrity: sha512-JUOvSJLMq/REJBg24BN53mKUSWmnNhwdofBsz4sqHVVakA5WMiSmG+bU6PdzB1PI/FimwjfJIuwcDlkwWUH1xw==}
+  '@fluxmail/provider-imap@0.33.2':
+    resolution: {integrity: sha512-HUqrwBt5ejGNu1o9h0S8Iao1g1Bn2GPBTUcob8DhAVcm0XYWq5/jGNsM7635Sm217yCPB5+5JnxcRCSdU8Hd7Q==}
     peerDependencies:
-      '@fluxmail/core': 0.33.1
+      '@fluxmail/core': 0.33.2
       '@types/nodemailer': ^8.0.2
       imapflow: ^2.11.0
       nodemailer: ^10.4.0
@@ -559,17 +559,17 @@ packages:
       '@types/nodemailer':
         optional: true
 
-  '@fluxmail/provider-outlook@0.33.1':
-    resolution: {integrity: sha512-ScMAYKpDAqDbkKd/F7uSFqP1aoHEei3SGHMJoBMiFJVIz7Y0BWXua3pCtUGZq8zHYV7TsA6gS6qXXXRv7YVjjQ==}
+  '@fluxmail/provider-outlook@0.33.2':
+    resolution: {integrity: sha512-Fq7KFdNzk3KbgZgKkLpmOMqXU6+cbgup25zBjXNwiVBKRykzp86kfkKbPecNhjcyJgwjgdm9Wvh2GwUGY0ijfg==}
     peerDependencies:
-      '@fluxmail/core': 0.33.1
+      '@fluxmail/core': 0.33.2
 
   '@gar/promisify@1.1.3':
     resolution: {integrity: sha512-k2Ty1JcVojjJFwrg/ThKi2ujJ7XNLYaFGNB/bWT9wGR+oSMJHMa5w+CUq6p/pVrKeNNgA7pCqEcjSnHVoqJQFw==}
 
-  '@googleapis/gmail@18.0.0':
-    resolution: {integrity: sha512-qC8CaF3mgi8ZMm7IYK1Pk6AF3z2v1IE++8rtn+Mmpx+zIhbS9MMazY7+WicwgLKKskn5zQLXCoNv0Jn7OdFfPg==}
-    engines: {node: '>=12.0.0'}
+  '@googleapis/gmail@22.1.0':
+    resolution: {integrity: sha512-UAvJaEFxWTHaGPZCAnsObwJ717ZgjJRKUpzqQPtxkL1gPV4SyoWgXJp3EjD0oyEYaAJDS+KdvHt/rRiFYHz4bw==}
+    engines: {node: '>=22.0.0'}
 
   '@hono/node-server@2.1.11':
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
@@ -649,10 +649,6 @@ packages:
   '@inquirer/type@2.0.0':
     resolution: {integrity: sha512-XvJRx+2KR3YXyYtPUUy+qd9i7p+GO9Ko6VIIpWlBrpWwXDv8WLFeHTxz35CfQFUiBMLXlGHhGzys7lqit9gWag==}
     engines: {node: '>=18'}
-
-  '@isaacs/cliui@8.0.2':
-    resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
-    engines: {node: '>=12'}
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -1062,10 +1058,6 @@ packages:
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
-
-  '@pkgjs/parseargs@0.11.0':
-    resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
-    engines: {node: '>=14'}
 
   '@playwright/test@1.65.1':
     resolution: {integrity: sha512-y+NCIRm2LvY4slUVWvGh1nujJ8RF/hEisIsq2mtUPgdQC4L701bq5hZGMhrpeXjACvwvO9tj5dJqhvM6TP9lbw==}
@@ -2564,17 +2556,13 @@ packages:
     resolution: {integrity: sha512-dz4HxH6pOvbUzZpZ/yXhafjbR2I8cenK5xL0KtBFb7U2ADsR+OwXifnxZjij/pZWF775uSCMzWVd+jDik2H2IA==}
     engines: {node: '>= 12'}
 
-  fluxmail@0.33.1:
-    resolution: {integrity: sha512-uwyfLgH9RgyDkIn1RqCYsDW75z8XShTOESTqqPDgeHsh/efMLuFhKnx/+8ZnNCoJ0Yr2ASE8d4PP4+Td8x024g==}
+  fluxmail@0.33.2:
+    resolution: {integrity: sha512-zYzARMocAHer0M2Ea/C2KnZOTBLzmuEeBucl1aStHw9iphcZ9Q4aOdnavGQ0cuEZfyRNmaCUnetPVMFxekF9hw==}
     engines: {node: '>=22.22.0'}
     hasBin: true
 
   fmix@0.1.0:
     resolution: {integrity: sha512-Y6hyofImk9JdzU8k5INtTXX1cu8LDlePWDFU5sftm9H+zKCr5SGrVjdhkvsim646cw5zD0nADj8oHyXMZmCZ9w==}
-
-  foreground-child@3.3.1:
-    resolution: {integrity: sha512-gIXjKqtFuWEgzFRJA9WCQeSJLZDjgJUOMCMzxtvFq/37KojM1BFGufqsCy0r4qSQmYLsZYMeyRqzIWOMup03sw==}
-    engines: {node: '>=14'}
 
   formdata-polyfill@4.0.10:
     resolution: {integrity: sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g==}
@@ -2626,17 +2614,13 @@ packages:
     resolution: {integrity: sha512-R1fam6D4CyKQGNlvJne4dkNF+PvUUl7TAJInvTGa9fti9qAv95quQz29GXapA4d8Ec266mJJxFVh82M4GIIGDQ==}
     engines: {node: '>= 12'}
 
-  gaxios@7.1.3:
-    resolution: {integrity: sha512-YGGyuEdVIjqxkxVH1pUTMY/XtmmsApXrCVv5EU25iX6inEPbV+VakJfLealkBtJN69AQmh1eGOdCl9Sm1UP6XQ==}
-    engines: {node: '>=18'}
+  gaxios@8.3.3:
+    resolution: {integrity: sha512-zqPbbtW5bAOZ8BRjS7bxj5VG7PBY5PwKRxpku9NplLqAPmYMoXExL1KOdaK5fHvwRETu3bPplLEsFGDdUUlrpw==}
+    engines: {node: '>=22'}
 
-  gaxios@7.2.0:
-    resolution: {integrity: sha512-CUVb4wcYe+771XevyH6HtGmXFAGGKkIC3kswAP8Z1JCe0j80JMaTPZH930DWFrvo0atjh18Arc0pEyUCWa5bfg==}
-    engines: {node: '>=18'}
-
-  gcp-metadata@8.1.3:
-    resolution: {integrity: sha512-ziTrzUhhpL9Zk5k0HHzgP/KIpWDJT0VMBC/ynt/QIBvTW+UUcSivQRl6VlwTf/EilDxtSWklHoRsKy1c4k+59w==}
-    engines: {node: '>=18'}
+  gcp-metadata@9.2.3:
+    resolution: {integrity: sha512-d2OI/dJJ3IIaeOz3c9jvr5j5G5beI5fQzbgilNiWhDKGwvJN9o10Qub70NkbF6PNJSUoNKZ77JKYGz0Fs4+9Lg==}
+    engines: {node: '>=22'}
 
   generate-function@2.3.1:
     resolution: {integrity: sha512-eeB5GfMNeevm/GRYq20ShmsaGcmI81kIX2K9XQx5miC8KdHaC6Jm0qQ8ZNeGOi7wYB8OsdxKs+Y2oVuTFuVwKQ==}
@@ -2679,11 +2663,6 @@ packages:
     resolution: {integrity: sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==}
     engines: {node: '>= 6'}
 
-  glob@10.5.0:
-    resolution: {integrity: sha512-DfXN8DfhJ7NH3Oe7cFmu3NCu1wKbkReJ8TorzSAFbSKrlNaQSKfIzqYqVY8zlbs2NLBbWpRiU52GX2PbaBVNkg==}
-    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
-    hasBin: true
-
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
     deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
@@ -2709,21 +2688,17 @@ packages:
     resolution: {integrity: sha512-DpLKbNU4WylpxJykQujfCcwYWiV/Jhm50Goo0wrVILAv5jOr9d+H+UR3PhSCD2rCCEIg0uc+G+muBTwD54JhDQ==}
     engines: {node: '>= 0.4'}
 
-  google-auth-library@10.5.0:
-    resolution: {integrity: sha512-7ABviyMOlX5hIVD60YOfHw4/CxOfBhyduaYB+wbFWCWoni4N7SLcV46hrVRktuBbZjFC9ONyqamZITN7q3n32w==}
-    engines: {node: '>=18'}
+  google-auth-library@11.3.4:
+    resolution: {integrity: sha512-RaYCDoeYIIFTRgH8hesSxqLrmtC2l+DB3cSCS/SN1TPGjI2VpPdJmF3bfRLUn8VvP/4I2Af9fsktw2f9SvVSVg==}
+    engines: {node: '>=22'}
 
-  google-logging-utils@1.1.3:
-    resolution: {integrity: sha512-eAmLkjDjAFCVXg7A1unxHsLf961m6y17QFqXqAXGj/gVkKFrEICfStRfwUlGNfeCEjNRa32JEWOUTlYXPyyKvA==}
-    engines: {node: '>=14'}
+  google-logging-utils@2.2.0:
+    resolution: {integrity: sha512-Q6HuSEyoaxi0AgqUrOYb2gc77fDl4QugRoHpreI8VpW/VzPsoKyxjL8tGKLmZpWlvC1uVBXM85tykoQpCGBF5g==}
+    engines: {node: '>=22'}
 
-  google-logging-utils@1.1.4:
-    resolution: {integrity: sha512-LXxE6ND+JHhDPYtPFt3oeWrjxFPrnRZCZ4At6lpbi1ZDSAN7bmGET9s53vvARbxT93p+xpeDUbc/nCR4C+7vcw==}
-    engines: {node: '>=14'}
-
-  googleapis-common@8.0.3:
-    resolution: {integrity: sha512-7g1yzQKx0mmNTjiK0H9dJ8eqKqDBveES9vLHeg5neb3BMQy/d1oQefIMhIpOVT8a+f+LOcixMEdRbFIW/cQUJw==}
-    engines: {node: '>=18'}
+  googleapis-common@9.3.1:
+    resolution: {integrity: sha512-wtv/e7JYgmtpIPcSez2EFD/Wx49DPsRX2rj15D7hTwc7tDsP82dcwoX/I4+zE38mu6S9PcghizzzADLf+ZMunA==}
+    engines: {node: '>=22'}
 
   gopd@1.2.0:
     resolution: {integrity: sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg==}
@@ -2738,10 +2713,6 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
-
-  gtoken@8.0.0:
-    resolution: {integrity: sha512-+CqsMbHPiSTdtSO14O51eMNlrp9N79gmeqmXeouJOhfucAedHw9noVe/n5uJk3tbKE6a+6ZCQg3RPhVhHByAIw==}
-    engines: {node: '>=18'}
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -2943,9 +2914,6 @@ packages:
     resolution: {integrity: sha512-FFUtZMpoZ8RqHS3XeXEmHWLA4thH+ZxCv2lOiPIn1Xc7CxrqhWzNSDzD+/chS/zbYezmiwWLdQC09JdQKmthOw==}
     engines: {node: '>=20'}
 
-  jackspeak@3.4.3:
-    resolution: {integrity: sha512-OGlZQpz2yfahA/Rd1Y8Cd9SIEsqvXkLVoSw/cgwhnhFMDbsQFeZYoJJ7bIZBS9BcamUW96asq/npPWugM+RQBw==}
-
   jest-worker@27.5.1:
     resolution: {integrity: sha512-7vuh85V5cdDofPyxn58nrPjBktZo0u9x1g8WtjQol+jZDaE+fhN+cIvTj11GndBnMnyfrUOG1sZQxCdjKh+DKg==}
     engines: {node: '>= 10.13.0'}
@@ -3136,9 +3104,6 @@ packages:
   lowercase-keys@2.0.0:
     resolution: {integrity: sha512-tqNXrS78oMOE73NMxK4EMLQsQowWf8jKooH9g7xPavRT706R6bkQJ6DY2Te7QukaZsulxa30wQ7bk0pm4XiHmA==}
     engines: {node: '>=8'}
-
-  lru-cache@10.4.3:
-    resolution: {integrity: sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ==}
 
   lru-cache@11.5.2:
     resolution: {integrity: sha512-4pfM1Ff0x50o0tQwb5ucw/RzNyD0/YJME6IVcStalZuMWxdt3sR3huStTtxz4PUmvZfRguvDejasvQ2kifR11g==}
@@ -3533,9 +3498,6 @@ packages:
     resolution: {integrity: sha512-U1etNYuMJoIz3ZXSrrySFjsXQTWOx2/jdi86L+2pRvph/qMKL6sbcCYdH23fqsbm8TH2Gn0OybpT4eSFlCVHww==}
     engines: {node: '>=4'}
 
-  package-json-from-dist@1.0.1:
-    resolution: {integrity: sha512-UEZIS3/by4OC8vL3P2dTXRETpebLI2NiI5vIrjaD/5UtrkFX/tNbwjTSRAGC/+7CAo2pIcBaRgWmcBBHcsaCIw==}
-
   package-json@10.0.1:
     resolution: {integrity: sha512-ua1L4OgXSBdsu1FPb7F3tYH0F48a6kxvod4pLUlGY9COeJAJQNX/sNH2IiEmsxw7lqYiAwrdHMjz1FctOsyDQg==}
     engines: {node: '>=18'}
@@ -3576,10 +3538,6 @@ packages:
 
   path-parse@1.0.7:
     resolution: {integrity: sha512-LDJzPVEEEPR+y48z93A0Ed0yXb8pAByGWo/k5YYdYgpY2/2EsOsksJrq7lOHxryrVOn1ejG6oAp8ahvOIQD8sw==}
-
-  path-scurry@1.11.1:
-    resolution: {integrity: sha512-Xa4Nw17FS9ApQFJ9umLiJS4orGjm7ZzwUrwamcGQuHSzDyth9boKDaycYdDcZDuqYATXw4HFXgaqWTctW/v1HA==}
-    engines: {node: '>=16 || 14 >=14.18'}
 
   path-type@2.0.0:
     resolution: {integrity: sha512-dUnb5dXUf+kzhC/W/F4e5/SkluXIFf5VUHolW1Eg1irn1hGWjPGdsRcvYJ1nD6lhk8Ir7VM0bHJKsYTx8Jx9OQ==}
@@ -3646,8 +3604,8 @@ packages:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
     engines: {node: ^10 || ^12 || >=14}
 
-  posthog-node@5.74.0:
-    resolution: {integrity: sha512-lAnGzPVobruQ7rZe45kzcXKZAcCK3J+1dMNS3WOOdx9mnM4ECRc2WRxBdS1ncBO/h/vDtHIEmcuIr/LUxxze5w==}
+  posthog-node@6.0.6:
+    resolution: {integrity: sha512-7FMMQ4fk4Uqg/w2zpKVS8/Yv0doIz0HRcWML4WhxDTqqkS7eyXCvfGUuh+wLJbWYvdSm/7QNu9eeL31++G/dOw==}
     engines: {node: ^20.20.0 || >=22.22.0}
     peerDependencies:
       '@opentelemetry/api': ^1.2.0
@@ -3888,10 +3846,6 @@ packages:
   rimraf@3.0.2:
     resolution: {integrity: sha512-JZkJMZkAGFFPP2YqXZXPbMlMBgsxzE8ILs4lMIX/2o0L9UBw9O/Y3o6wFw/i9YLapcUJWwqbi3kdxIPdC62TIA==}
     deprecated: Rimraf versions prior to v4 are no longer supported
-    hasBin: true
-
-  rimraf@5.0.10:
-    resolution: {integrity: sha512-l0OE8wL34P4nJH/H2ffoaniAokM2qSmrtXHmlpvYr5AVVX8msAyW0l8NVJFDxlSK4u3Uh/f41cQheDVdnYijwQ==}
     hasBin: true
 
   roarr@2.15.4:
@@ -5154,39 +5108,39 @@ snapshots:
   '@floating-ui/utils@0.2.12':
     optional: true
 
-  '@fluxmail/core@0.33.1':
+  '@fluxmail/core@0.33.2':
     dependencies:
       htmlparser2: 12.0.0
 
-  '@fluxmail/provider-gmail@0.33.1(@fluxmail/core@0.33.1)(nodemailer@10.6.1)(supports-color@8.1.1)':
+  '@fluxmail/provider-gmail@0.33.2(@fluxmail/core@0.33.2)(nodemailer@10.6.1)(supports-color@8.1.1)':
     dependencies:
-      '@fluxmail/core': 0.33.1
-      '@googleapis/gmail': 18.0.0(supports-color@8.1.1)
-      googleapis-common: 8.0.3(supports-color@8.1.1)
+      '@fluxmail/core': 0.33.2
+      '@googleapis/gmail': 22.1.0(supports-color@8.1.1)
+      googleapis-common: 9.3.1(supports-color@8.1.1)
       https-proxy-agent: 7.0.6(supports-color@8.1.1)
       iconv-lite: 0.7.3
       nodemailer: 10.6.1
     transitivePeerDependencies:
       - supports-color
 
-  '@fluxmail/provider-imap@0.33.1(@fluxmail/core@0.33.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)':
+  '@fluxmail/provider-imap@0.33.2(@fluxmail/core@0.33.2)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)':
     dependencies:
-      '@fluxmail/core': 0.33.1
+      '@fluxmail/core': 0.33.2
       iconv-lite: 0.7.3
       imapflow: 2.12.2
       libmime: 5.6.5
       nodemailer: 10.6.1
       postal-mime: 4.2.1
 
-  '@fluxmail/provider-outlook@0.33.1(@fluxmail/core@0.33.1)':
+  '@fluxmail/provider-outlook@0.33.2(@fluxmail/core@0.33.2)':
     dependencies:
-      '@fluxmail/core': 0.33.1
+      '@fluxmail/core': 0.33.2
 
   '@gar/promisify@1.1.3': {}
 
-  '@googleapis/gmail@18.0.0(supports-color@8.1.1)':
+  '@googleapis/gmail@22.1.0(supports-color@8.1.1)':
     dependencies:
-      googleapis-common: 8.0.3(supports-color@8.1.1)
+      googleapis-common: 9.3.1(supports-color@8.1.1)
     transitivePeerDependencies:
       - supports-color
 
@@ -5306,15 +5260,6 @@ snapshots:
   '@inquirer/type@2.0.0':
     dependencies:
       mute-stream: 1.0.0
-
-  '@isaacs/cliui@8.0.2':
-    dependencies:
-      string-width: 5.1.2
-      string-width-cjs: string-width@4.2.3
-      strip-ansi: 7.2.0
-      strip-ansi-cjs: strip-ansi@6.0.1
-      wrap-ansi: 8.1.0
-      wrap-ansi-cjs: wrap-ansi@7.0.0
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:
@@ -5573,9 +5518,6 @@ snapshots:
     optional: true
 
   '@pinojs/redact@0.4.0': {}
-
-  '@pkgjs/parseargs@0.11.0':
-    optional: true
 
   '@playwright/test@1.65.1':
     dependencies:
@@ -6920,12 +6862,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fluxmail@0.33.1(@types/better-sqlite3@9.6.0)(supports-color@8.1.1):
+  fluxmail@0.33.2(@types/better-sqlite3@9.6.0)(supports-color@8.1.1):
     dependencies:
-      '@fluxmail/core': 0.33.1
-      '@fluxmail/provider-gmail': 0.33.1(@fluxmail/core@0.33.1)(nodemailer@10.6.1)(supports-color@8.1.1)
-      '@fluxmail/provider-imap': 0.33.1(@fluxmail/core@0.33.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)
-      '@fluxmail/provider-outlook': 0.33.1(@fluxmail/core@0.33.1)
+      '@fluxmail/core': 0.33.2
+      '@fluxmail/provider-gmail': 0.33.2(@fluxmail/core@0.33.2)(nodemailer@10.6.1)(supports-color@8.1.1)
+      '@fluxmail/provider-imap': 0.33.2(@fluxmail/core@0.33.2)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)
+      '@fluxmail/provider-outlook': 0.33.2(@fluxmail/core@0.33.2)
       '@hono/node-server': 2.1.11(hono@4.13.20)
       '@hono/zod-openapi': 1.6.3(hono@4.13.20)(zod@4.6.7)
       '@modelcontextprotocol/client': 2.4.0
@@ -6940,7 +6882,7 @@ snapshots:
       mime-types: 3.0.2
       nodemailer: 10.6.1
       postal-mime: 4.2.1
-      posthog-node: 5.74.0
+      posthog-node: 6.0.6
       smol-toml: 1.9.1
       unpdf: 2.2.1
       update-notifier: 7.3.1
@@ -6986,11 +6928,6 @@ snapshots:
     dependencies:
       imul: 1.0.1
     optional: true
-
-  foreground-child@3.3.1:
-    dependencies:
-      cross-spawn: 7.0.6
-      signal-exit: 4.1.0
 
   formdata-polyfill@4.0.10:
     dependencies:
@@ -7050,16 +6987,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gaxios@7.1.3(supports-color@8.1.1):
-    dependencies:
-      extend: 3.0.2
-      https-proxy-agent: 7.0.6(supports-color@8.1.1)
-      node-fetch: 3.3.2
-      rimraf: 5.0.10
-    transitivePeerDependencies:
-      - supports-color
-
-  gaxios@7.2.0(supports-color@8.1.1):
+  gaxios@8.3.3(supports-color@8.1.1):
     dependencies:
       extend: 3.0.2
       https-proxy-agent: 7.0.6(supports-color@8.1.1)
@@ -7067,10 +6995,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  gcp-metadata@8.1.3(supports-color@8.1.1):
+  gcp-metadata@9.2.3(supports-color@8.1.1):
     dependencies:
-      gaxios: 7.1.3(supports-color@8.1.1)
-      google-logging-utils: 1.1.3
+      gaxios: 8.3.3(supports-color@8.1.1)
+      google-logging-utils: 2.2.0
       json-bigint: 1.0.0
     transitivePeerDependencies:
       - supports-color
@@ -7130,15 +7058,6 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@10.5.0:
-    dependencies:
-      foreground-child: 3.3.1
-      jackspeak: 3.4.3
-      minimatch: 9.0.9
-      minipass: 7.1.3
-      package-json-from-dist: 1.0.1
-      path-scurry: 1.11.1
-
   glob@7.2.3:
     dependencies:
       fs.realpath: 1.0.0
@@ -7180,28 +7099,25 @@ snapshots:
       gopd: 1.2.0
     optional: true
 
-  google-auth-library@10.5.0(supports-color@8.1.1):
+  google-auth-library@11.3.4(supports-color@8.1.1):
     dependencies:
       base64-js: 1.5.1
       ecdsa-sig-formatter: 1.0.11
-      gaxios: 7.2.0(supports-color@8.1.1)
-      gcp-metadata: 8.1.3(supports-color@8.1.1)
-      google-logging-utils: 1.1.4
-      gtoken: 8.0.0(supports-color@8.1.1)
+      gaxios: 8.3.3(supports-color@8.1.1)
+      gcp-metadata: 9.2.3(supports-color@8.1.1)
+      google-logging-utils: 2.2.0
       jws: 4.0.1
     transitivePeerDependencies:
       - supports-color
 
-  google-logging-utils@1.1.3: {}
+  google-logging-utils@2.2.0: {}
 
-  google-logging-utils@1.1.4: {}
-
-  googleapis-common@8.0.3(supports-color@8.1.1):
+  googleapis-common@9.3.1(supports-color@8.1.1):
     dependencies:
       extend: 3.0.2
-      gaxios: 7.1.3(supports-color@8.1.1)
-      google-auth-library: 10.5.0(supports-color@8.1.1)
-      google-logging-utils: 1.1.3
+      gaxios: 8.3.3(supports-color@8.1.1)
+      google-auth-library: 11.3.4(supports-color@8.1.1)
+      google-logging-utils: 2.2.0
       qs: 6.15.3
       url-template: 2.0.8
     transitivePeerDependencies:
@@ -7226,13 +7142,6 @@ snapshots:
   graceful-fs@4.2.10: {}
 
   graceful-fs@4.2.11: {}
-
-  gtoken@8.0.0(supports-color@8.1.1):
-    dependencies:
-      gaxios: 7.2.0(supports-color@8.1.1)
-      jws: 4.0.1
-    transitivePeerDependencies:
-      - supports-color
 
   has-flag@4.0.0: {}
 
@@ -7411,12 +7320,6 @@ snapshots:
   isexe@2.0.0: {}
 
   isexe@4.0.0: {}
-
-  jackspeak@3.4.3:
-    dependencies:
-      '@isaacs/cliui': 8.0.2
-    optionalDependencies:
-      '@pkgjs/parseargs': 0.11.0
 
   jest-worker@27.5.1:
     dependencies:
@@ -7608,8 +7511,6 @@ snapshots:
       wrap-ansi: 8.1.0
 
   lowercase-keys@2.0.0: {}
-
-  lru-cache@10.4.3: {}
 
   lru-cache@11.5.2: {}
 
@@ -7972,8 +7873,6 @@ snapshots:
 
   p-try@1.0.0: {}
 
-  package-json-from-dist@1.0.1: {}
-
   package-json@10.0.1:
     dependencies:
       ky: 1.14.3
@@ -8009,11 +7908,6 @@ snapshots:
   path-key@3.1.1: {}
 
   path-parse@1.0.7: {}
-
-  path-scurry@1.11.1:
-    dependencies:
-      lru-cache: 10.4.3
-      minipass: 7.1.3
 
   path-type@2.0.0:
     dependencies:
@@ -8075,7 +7969,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.2
 
-  posthog-node@5.74.0:
+  posthog-node@6.0.6:
     dependencies:
       '@posthog/core': 1.69.2
 
@@ -8335,10 +8229,6 @@ snapshots:
   rimraf@3.0.2:
     dependencies:
       glob: 7.2.3
-
-  rimraf@5.0.10:
-    dependencies:
-      glob: 10.5.0
 
   roarr@2.15.4:
     dependencies:

@@ -13,6 +13,9 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 ### Fixed
 
 - Show a reply you send from another email app, such as Gmail on the web, in its Inbox conversation at the next sync. Before, it appeared only after you opened All Mail or Sent ([#157](https://github.com/fluxmailai/fluxmail-desktop/pull/157))
+- Try again when the connection to Outlook drops while Fluxmail reads mail, instead of showing an error ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
+- Save drafts and sent copies on IMAP servers that advertise a very large message size limit ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
+- Cancel a draft's scheduled send when you delete the draft. Before, the send stayed pending and failed at its scheduled time ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
 
 ## [0.10.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.10.0) - 2026-11-20
 

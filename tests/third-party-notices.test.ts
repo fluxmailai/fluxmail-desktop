@@ -28,16 +28,11 @@ describe("third-party software notices", () => {
 
   it("uses reviewed fallbacks when packages omit their license files", () => {
     expect(noticeFor("drizzle-orm")).toContain("Apache License");
-    expect(noticeFor("eastasianwidth")).toContain("Copyright (c) 2013 Masaki Komagata");
+    expect(noticeFor("data-uri-to-buffer")).toContain("Copyright (c) 2014 Nathan Rajlich");
   });
 
   it("preserves reviewed notices when package metadata conflicts with the bundled license", () => {
-    for (const packageName of [
-      "@pkgjs/parseargs",
-      "@posthog/core",
-      "@posthog/types",
-      "posthog-node",
-    ]) {
+    for (const packageName of ["@posthog/core", "@posthog/types", "posthog-node"]) {
       const notice = noticeFor(packageName);
       expect(notice).toContain("Declared license: MIT");
       expect(notice).toContain("Permission is hereby granted");
