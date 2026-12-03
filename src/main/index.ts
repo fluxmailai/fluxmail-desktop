@@ -154,16 +154,21 @@ if (!app.isPackaged && process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR) {
   app.setPath("userData", process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR);
 }
 
+// Tests and recordings run without a visible window or a Dock icon.
+const headless = process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1";
+if (headless) app.dock?.hide();
+
 if (!app.requestSingleInstanceLock()) {
   if (!app.isPackaged) {
     console.error(
-      "Fluxmail could not start because another instance is already running. Quit Fluxmail and stop any other Fluxmail development session, then try again.",
+      `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
     );
   }
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!mainWindow) return;
+    // A packaged app started headless still shows its window when opened again.
+    if (!mainWindow || (headless && !app.isPackaged)) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -321,7 +326,7 @@ function createWindow(): void {
       durationMs: launchDuration(),
       cacheHit: cache?.hasCachedMail ?? false,
     });
-    if (process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS !== "1") window.show();
+    if (!headless) window.show();
   });
   window.on("focus", () => {
     if (shouldSyncOnFocus(lastSyncStartedAt, performance.now())) void refresh("poll");
