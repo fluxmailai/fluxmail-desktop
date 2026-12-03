@@ -34,9 +34,16 @@ test("copies a link from the email context menu", async () => {
     await electronApp.evaluate(({ clipboard, ipcMain, Menu }, fixture) => {
       ipcMain.removeHandler("fluxmail:mail:thread");
       ipcMain.handle("fluxmail:mail:thread", () => fixture);
-      clipboard.clear();
+      const state = globalThis as typeof globalThis & {
+        contextMenuLabels?: string[];
+        copiedText?: string;
+      };
+      // Other tests run at the same time and share the system clipboard, so
+      // record what the app copies instead of reading the clipboard back.
+      clipboard.writeText = async (text) => {
+        state.copiedText = text;
+      };
       // Native menus block the test, so record the menu and run "Copy Link" instead of showing it.
-      const state = globalThis as typeof globalThis & { contextMenuLabels?: string[] };
       Menu.prototype.popup = function popup(this: Electron.Menu) {
         state.contextMenuLabels = this.items.map((item) => item.label);
         const copyLink = this.items.find((item) => item.label === "Copy Link");
@@ -55,7 +62,11 @@ test("copies a link from the email context menu", async () => {
       .click({ button: "right" });
 
     await expect
-      .poll(() => electronApp.evaluate(({ clipboard }) => clipboard.readText()))
+      .poll(() =>
+        electronApp.evaluate(
+          () => (globalThis as typeof globalThis & { copiedText?: string }).copiedText,
+        ),
+      )
       .toBe("https://example.com/launch?ref=mail");
     expect(
       await electronApp.evaluate(

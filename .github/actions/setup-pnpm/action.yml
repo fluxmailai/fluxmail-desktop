@@ -21,10 +21,10 @@ runs:
       with:
         path: ~/setup-pnpm
         key: ${{ steps.version.outputs.value }}-${{ inputs.image }}-${{ runner.arch }}
+    # Without a version input, it installs the pnpm that packageManager pins,
+    # the same value the cache key uses.
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
-      with:
-        version: 12.23.0
     # Saved before the install, so the pnpm store inside it is still empty.
     - name: Save pnpm
       if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
