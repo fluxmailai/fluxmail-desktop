@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.23.0
       - uses: actions/setup-node@v7
@@ -108,7 +108,7 @@ jobs:
           FLUXMAIL_DESKTOP_GOOGLE_CLIENT_ID: ${{ secrets.FLUXMAIL_DESKTOP_GOOGLE_CLIENT_ID }}
           FLUXMAIL_DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.FLUXMAIL_DESKTOP_GOOGLE_CLIENT_SECRET }}
         run: pnpm exec electron-forge make --arch=${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fluxmail-${{ matrix.arch }}
           path: |
@@ -121,7 +121,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: fluxmail-*
           path: release
