@@ -214,7 +214,7 @@ verify_app_bundle() {
     return 1
   fi
 
-  better_sqlite_path="$(find "$resources" -type f -name 'better_sqlite3.node' -print -quit)"
+  better_sqlite_path="$(find "$resources" -type f -path "*/better-sqlite3/prebuilds/darwin-${architecture}.node" -print -quit)"
   argon2_path="$(find "$resources" -type f -path "*@node-rs/argon2-darwin-${architecture}/*" -name '*.node' -print -quit)"
 
   if [[ -z "$better_sqlite_path" || -z "$argon2_path" ]]; then
