@@ -31,7 +31,7 @@
     "dompurify": "^3.5.0",
     "fluxmail": "0.33.2",
     "google-auth-library": "11.3.4",
-    "lucide-react": "^0.577.0",
+    "lucide-react": "^1.81.0",
     "parse5": "8.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
