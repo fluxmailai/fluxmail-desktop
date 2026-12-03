@@ -182,6 +182,14 @@ describe("email HTML security", () => {
     );
     expect(document.querySelector("pre")?.style.whiteSpace).toBe("pre");
     expect(document.querySelector("code")?.style.whiteSpace).toBe("pre");
+
+    const escaped = new DOMParser().parseFromString(
+      buildEmailDocument('<div style="white-sp\\61 ce: pre">Prose</div>', {}, false),
+      "text/html",
+    );
+    expect(escaped.querySelector<HTMLElement>("#email-root > div")?.style.whiteSpace).toBe(
+      "pre-wrap",
+    );
   });
 
   it("preserves embedded newsletter styles without loading external stylesheets", () => {
@@ -1080,6 +1088,16 @@ describe("email HTML security", () => {
     expect(hasRemoteImages('<table background="https://images.example/background.png">')).toBe(
       true,
     );
+    // Chromium loads images through these prefixed names and keeps them in the style attribute.
+    for (const declaration of [
+      "-webkit-border-image: url(https://images.example/frame.png) 30 stretch",
+      "-webkit-mask-box-image: url(https://images.example/mask.png)",
+      "-webkit-mask-box-image-source: url(https://images.example/mask.png)",
+      "-webkit-box-reflect: below 0 url(https://images.example/mask.png)",
+      "-webkit-shape-outside: url(https://images.example/shape.png)",
+    ]) {
+      expect(hasRemoteImages(`<div style="${declaration}">Image</div>`), declaration).toBe(true);
+    }
     expect(
       hasRemoteImages('<svg><image href="https://images.example/vector.png"></image></svg>'),
     ).toBe(false);

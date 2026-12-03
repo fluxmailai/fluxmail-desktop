@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@v7
         id: node
         with:
-          node-version: 22.22.0
+          node-version: 22.22.2
           package-manager-cache: false
       # package.json holds the pnpm version, so the key changes with it.
       - name: Restore node_modules
@@ -79,7 +79,7 @@ jobs:
       - uses: actions/setup-node@v7
         id: node
         with:
-          node-version: 22.22.0
+          node-version: 22.22.2
           package-manager-cache: false
       # A hit restores node_modules after postinstall, with Electron and the
       # better-sqlite3 build for it, so the install is skipped.
