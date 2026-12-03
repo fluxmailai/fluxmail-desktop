@@ -139,13 +139,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          # Only whether these are set, so the scripts below never see the
+          # certificate or the API key.
+          HAS_APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
+          HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 != '' }}
         run: |
           signing_mode=developer-id
-          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+          if [[ "$HAS_APPLE_CERTIFICATE" != true ]]; then
             signing_mode=ad-hoc
-          elif [[ -z "$APPLE_API_KEY" ]]; then
+          elif [[ "$HAS_APPLE_API_KEY" != true ]]; then
             signing_mode=self-signed
           fi
           node scripts/release-notes.mjs "${GITHUB_REF_NAME}" \
