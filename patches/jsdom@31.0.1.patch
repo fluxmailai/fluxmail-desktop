@@ -1,0 +1,56 @@
+diff --git a/lib/jsdom/living/css/parse/parser.js b/lib/jsdom/living/css/parse/parser.js
+index a128bbe58c113a0f60dd63a7a3b965b2c86636ef..c1c4ade0fee56de460f0acec469a3ac6f130a403 100644
+--- a/lib/jsdom/living/css/parse/parser.js
++++ b/lib/jsdom/living/css/parse/parser.js
+@@ -1247,26 +1247,35 @@ function parseDeclarations(input, context) {
+     input = stringUtils.copyString(input);
+     key = stringUtils.copyString(key);
+   }
+-  input = normalizeIntoTokens(input);
++  // Fluxmail patch: apply the stylesheet nesting limit to declaration lists too, so a deeply
++  // nested style attribute is dropped instead of overflowing the stack.
++  input = normalizeIntoTokens(input, {});
+   const declarations = [];
+-  while (!input.atEnd()) {
+-    if (input.consumeIf(cssValues.isWhitespace) || input.consumeIf(cssValues.isSemicolon)) {
+-      continue;
+-    }
+-    const token = input.next();
+-    if (token.types[0] === "<at-keyword-token>") {
+-      consumeInvalidRule(input, false, true);
+-      continue;
+-    }
+-    if (token.types[0] === "<ident-token>") {
+-      const definition = contextUtils.getDeclarationDefinition(context, token.value);
+-      const declaration = definition ? parseBlockDeclaration(input, definition, context) : null;
+-      if (!cssValues.isFailure(declaration)) {
+-        declarations.push(declaration);
++  try {
++    while (!input.atEnd()) {
++      if (input.consumeIf(cssValues.isWhitespace) || input.consumeIf(cssValues.isSemicolon)) {
+         continue;
+       }
++      const token = input.next();
++      if (token.types[0] === "<at-keyword-token>") {
++        consumeInvalidRule(input, false, true);
++        continue;
++      }
++      if (token.types[0] === "<ident-token>") {
++        const definition = contextUtils.getDeclarationDefinition(context, token.value);
++        const declaration = definition ? parseBlockDeclaration(input, definition, context) : null;
++        if (!cssValues.isFailure(declaration)) {
++          declarations.push(declaration);
++          continue;
++        }
++      }
++      consumeComponentValues(input, [";"]);
+     }
+-    consumeComponentValues(input, [";"]);
++  } catch (error) {
++    if (!(error instanceof NestingLimitError)) {
++      throw error;
++    }
++    return [];
+   }
+   const ordered = getDeclarationsInSpecifiedOrder(
+     declarations,

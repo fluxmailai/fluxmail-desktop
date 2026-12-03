@@ -30,3 +30,5 @@ trustPolicyExclude:
   - semver@5.7.2
   - semver@6.3.1
   - undici-types@6.21.0
+patchedDependencies:
+  jsdom@31.0.1: patches/jsdom@31.0.1.patch
