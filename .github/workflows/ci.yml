@@ -5,26 +5,131 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+# A new push to a PR cancels its older run. Each push to main gets its own
+# group, so main runs never cancel each other and each one can save caches.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    runs-on: macos-26
-    timeout-minutes: 30
+  # Formatting, lint and types don't need Electron or native modules, so they
+  # run on Linux, which starts sooner than macOS, with install scripts skipped.
+  static:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with:
-          version: 12.23.0
+          persist-credentials: false
+      # Native modules in node_modules are built for the runner image, so the
+      # cache keys name it. ImageOS changes when runs-on does.
+      - name: Read runner image
+        id: image
+        run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          image: ${{ steps.image.outputs.name }}
       - uses: actions/setup-node@v7
+        id: node
         with:
           node-version: 22.22.0
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm notices:generate
+          package-manager-cache: false
+      # package.json holds the pnpm version, so the key changes with it.
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: modules-static-${{ steps.image.outputs.name }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      # Only main saves caches, so a PR can't change what later runs restore.
+      - name: Save node_modules
+        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
+
+  # Third-party notices list the macOS packages, unit tests run under Electron
+  # with better-sqlite3 built for it, and packaging needs macOS.
+  test:
+    runs-on: macos-26
+    # A run without cached dependencies takes about 6 minutes.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Native modules in node_modules are built for the runner image, so the
+      # cache keys name it. ImageOS changes when runs-on does.
+      - name: Read runner image
+        id: image
+        run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          image: ${{ steps.image.outputs.name }}
+      - uses: actions/setup-node@v7
+        id: node
+        with:
+          node-version: 22.22.0
+          package-manager-cache: false
+      # A hit restores node_modules after postinstall, with Electron and the
+      # better-sqlite3 build for it, so the install is skipped.
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: modules-${{ steps.image.outputs.name }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      # On a miss, such as a dependency update, start from main's newest store.
+      - name: Locate pnpm store
+        if: steps.modules.outputs.cache-hit != 'true'
+        id: store-path
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore pnpm store
+        if: steps.modules.outputs.cache-hit != 'true'
+        id: store
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.store-path.outputs.path }}
+          key: store-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            store-${{ steps.image.outputs.name }}-${{ runner.arch }}-
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile
+      - name: Save node_modules
+        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: ${{ steps.modules.outputs.cache-primary-key }}
+      # Drop packages the lockfile no longer uses, so the store doesn't grow
+      # with every dependency update.
+      - name: Prune pnpm store
+        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
+        run: pnpm store prune
+      - name: Save pnpm store
+        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.store-path.outputs.path }}
+          key: ${{ steps.store.outputs.cache-primary-key }}
+
+      - run: pnpm notices:generate
       - run: pnpm test
-      - run: pnpm test:e2e
+      - name: Package the app
+        run: pnpm exec electron-forge package
+      - name: Run end-to-end tests
+        run: pnpm exec playwright test
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
