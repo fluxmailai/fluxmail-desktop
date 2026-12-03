@@ -213,7 +213,7 @@ overrides:
   extract-zip>yauzl: 3.4.0
 
 patchedDependencies:
-  jsdom@31.0.1: 70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c
+  jsdom@31.0.1: d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf
 
 importers:
 
@@ -300,7 +300,7 @@ importers:
         version: 4.3.5(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
       '@testing-library/jest-dom':
         specifier: ^8.0.0
-        version: 8.0.0(@testing-library/dom@10.4.1)(vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)))
+        version: 8.0.0(@testing-library/dom@10.4.1)(vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)))
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -327,7 +327,7 @@ importers:
         version: 45.5.0(supports-color@8.1.1)
       jsdom:
         specifier: 31.0.1
-        version: 31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c)
+        version: 31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf)
       oxfmt:
         specifier: ^0.79.0
         version: 0.79.0
@@ -345,7 +345,7 @@ importers:
         version: 8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
+        version: 5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
 
 packages:
 
@@ -4321,7 +4321,7 @@ snapshots:
       picocolors: 1.1.1
       pretty-format: 27.5.1
 
-  '@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.1)(vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)))':
+  '@testing-library/jest-dom@8.0.0(@testing-library/dom@10.4.1)(vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)))':
     dependencies:
       '@adobe/css-tools': 4.5.0
       '@testing-library/dom': 10.4.1
@@ -4331,7 +4331,7 @@ snapshots:
       picocolors: 1.1.1
       redent: 3.0.0
     optionalDependencies:
-      vitest: 5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
+      vitest: 5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
 
   '@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -5407,7 +5407,7 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c):
+  jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf):
     dependencies:
       '@exodus/bytes': 1.16.0
       bcp-47: 2.1.2
@@ -6315,7 +6315,7 @@ snapshots:
       terser: 5.49.0
       yaml: 2.9.0
 
-  vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)):
+  vitest@5.1.2(@types/node@26.6.6)(jsdom@31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.2(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.49.0)(yaml@2.9.0))
@@ -6333,7 +6333,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.6
-      jsdom: 31.0.1(patch_hash=70e44a1a0fb139b49954227e4213f3ed52e6b0f6abb5d42c427c5d931a71ce5c)
+      jsdom: 31.0.1(patch_hash=d24e0bc21035ee95fa8b292d8ecb5881780ac02bca1760a1ea881bbef7eb92cf)
     transitivePeerDependencies:
       - msw
 

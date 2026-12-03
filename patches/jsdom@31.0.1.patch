@@ -1,14 +1,16 @@
 diff --git a/lib/jsdom/living/css/parse/parser.js b/lib/jsdom/living/css/parse/parser.js
-index a128bbe58c113a0f60dd63a7a3b965b2c86636ef..c1c4ade0fee56de460f0acec469a3ac6f130a403 100644
+index a128bbe58c113a0f60dd63a7a3b965b2c86636ef..b36a52eda25450947161e921f803bbc1b195496b 100644
 --- a/lib/jsdom/living/css/parse/parser.js
 +++ b/lib/jsdom/living/css/parse/parser.js
-@@ -1247,26 +1247,35 @@ function parseDeclarations(input, context) {
+@@ -1247,26 +1247,37 @@ function parseDeclarations(input, context) {
      input = stringUtils.copyString(input);
      key = stringUtils.copyString(key);
    }
 -  input = normalizeIntoTokens(input);
-+  // Fluxmail patch: apply the stylesheet nesting limit to declaration lists too, so a deeply
-+  // nested style attribute is dropped instead of overflowing the stack.
++  // Fluxmail patch: apply the stylesheet nesting limit to declaration lists (style attributes
++  // and cssText) too. Declarations before the over-nested one are kept, and the rest of the
++  // list is dropped instead of overflowing the stack. Chromium keeps later declarations as
++  // well. Single-property setters such as setProperty() still have no limit.
 +  input = normalizeIntoTokens(input, {});
    const declarations = [];
 -  while (!input.atEnd()) {
@@ -28,13 +30,13 @@ index a128bbe58c113a0f60dd63a7a3b965b2c86636ef..c1c4ade0fee56de460f0acec469a3ac6
 +  try {
 +    while (!input.atEnd()) {
 +      if (input.consumeIf(cssValues.isWhitespace) || input.consumeIf(cssValues.isSemicolon)) {
-         continue;
-       }
++        continue;
++      }
 +      const token = input.next();
 +      if (token.types[0] === "<at-keyword-token>") {
 +        consumeInvalidRule(input, false, true);
-+        continue;
-+      }
+         continue;
+       }
 +      if (token.types[0] === "<ident-token>") {
 +        const definition = contextUtils.getDeclarationDefinition(context, token.value);
 +        const declaration = definition ? parseBlockDeclaration(input, definition, context) : null;
@@ -44,13 +46,13 @@ index a128bbe58c113a0f60dd63a7a3b965b2c86636ef..c1c4ade0fee56de460f0acec469a3ac6
 +        }
 +      }
 +      consumeComponentValues(input, [";"]);
-     }
--    consumeComponentValues(input, [";"]);
++    }
 +  } catch (error) {
 +    if (!(error instanceof NestingLimitError)) {
 +      throw error;
-+    }
-+    return [];
+     }
+-    consumeComponentValues(input, [";"]);
++    return getDeclarationsInSpecifiedOrder(declarations, context.definition.value.shorthands);
    }
    const ordered = getDeclarationsInSpecifiedOrder(
      declarations,
