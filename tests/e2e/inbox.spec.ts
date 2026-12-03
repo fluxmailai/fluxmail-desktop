@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -1518,6 +1518,9 @@ test("starts the packaged app with the bundled Fluxmail service", async () => {
       new Promise<string>((resolve) => setTimeout(() => resolve("running"), 3_000)),
     ]);
     expect(status).toBe("running");
+    // A startup error keeps the app running, so also check that the bundled
+    // better-sqlite3 binary loaded and opened the mail cache.
+    expect(existsSync(path.join(dataDirectory, "user-data", "mail-cache.db"))).toBe(true);
   } finally {
     if (child.exitCode === null) {
       child.kill("SIGTERM");

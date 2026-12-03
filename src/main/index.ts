@@ -305,7 +305,7 @@ function createWindow(): void {
     trafficLightPosition: { x: 16, y: 17 },
     backgroundColor: windowBackgroundColor(),
     webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

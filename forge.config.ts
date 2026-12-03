@@ -14,9 +14,9 @@ const packagedPaths = [
   "/node_modules/better-sqlite3/LICENSE",
   "/node_modules/better-sqlite3/package.json",
   "/node_modules/better-sqlite3/lib",
-  "/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
-  "/node_modules/bindings",
-  "/node_modules/file-uri-to-path",
+  // better-sqlite3 ships prebuilt Node-API binaries that load in Electron as is.
+  "/node_modules/better-sqlite3/prebuilds/darwin-arm64.node",
+  "/node_modules/better-sqlite3/prebuilds/darwin-x64.node",
   "/node_modules/@node-rs/argon2",
   "/node_modules/@node-rs/argon2-darwin-arm64",
   "/node_modules/@node-rs/argon2-darwin-x64",
@@ -153,7 +153,7 @@ const config: ForgeConfig = {
     ignore: shouldIgnorePackagedPath,
     ...macPackagingConfig,
   },
-  // postinstall rebuilds the hoisted native module for Electron.
+  // better-sqlite3 uses its prebuilt Node-API binary, so Forge doesn't rebuild it.
   rebuildConfig: { force: true, ignoreModules: ["better-sqlite3"] },
   hooks: {
     async generateAssets() {

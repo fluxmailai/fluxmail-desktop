@@ -29,22 +29,16 @@ Prepare and commit the Common Changelog entry described in the main skill. Confi
 
 Build both `arm64` and `x64` DMGs and ZIPs. Do not assume that passing a JavaScript build proves the native dependencies have the requested architecture.
 
-On Apple Silicon, build the native module for each target before running Forge:
+Both targets build on Apple Silicon without rebuilding native modules first:
 
 ```sh
-pnpm exec electron-rebuild -f -w better-sqlite3 --arch=arm64
 pnpm exec electron-forge make --arch=arm64
 
-pnpm exec electron-rebuild -f -w better-sqlite3 --arch=x64
 NODE_OPTIONS=--max-old-space-size=4096 \
   pnpm exec electron-forge make --arch=x64
 ```
 
-If the x64 rebuild invokes an arm64 Node process, use an official x64 Node toolchain matching the repository's pinned Node version for the rebuild. Run it under Rosetta if needed. Verify any manually acquired toolchain against the publisher's checksum.
-
-Forge's packaged dependencies may include separate architecture packages such as `@node-rs/argon2-darwin-x64`. Confirm the requested package exists before building. Do not copy an unverified native binary from another project.
-
-The root `better-sqlite3` binary changes architecture during this process. Restore it to the host architecture after producing both targets so the workspace remains usable.
+`better-sqlite3` ships prebuilt Node-API binaries for both macOS architectures in `prebuilds/`, and Forge packages both. Forge's packaged dependencies also include separate architecture packages such as `@node-rs/argon2-darwin-x64`. Confirm the requested package exists before building. Do not copy an unverified native binary from another project.
 
 ## Verify the app bundles
 
@@ -54,12 +48,12 @@ For each packaged app, inspect the executable and unpacked native modules:
 file out/Fluxmail-darwin-<arch>/Fluxmail.app/Contents/MacOS/Fluxmail
 rg --files --hidden --no-ignore \
   out/Fluxmail-darwin-<arch>/Fluxmail.app/Contents/Resources \
-  | rg '(better_sqlite3|argon2\.[^/]+)\.node$'
+  | rg '(better-sqlite3/prebuilds/darwin-[^/]+|argon2\.[^/]+)\.node$'
 codesign --verify --deep --strict \
   out/Fluxmail-darwin-<arch>/Fluxmail.app
 ```
 
-Run `file` on the executable, `better_sqlite3.node`, and the target-specific `argon2-darwin-<arch>` binary. Require `arm64` for the Apple Silicon target and `x86_64` for the Intel target. The bundle may contain an unused Argon2 package for the other architecture; do not treat that extra package as the module Electron will load.
+Run `file` on the executable, `better-sqlite3/prebuilds/darwin-<arch>.node`, and the target-specific `argon2-darwin-<arch>` binary. Require `arm64` for the Apple Silicon target and `x86_64` for the Intel target. Each bundle also contains the `better-sqlite3` and Argon2 binaries for the other architecture; do not treat those extra binaries as the modules Electron will load.
 
 Inspect the outer app and the Electron framework:
 

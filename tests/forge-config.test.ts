@@ -14,8 +14,9 @@ describe("Forge package filtering", () => {
   const appRoot = path.join(path.sep, "workspace", "fluxmail-desktop");
 
   it.each([
-    "/.vite/build/main.js",
-    "/node_modules/better-sqlite3/build/Release/better_sqlite3.node",
+    "/.vite/build/main.cjs",
+    "/node_modules/better-sqlite3/prebuilds/darwin-arm64.node",
+    "/node_modules/better-sqlite3/prebuilds/darwin-x64.node",
     "/node_modules/@node-rs/argon2/index.js",
     "/node_modules/@node-rs/argon2-darwin-arm64/argon2.darwin-arm64.node",
     "/node_modules/@node-rs/argon2-darwin-x64/argon2.darwin-x64.node",
@@ -24,8 +25,8 @@ describe("Forge package filtering", () => {
   });
 
   it.each([
-    path.join(appRoot, ".vite", "build", "main.js"),
-    path.join(appRoot, "node_modules", "better-sqlite3", "build", "Release", "better_sqlite3.node"),
+    path.join(appRoot, ".vite", "build", "main.cjs"),
+    path.join(appRoot, "node_modules", "better-sqlite3", "prebuilds", "darwin-arm64.node"),
     path.join(appRoot, "node_modules", "@node-rs", "argon2", "index.js"),
     path.join(
       appRoot,
@@ -43,16 +44,26 @@ describe("Forge package filtering", () => {
     expect(shouldIgnorePackagedPath(path.join(appRoot, "src", "main.ts"), appRoot)).toBe(true);
   });
 
-  it("prepares Electron during install before rebuilding native modules", () => {
+  it.each(["linux-x64.node", "win32-x64.node"])(
+    "leaves out the better-sqlite3 prebuild for other platforms: %s",
+    (file) => {
+      expect(
+        shouldIgnorePackagedPath(
+          path.join("/node_modules/better-sqlite3/prebuilds", file),
+          appRoot,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("prepares Electron during install without rebuilding better-sqlite3", () => {
     const packageJson = JSON.parse(
       fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"),
     ) as {
       scripts: Record<string, string>;
     };
 
-    expect(packageJson.scripts.postinstall).toBe(
-      "install-electron && electron-rebuild -f -w better-sqlite3",
-    );
+    expect(packageJson.scripts.postinstall).toBe("install-electron");
     expect(forgeConfig.rebuildConfig?.ignoreModules).toContain("better-sqlite3");
   });
 
@@ -75,7 +86,10 @@ describe("Forge package filtering", () => {
       identity: "-",
       identityValidation: false,
     });
-    expect(typeof osxSign === "object" && osxSign.optionsForFile?.("Fluxmail.app")).toEqual({
+    expect(
+      typeof osxSign === "object" &&
+        osxSign.optionsForFile?.("Fluxmail.app", { platform: "darwin" }),
+    ).toEqual({
       hardenedRuntime: false,
       timestamp: "none",
     });
@@ -94,7 +108,10 @@ describe("Forge package filtering", () => {
       continueOnError: false,
       identityValidation: false,
     });
-    expect(typeof osxSign === "object" && osxSign.optionsForFile?.("Fluxmail.app")).toEqual({
+    expect(
+      typeof osxSign === "object" &&
+        osxSign.optionsForFile?.("Fluxmail.app", { platform: "darwin" }),
+    ).toEqual({
       hardenedRuntime: false,
       timestamp: "none",
     });
@@ -109,7 +126,10 @@ describe("Forge package filtering", () => {
       APPLE_API_ISSUER: "ISSUER",
     });
     const osxSign = packaging.osxSign;
-    expect(typeof osxSign === "object" && osxSign.optionsForFile?.("Fluxmail.app")).toMatchObject({
+    expect(
+      typeof osxSign === "object" &&
+        osxSign.optionsForFile?.("Fluxmail.app", { platform: "darwin" }),
+    ).toMatchObject({
       hardenedRuntime: true,
     });
     expect(packaging.osxNotarize).toEqual({
