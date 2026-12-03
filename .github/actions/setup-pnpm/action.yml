@@ -27,7 +27,7 @@ runs:
         version: 12.23.0
     # Saved before the install, so the pnpm store inside it is still empty.
     - name: Save pnpm
-      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ~/setup-pnpm
