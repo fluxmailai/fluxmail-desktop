@@ -49,7 +49,7 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       # Only main saves caches, so a PR can't change what later runs restore.
       - name: Save node_modules
-        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true'
+        if: steps.modules.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: node_modules
@@ -107,7 +107,7 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
       - name: Save node_modules
-        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true'
+        if: steps.modules.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: node_modules
@@ -115,10 +115,10 @@ jobs:
       # Drop packages the lockfile no longer uses, so the store doesn't grow
       # with every dependency update.
       - name: Prune pnpm store
-        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
+        if: steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
         run: pnpm store prune
       - name: Save pnpm store
-        if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
+        if: steps.modules.outputs.cache-hit != 'true' && steps.store.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ steps.store-path.outputs.path }}
@@ -129,7 +129,7 @@ jobs:
       - name: Package the app
         run: pnpm exec electron-forge package
       - name: Run end-to-end tests
-        run: pnpm exec playwright test
+        run: pnpm exec playwright test --repeat-each=5
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
