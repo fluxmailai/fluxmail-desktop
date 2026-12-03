@@ -849,6 +849,8 @@ function markFixedWidthTableImage(image: HTMLImageElement): void {
 function normalizePreformattedText(document: Document): void {
   for (const element of document.querySelectorAll<HTMLElement>("[style]")) {
     if (element.closest("pre, code")) continue;
+    // Only declarations that mention white-space can make it `pre`, so the rest skip CSS parsing.
+    if (!/white-space/i.test(element.getAttribute("style") ?? "")) continue;
     const whiteSpace = element.style.whiteSpace.toLowerCase();
     if (whiteSpace === "pre") element.style.whiteSpace = "pre-wrap";
   }
@@ -918,8 +920,8 @@ export function hasRemoteImages(value: string): boolean {
     ])
     .filter((source): source is string => Boolean(source));
   const css = [
-    ...[...document.querySelectorAll<HTMLElement>("[style]")].map(
-      (element) => element.style.cssText,
+    ...[...document.querySelectorAll("[style]")].map(
+      (element) => element.getAttribute("style") ?? "",
     ),
     ...[...document.querySelectorAll("style")].map((style) => style.textContent || ""),
   ];

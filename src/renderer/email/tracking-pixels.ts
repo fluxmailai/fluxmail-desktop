@@ -516,11 +516,12 @@ export function blockTrackingPixels(document: Document): TrackingPixelReport {
     }
   }
 
-  for (const element of document.querySelectorAll<HTMLElement>("[style]")) {
-    const result = removeTrackingCssUrls(element.style.cssText);
+  // The raw attribute, like remote-images.ts, so the scan sees every declaration the sender wrote.
+  for (const element of document.querySelectorAll("[style]")) {
+    const result = removeTrackingCssUrls(element.getAttribute("style") ?? "");
     if (result.trackingPixels.length) {
       for (const detail of result.trackingPixels) record(detail);
-      element.style.cssText = result.value;
+      element.setAttribute("style", result.value);
     }
   }
 
