@@ -1520,7 +1520,11 @@ test("starts the packaged app with the bundled Fluxmail service", async () => {
     expect(status).toBe("running");
     // A startup error keeps the app running, so also check that the bundled
     // better-sqlite3 binary loaded and opened the mail cache.
-    expect(existsSync(path.join(dataDirectory, "user-data", "mail-cache.db"))).toBe(true);
+    await expect
+      .poll(() => existsSync(path.join(dataDirectory, "user-data", "mail-cache.db")), {
+        timeout: 10_000,
+      })
+      .toBe(true);
   } finally {
     if (child.exitCode === null) {
       child.kill("SIGTERM");
