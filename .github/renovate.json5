@@ -53,12 +53,9 @@
       minimumReleaseAge: null,
     },
     {
-      // Electron and its tooling share one pull request for minor, patch and
-      // major updates alike.
       matchPackageNames: ["electron", "@electron/**", "@electron-forge/**"],
       groupName: "Electron",
       groupSlug: "electron",
-      separateMajorMinor: false,
     },
     {
       // fluxmail pins this exact version. Update it with fluxmail.
