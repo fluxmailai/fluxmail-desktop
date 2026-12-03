@@ -10,7 +10,9 @@ runs:
   using: composite
   steps:
     # pnpm/action-setup reinstalls pnpm on every run, which takes 8 to 11s, so
-    # main saves the installed copy under the version package.json pins.
+    # main saves the installed copy under the version package.json pins. The
+    # key also hashes this file, so a new pnpm/action-setup, which can lay out
+    # ~/setup-pnpm differently, doesn't restore a copy an older one saved.
     - name: Read pnpm version
       id: version
       shell: bash
@@ -20,22 +22,46 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ~/setup-pnpm
-        key: ${{ steps.version.outputs.value }}-${{ inputs.image }}-${{ runner.arch }}
+        key: ${{ steps.version.outputs.value }}-${{ inputs.image }}-${{ runner.arch }}-${{ hashFiles('.github/actions/setup-pnpm/action.yml') }}
     # Without a version input, it installs the pnpm that packageManager pins,
     # the same value the cache key uses.
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-    # Saved before the install, so the pnpm store inside it is still empty.
-    - name: Save pnpm
-      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v6
-      with:
-        path: ~/setup-pnpm
-        key: ${{ steps.cache.outputs.cache-primary-key }}
-    # Matches what pnpm/action-setup sets up after its own install.
+    # Matches what pnpm/action-setup v6 sets up after its own install. It
+    # installs a bootstrap pnpm in PNPM_HOME, then self-updates to the pinned
+    # version, which puts that pnpm in PNPM_HOME/bin. Each GITHUB_PATH line goes
+    # in front of the ones before it, so PNPM_HOME/bin comes first.
     - name: Use the restored pnpm
       if: steps.cache.outputs.cache-hit == 'true'
       shell: bash
       run: |
         echo "PNPM_HOME=$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_ENV"
         echo "$HOME/setup-pnpm/node_modules/.bin" >> "$GITHUB_PATH"
+        echo "$HOME/setup-pnpm/node_modules/.bin/bin" >> "$GITHUB_PATH"
+    # Fails here, rather than in a later install, if PATH finds another pnpm,
+    # and before main saves a copy that would fail every later run. It runs
+    # outside the repository, where packageManager can't make pnpm switch to
+    # the pinned version and hide a wrong one on PATH.
+    - name: Check pnpm version
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        PACKAGE_MANAGER: ${{ steps.version.outputs.value }}
+      run: |
+        expected="${PACKAGE_MANAGER%%+*}"
+        bin="$(command -v pnpm)"
+        actual="pnpm@$(pnpm --version)"
+        echo "$actual at $bin"
+        grep -a -m1 '^# cmd-shim-target=' "$bin" || true
+        if [[ "$actual" != "$expected" ]]; then
+          echo "::error::Expected $expected but PATH has $actual at $bin."
+          exit 1
+        fi
+    # Saved before the dependency install, so the store inside it holds only
+    # pnpm itself.
+    - name: Save pnpm
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ~/setup-pnpm
+        key: ${{ steps.cache.outputs.cache-primary-key }}
