@@ -7,7 +7,7 @@ The first release focuses on the work people do every day: a unified inbox, acco
 ## Requirements
 
 - macOS 13 or newer
-- Node.js 22.22 or newer
+- Node.js 22.22.2 or newer (24.15 or newer on Node.js 24)
 - pnpm 11.28.8
 - A Google OAuth desktop client for live Gmail use
 

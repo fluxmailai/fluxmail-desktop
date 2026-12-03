@@ -849,8 +849,9 @@ function markFixedWidthTableImage(image: HTMLImageElement): void {
 function normalizePreformattedText(document: Document): void {
   for (const element of document.querySelectorAll<HTMLElement>("[style]")) {
     if (element.closest("pre, code")) continue;
-    // Only declarations that mention white-space can make it `pre`, so the rest skip CSS parsing.
-    if (!/white-space/i.test(element.getAttribute("style") ?? "")) continue;
+    // Only a declaration that names white-space, or spells it with escapes, can make it `pre`, so
+    // the rest skip CSS parsing.
+    if (!/white-space|\\/i.test(element.getAttribute("style") ?? "")) continue;
     const whiteSpace = element.style.whiteSpace.toLowerCase();
     if (whiteSpace === "pre") element.style.whiteSpace = "pre-wrap";
   }

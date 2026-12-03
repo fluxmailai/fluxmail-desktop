@@ -684,6 +684,12 @@ const IMAGE_PROPERTIES = new Set([
   "-webkit-mask",
   "-webkit-mask-image",
   "shape-outside",
+  // Prefixed names that Chromium loads images through. Style attributes keep them as written.
+  "-webkit-border-image",
+  "-webkit-box-reflect",
+  "-webkit-mask-box-image",
+  "-webkit-mask-box-image-source",
+  "-webkit-shape-outside",
 ]);
 
 /**
