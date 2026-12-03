@@ -2,8 +2,9 @@
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:best-practices", "schedule:weekly", "group:allNonMajor"],
   // Dev dependencies keep the ranges used across the repo, and Docker images
-  // and GitHub's own actions keep their version tags. Third-party actions are
-  // pinned to commit SHAs by hand.
+  // keep their version tags. Every action, GitHub's own included, is pinned to
+  // a commit SHA by hand with a full "# vX.Y.Z" comment. Renovate moves the SHA
+  // and the comment together when a new version comes out.
   ignorePresets: [":pinDevDependencies", "docker:pinDigests", "helpers:pinGitHubActionDigests"],
   labels: ["dependencies"],
   semanticCommits: "enabled",
