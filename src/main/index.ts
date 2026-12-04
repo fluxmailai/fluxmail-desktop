@@ -93,6 +93,7 @@ import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
 import { DesktopPreferences } from "./preferences";
 import { shouldSyncOnFocus } from "./focus-sync";
+import { NEW_MAIL_IDLE_SECONDS, shouldNotifyNewMail } from "./new-mail-notifications";
 import { createSyncQueue, type SyncTrigger } from "./sync-queue";
 import { DesktopUpdater, type UpdateClient } from "./updater";
 import { WindowCloseState } from "./window-close";
@@ -821,6 +822,9 @@ function showNewMail(
   account: AccountInfo,
 ): void {
   if (!Notification.isSupported() || !messages.length) return;
+  const windowFocused = mainWindow?.isFocused() ?? false;
+  const idleState = powerMonitor.getSystemIdleState(NEW_MAIL_IDLE_SECONDS);
+  if (!shouldNotifyNewMail(windowFocused, idleState)) return;
   const count = messages.length;
   const latest = messages[0]!;
   const notification = new Notification({
