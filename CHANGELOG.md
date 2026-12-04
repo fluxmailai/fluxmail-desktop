@@ -4,6 +4,10 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 
 ## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.11.0...HEAD)
 
+### Changed
+
+- Stop showing new-mail notifications while the Fluxmail window is in front, including after you click Refresh. New mail still notifies you when you are in another app, the screen is locked or you have been away from the computer for a minute
+
 ## [0.11.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.11.0) - 2026-12-04
 
 _These artifacts use Fluxmail's self-signed certificate and have not been notarized by Apple, so macOS will require approval before opening the app._
