@@ -2,10 +2,15 @@
 
 Fluxmail Desktop records user-facing changes in this file. The format follows [Common Changelog](https://common-changelog.org/).
 
-## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.10.0...HEAD)
+## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.11.0...HEAD)
+
+## [0.11.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.11.0) - 2026-12-04
+
+_These artifacts use Fluxmail's self-signed certificate and have not been notarized by Apple, so macOS will require approval before opening the app._
 
 ### Added
 
+- Hide older read messages in long conversations behind a row that shows how many there are. Click the row to show them. The first message, the two newest and unread messages stay visible, so an unread message in the middle splits the hidden ones into two rows ([#150](https://github.com/fluxmailai/fluxmail-desktop/pull/150))
 - Check for updates from the About section in Settings, which also says when you have the latest version, when a check fails, and when a copy outside the Applications folder can't update ([#144](https://github.com/fluxmailai/fluxmail-desktop/pull/144))
 - Show "Downloading update" at the bottom of the sidebar while a new version downloads. It changes to "Restart to update" when the update is ready to install ([#144](https://github.com/fluxmailai/fluxmail-desktop/pull/144))
 - Check for new mail when you switch back to the Fluxmail window, at most once every 15 seconds ([#157](https://github.com/fluxmailai/fluxmail-desktop/pull/157))
@@ -13,9 +18,14 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 ### Fixed
 
 - Show a reply you send from another email app, such as Gmail on the web, in its Inbox conversation at the next sync. Before, it appeared only after you opened All Mail or Sent ([#157](https://github.com/fluxmailai/fluxmail-desktop/pull/157))
+- Remove the Bcc header before sending an IMAP draft that another mail app saved with LF line endings. Before, every recipient could see the Bcc addresses ([#147](https://github.com/fluxmailai/fluxmail-desktop/pull/147))
 - Try again when the connection to Outlook drops while Fluxmail reads mail, instead of showing an error ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
 - Save drafts and sent copies on IMAP servers that advertise a very large message size limit ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
 - Cancel a draft's scheduled send when you delete the draft. Before, the send stayed pending and failed at its scheduled time ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
+- Try again once when an IMAP server briefly refuses to open a folder, instead of showing an error ([#153](https://github.com/fluxmailai/fluxmail-desktop/pull/153))
+- Stop showing an error when you delete a Gmail draft that Gmail already deleted on an earlier attempt ([#153](https://github.com/fluxmailai/fluxmail-desktop/pull/153))
+- Use the existing Gmail label when adding a label runs into one with the same name, instead of showing an error ([#153](https://github.com/fluxmailai/fluxmail-desktop/pull/153))
+- Retry a scheduled send from an IMAP account later when its outgoing mail server temporarily turns the connection away ([#158](https://github.com/fluxmailai/fluxmail-desktop/pull/158))
 
 ## [0.10.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.10.0) - 2026-11-20
 

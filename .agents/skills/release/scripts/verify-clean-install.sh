@@ -62,7 +62,7 @@ case "$(uname -m)" in
     ;;
 esac
 
-dmg_path="out/make/Fluxmail-${version}-${architecture}.dmg"
+dmg_path="out/make/dmg/${architecture}/Fluxmail-${version}-${architecture}.dmg"
 zip_path="out/make/zip/darwin/${architecture}/Fluxmail-darwin-${architecture}-${version}.zip"
 
 for artifact_path in "$dmg_path" "$zip_path"; do
