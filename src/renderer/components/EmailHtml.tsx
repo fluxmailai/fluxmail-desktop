@@ -36,6 +36,7 @@ export function EmailHtml({
   onFindMatchCountChange,
   onTrackingPixelsChange,
   collapseQuotedHistory = false,
+  onReady,
 }: {
   message: MailMessage;
   blockRemoteImages?: boolean;
@@ -50,6 +51,11 @@ export function EmailHtml({
   onTrackingPixelsChange?(trackingPixels: TrackingPixelDetail[]): void;
   /** Hides the quoted history of a received message behind a button. */
   collapseQuotedHistory?: boolean;
+  /**
+   * Called when the message's document is in the frame and the frame has its height. It runs
+   * again each time the frame reloads, such as when remote images are allowed.
+   */
+  onReady?(): void;
 }) {
   const [remoteImages, setRemoteImages] = useState<{
     policyKey: string;
@@ -95,6 +101,8 @@ export function EmailHtml({
   const onFindMatchCountChangeRef = useRef(onFindMatchCountChange);
   const onErrorRef = useRef(onError);
   const onMailtoRef = useRef(onMailto);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   currentPolicyKeyRef.current = policyKey;
   onFindMatchCountChangeRef.current = onFindMatchCountChange;
   onErrorRef.current = onError;
@@ -326,6 +334,11 @@ export function EmailHtml({
     poll();
     return () => window.cancelAnimationFrame(pollFrame);
   }, [attachFrame, rendered.sourceId]);
+
+  // Attaching sets the frame's height in the same update, so this runs once it has been applied.
+  useEffect(() => {
+    if (frameVersion) onReadyRef.current?.();
+  }, [frameVersion]);
 
   // Runs before the find highlighting below, which skips text that is hidden.
   useEffect(() => {

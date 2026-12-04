@@ -46,12 +46,15 @@ import {
 } from "./Controls";
 import { conversationTitle } from "../email/quoted-reply";
 import { participantSeparator } from "../../shared/thread-participants";
+import { ListMotionItem, useListMotion } from "./ListMotion";
 import { MailSearchBox } from "./MailSearchBox";
 import { OverlayScrollbar } from "./OverlayScrollbar";
 
 interface Props {
   view: MailboxView;
   title: string;
+  /** Names the open mailbox, account and label included. Rows only animate within one mailbox. */
+  mailboxKey: string;
   threads: ThreadSummary[];
   selected?: ThreadSummary;
   selection: Set<string>;
@@ -151,6 +154,37 @@ export function ThreadListPane(props: Props) {
       ]),
     [groups],
   );
+  const entryKeys = useMemo(() => entries.map(threadListEntryKey), [entries]);
+  const motion = useListMotion(props.mailboxKey, entryKeys, scroller);
+  const renderEntry = (entry: ThreadListEntry) => {
+    if (entry.type === "group") return <div className="thread-date-group">{entry.label}</div>;
+    const thread = entry.thread;
+    return (
+      <ThreadRow
+        thread={thread}
+        active={threadKey(thread) === (props.selected ? threadKey(props.selected) : "")}
+        checked={props.selection.has(threadKey(thread))}
+        onOpen={() => props.onSelect(thread)}
+        onCheck={() => props.onToggleSelection(thread)}
+        moveLabel={mailboxMoveLabel(props.view)}
+        restore={props.view === "trash"}
+        onMove={
+          mailboxCanMove(props.view)
+            ? () => void props.onModify(mailboxMoveAction(props.view), [thread])
+            : undefined
+        }
+        draftLabel={props.view === "scheduled" ? "Scheduled" : "Draft"}
+        onToggleRead={() =>
+          void props.onModify({ type: thread.unread ? "markRead" : "markUnread" }, [thread])
+        }
+        onStar={() => void props.onModify({ type: thread.starred ? "unstar" : "star" }, [thread])}
+        contextOpen={contextThreadKey === threadKey(thread)}
+        onContextMenu={(point) =>
+          setContextMenu({ id: ++contextMenuSequence.current, thread, ...point })
+        }
+      />
+    );
+  };
   return (
     <section className="thread-pane">
       <header className="thread-header">
@@ -284,47 +318,16 @@ export function ThreadListPane(props: Props) {
         ) : props.threads.length ? (
           <Virtuoso
             data={entries}
-            computeItemKey={(_index, entry) =>
-              entry.type === "thread" ? `thread:${threadKey(entry.thread)}` : `group:${entry.label}`
-            }
+            computeItemKey={(_index, entry) => threadListEntryKey(entry)}
             scrollerRef={handleScrollerRef}
             endReached={() => {
               if (props.hasMore && !props.loadingMore) props.onLoadMore();
             }}
-            itemContent={(_index, entry) => {
-              if (entry.type === "group")
-                return <div className="thread-date-group">{entry.label}</div>;
-              const thread = entry.thread;
-              return (
-                <ThreadRow
-                  thread={thread}
-                  active={threadKey(thread) === (props.selected ? threadKey(props.selected) : "")}
-                  checked={props.selection.has(threadKey(thread))}
-                  onOpen={() => props.onSelect(thread)}
-                  onCheck={() => props.onToggleSelection(thread)}
-                  moveLabel={mailboxMoveLabel(props.view)}
-                  restore={props.view === "trash"}
-                  onMove={
-                    mailboxCanMove(props.view)
-                      ? () => void props.onModify(mailboxMoveAction(props.view), [thread])
-                      : undefined
-                  }
-                  draftLabel={props.view === "scheduled" ? "Scheduled" : "Draft"}
-                  onToggleRead={() =>
-                    void props.onModify({ type: thread.unread ? "markRead" : "markUnread" }, [
-                      thread,
-                    ])
-                  }
-                  onStar={() =>
-                    void props.onModify({ type: thread.starred ? "unstar" : "star" }, [thread])
-                  }
-                  contextOpen={contextThreadKey === threadKey(thread)}
-                  onContextMenu={(point) =>
-                    setContextMenu({ id: ++contextMenuSequence.current, thread, ...point })
-                  }
-                />
-              );
-            }}
+            itemContent={(index, entry) => (
+              <ListMotionItem motion={motion} itemKey={threadListEntryKey(entry)} index={index}>
+                {renderEntry(entry)}
+              </ListMotionItem>
+            )}
             components={{
               Footer: () =>
                 props.loadingMore ? (
@@ -351,6 +354,12 @@ export function ThreadListPane(props: Props) {
       ) : null}
     </section>
   );
+}
+
+type ThreadListEntry = { type: "group"; label: string } | { type: "thread"; thread: ThreadSummary };
+
+function threadListEntryKey(entry: ThreadListEntry): string {
+  return entry.type === "thread" ? `thread:${threadKey(entry.thread)}` : `group:${entry.label}`;
 }
 
 /**

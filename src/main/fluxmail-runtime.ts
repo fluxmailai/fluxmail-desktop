@@ -86,6 +86,8 @@ const MAX_THREAD_PREFETCH = 10;
 const THREAD_PREFETCH_CONCURRENCY = 2;
 const MAX_THREAD_LOAD_ATTEMPTS = 3;
 const SEND_AS_CACHE_MS = 10 * 60_000;
+/** How long a delivered message waits for its Sent copy before it stops showing as sending. */
+const SENT_COPY_FETCH_TIMEOUT_MS = 15_000;
 /**
  * The recent-Sent sync reads Sent pages of this size, newest first, until a page holds only
  * cached messages. A poll usually needs one page. After a long gap it reads at most the page
@@ -137,6 +139,8 @@ export class FluxmailRuntime {
   private readonly recentSentGaps = new Map<string, SentGap[]>();
   private readonly scheduledCacheTimers = new Map<string, ScheduledCacheTimer>();
   private readonly undoScheduleIds = new Set<string>();
+  /** Sent schedules whose Sent copy is still being fetched. They still count as sending. */
+  private readonly completingScheduleIds = new Set<string>();
   private readonly providerMutationQueues = new Map<string, Promise<void>>();
   private readonly threadFetches = new Map<
     string,
@@ -181,6 +185,7 @@ export class FluxmailRuntime {
     for (const tracking of this.scheduledCacheTimers.values()) clearTimeout(tracking.timer);
     this.scheduledCacheTimers.clear();
     this.undoScheduleIds.clear();
+    this.completingScheduleIds.clear();
     this.context.scheduler.stop();
     this.context.licenseController.stop();
     await this.context.telemetry.shutdown();
@@ -1366,8 +1371,9 @@ export class FluxmailRuntime {
 
   private cancelSchedulesForDraft(accountId: string, draftId: string): CanceledSchedule[] {
     const canceled: CanceledSchedule[] = [];
+    // A completing schedule has already sent, so there is nothing to cancel.
     for (const scheduled of this.activeScheduled([accountId], true).filter(
-      (item) => item.draftId === draftId,
+      (item) => item.draftId === draftId && !this.completingScheduleIds.has(item.scheduleId),
     )) {
       const undo = this.undoScheduleIds.has(scheduled.scheduleId);
       this.context.service.cancelScheduled(scheduled.scheduleId);
@@ -1548,18 +1554,23 @@ export class FluxmailRuntime {
     const includedAccounts = accountIds ? new Set(accountIds) : undefined;
     return this.context.service
       .listScheduled()
-      .filter(
-        (item) =>
-          (item.status === "pending" || item.status === "sending") &&
-          (includeUndo || !this.undoScheduleIds.has(item.scheduleId)) &&
-          (!includedAccounts || includedAccounts.has(item.accountId)),
-      )
+      .filter((item) => {
+        const completing = this.completingScheduleIds.has(item.scheduleId);
+        return (
+          (item.status === "pending" || item.status === "sending" || completing) &&
+          (includeUndo || (!this.undoScheduleIds.has(item.scheduleId) && !completing)) &&
+          (!includedAccounts || includedAccounts.has(item.accountId))
+        );
+      })
       .map((item) => ({
         scheduleId: item.scheduleId,
         accountId: item.accountId,
         draftId: item.draftId,
         sendAt: item.sendAt,
-        ...(this.undoScheduleIds.has(item.scheduleId) ? { pendingSend: true } : {}),
+        ...(this.undoScheduleIds.has(item.scheduleId) ||
+        this.completingScheduleIds.has(item.scheduleId)
+          ? { pendingSend: true }
+          : {}),
       }));
   }
 
@@ -1613,16 +1624,31 @@ export class FluxmailRuntime {
     target: ScheduledCacheTarget,
     sentThreadId: string,
   ): Promise<void> {
-    this.undoScheduleIds.delete(target.scheduleId);
     const account = this.accounts().find((candidate) => candidate.id === target.accountId);
-    if (!account) return;
-    this.options.cache.deleteDraft(account, target.draftId);
-    this.options.onCacheChanged();
+    if (!account) {
+      this.undoScheduleIds.delete(target.scheduleId);
+      return;
+    }
+    // Swap the draft for the Sent copy in one change. Removing the draft first would move the
+    // conversation back to its previous date until the Sent copy arrived.
+    this.completingScheduleIds.add(target.scheduleId);
+    let thread: Thread | undefined;
     try {
-      const thread = await this.context.service.getThread(target.accountId, sentThreadId);
+      thread = await withTimeout(
+        this.context.service.getThread(target.accountId, sentThreadId),
+        SENT_COPY_FETCH_TIMEOUT_MS,
+      );
+    } catch {
+      thread = undefined;
+    } finally {
+      this.completingScheduleIds.delete(target.scheduleId);
+      this.undoScheduleIds.delete(target.scheduleId);
+    }
+    this.options.cache.deleteDraft(account, target.draftId);
+    if (thread) {
       this.options.cache.putThread(account, thread);
       this.includeThreadInViews(target.accountId, sentThreadId, ["sent", "all"]);
-    } catch {
+    } else {
       this.options.cache.invalidateThread(target.accountId, sentThreadId);
     }
     this.options.onCacheChanged();
@@ -2200,6 +2226,21 @@ function escapeHtml(value: string): string {
     /[&<>]/g,
     (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]!,
   );
+}
+
+/** Resolves to undefined if the promise hasn't settled in time. */
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function sameEmail(left: string, right: string): boolean {

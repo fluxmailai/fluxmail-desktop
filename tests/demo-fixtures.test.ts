@@ -7,6 +7,7 @@ import {
   DEMO_THREAD_SPECS,
 } from "../src/main/demo-fixtures";
 import { FakeFluxmailRuntime } from "../src/main/fake-runtime";
+import { replyRecipients } from "../src/shared/reply-recipients";
 
 const anchor = new Date(2026, 6, 20, 12, 0, 0);
 
@@ -180,6 +181,32 @@ describe("desktop demo fixtures", () => {
       scheduledCount: 0,
     });
     await runtime.cancelScheduled(undoDelivery.scheduleId);
+    await runtime.shutdown();
+  });
+
+  it("addresses a pending undo-send reply as the engine does", async () => {
+    const runtime = new FakeFluxmailRuntime({
+      analytics: {} as DesktopAnalytics,
+      onCacheChanged() {},
+      onLicenseChanged() {},
+    });
+    const thread = await runtime.getThread(DEMO_ACCOUNT_ID, "demo-thread-sales-001");
+    const original = thread.messages.find((message) => !message.flags.draft)!;
+
+    await runtime.schedule({
+      accountId: DEMO_ACCOUNT_ID,
+      to: [],
+      subject: `Re: ${original.subject}`,
+      text: "Sounds good, thanks!",
+      replyToMessageId: original.id,
+      delaySeconds: 5,
+    });
+
+    const pending = (await runtime.getThread(DEMO_ACCOUNT_ID, thread.id)).messages.find(
+      (message) => message.flags.draft,
+    );
+    expect(pending?.to).toEqual(replyRecipients(DEMO_ACCOUNT_EMAIL, original, false).to);
+    expect(pending?.to.length).toBeGreaterThan(0);
     await runtime.shutdown();
   });
 

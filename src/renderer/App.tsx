@@ -364,7 +364,11 @@ export function App() {
         id,
         () => {
           setDeliveryNotices((current) => current.filter((candidate) => candidate.id !== id));
-          if (delivery.kind === "undo") void refreshMail().then(() => loadThreads({ quiet: true }));
+          // Keep the loaded pages and the open conversation, as a cache change does.
+          if (delivery.kind === "undo")
+            void refreshMail().then(() =>
+              loadThreads({ quiet: true, preservePages: true, preserveSelection: true }),
+            );
         },
         visibleFor,
       );
@@ -1088,6 +1092,7 @@ export function App() {
       <ThreadListPane
         view={submittedSearch ? "search" : view}
         title={submittedSearch ? `Search: ${submittedSearch}` : viewTitle(view, label)}
+        mailboxKey={mailboxContext}
         threads={threads}
         selected={selectedThread}
         selection={selection}

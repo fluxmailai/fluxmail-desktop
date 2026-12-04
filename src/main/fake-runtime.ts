@@ -539,6 +539,12 @@ export class FakeFluxmailRuntime {
     const replyTarget = input.replyToMessageId
       ? this.messages.find((message) => message.id === input.replyToMessageId)
       : undefined;
+    // Like the engine, a reply draft saved without recipients gets the reply's.
+    const derived =
+      replyTarget && !input.to.length
+        ? replyRecipients(account.email, replyTarget, Boolean(input.replyAll))
+        : undefined;
+    const cc = input.cc?.length ? input.cc : derived?.cc;
     const draft: Message = {
       id: messageId,
       threadId: existing?.threadId ?? replyTarget?.threadId ?? messageId,
@@ -549,8 +555,8 @@ export class FakeFluxmailRuntime {
         name: account.displayName,
         email: input.from ?? existing?.from?.email ?? account.email,
       },
-      to: input.to,
-      ...(input.cc?.length ? { cc: input.cc } : {}),
+      to: derived?.to ?? input.to,
+      ...(cc?.length ? { cc } : {}),
       ...(input.bcc?.length ? { bcc: input.bcc } : {}),
       subject: input.subject,
       date: new Date().toISOString(),

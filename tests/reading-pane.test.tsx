@@ -2,7 +2,11 @@
 import { createRef, StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReadingPane, type ReadingPaneHandle } from "../src/renderer/components/ReadingPane";
+import {
+  keepDeliveredReplyCard,
+  ReadingPane,
+  type ReadingPaneHandle,
+} from "../src/renderer/components/ReadingPane";
 import { quotedReplyCitation } from "../src/shared/quoted-reply";
 import type {
   FluxmailDesktopApi,
@@ -13,7 +17,17 @@ import type {
 } from "../src/shared/contracts";
 
 vi.mock("../src/renderer/components/EmailHtml", () => ({
-  EmailHtml: () => <div>Email body</div>,
+  // Tests finish rendering a body by calling `finishRendering` on its element.
+  EmailHtml: ({ onReady }: { onReady?(): void }) => (
+    <div
+      data-email-body
+      ref={(element) => {
+        if (element) Object.assign(element, { finishRendering: () => onReady?.() });
+      }}
+    >
+      Email body
+    </div>
+  ),
 }));
 
 globalThis.ResizeObserver = class ResizeObserver {
@@ -76,8 +90,291 @@ describe("ReadingPane", () => {
     expect(screen.queryByText("Opening conversation...")).toBeNull();
     expect(getThread).toHaveBeenCalledTimes(3);
 
+    // A change to the open conversation, such as a sent reply, keeps it on screen while it loads.
     rerender(paneElement(summary({ messageCount: 2 })));
+    expect(screen.getByRole("heading", { name: "Subject thread-1" })).toBeTruthy();
+    expect(screen.queryByText("Opening conversation...")).toBeNull();
+    expect(getThread).toHaveBeenCalledTimes(4);
+
+    rerender(paneElement(summary({ id: "thread-3" })));
     expect(screen.getByRole("status").textContent).toBe("Opening conversation...");
+  });
+
+  it("keeps a sent reply on screen until the conversation's refresh arrives", async () => {
+    const pendingThread = detail("Reply thread", "original-message");
+    pendingThread.messages.push({
+      ...pendingThread.messages[0]!,
+      id: "pending-message",
+      draftId: "pending-draft",
+      from: { email: "me@example.com" },
+      to: [{ email: "sender@example.com" }],
+      date: "2026-07-21T12:00:00Z",
+      flags: { read: true, starred: false, draft: true },
+    });
+    const sentThread = structuredClone(pendingThread);
+    sentThread.messages[1] = {
+      ...sentThread.messages[1]!,
+      id: "sent-message",
+      draftId: undefined,
+      flags: { read: true, starred: false, draft: false },
+    };
+    let deliver!: (thread: MailThread) => void;
+    const getThread = vi
+      .fn()
+      .mockResolvedValueOnce(pendingThread)
+      .mockImplementationOnce(
+        () =>
+          new Promise<MailThread>((resolve) => {
+            deliver = resolve;
+          }),
+      );
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const pending = summary({
+      draft: true,
+      draftId: "pending-draft",
+      scheduleId: "pending-schedule",
+      pendingSend: true,
+      messageCount: 2,
+      date: "2026-07-21T12:00:00Z",
+    });
+    const { container, rerender } = renderPane(pending);
+    await screen.findByRole("heading", { name: "Reply thread" });
+    const messageIds = () =>
+      [...container.querySelectorAll<HTMLElement>(".message-card")].map(
+        (card) => card.dataset.messageId,
+      );
+    expect(messageIds()).toEqual(["original-message", "pending-message"]);
+
+    // Delivery clears the pending state before the refreshed conversation arrives.
+    rerender(
+      paneElement(
+        summary({ messageCount: 2, date: "2026-07-21T12:00:05Z", draft: false, folderRoles: [] }),
+      ),
+    );
+    expect(screen.queryByText("Opening conversation...")).toBeNull();
+    expect(messageIds()).toEqual(["original-message", "pending-message"]);
+
+    await act(async () => deliver(sentThread));
+    expect(messageIds()).toEqual(["original-message", "sent-message"]);
+  });
+
+  it("keeps a sent composer up until the sent message has rendered", async () => {
+    const original = detail("Handoff subject", "original-message");
+    const delivered = structuredClone(original);
+    delivered.messages.push({
+      ...original.messages[0]!,
+      id: "reply-message",
+      from: { email: "me@example.com" },
+      to: [{ email: "sender@example.com" }],
+      date: "2026-07-21T12:00:00Z",
+      body: { text: "Thanks" },
+    });
+    let current = original;
+    const send = vi.fn(async () => ({ id: "reply-message", threadId: "thread-1" }));
+    const onQuickReplyDirtyChange = vi.fn();
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread: vi.fn(async () => current) },
+        drafts: { send },
+        analytics: { trackFeature: vi.fn(async () => undefined) },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const element = (thread: ThreadSummary) => (
+      <ReadingPane
+        view="inbox"
+        thread={thread}
+        labels={[]}
+        allowPermanentDelete={false}
+        onModify={vi.fn(async () => undefined)}
+        onError={vi.fn()}
+        onQuickReplyDirtyChange={onQuickReplyDirtyChange}
+        undoSendDelaySeconds={0}
+      />
+    );
+    const { container, rerender } = render(element(summary()));
+    await screen.findByRole("heading", { name: "Handoff subject" });
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await writeReply("Thanks");
+    expect(onQuickReplyDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    // Until the sent message shows, the composer stays, though it can't be used again, and
+    // there is nothing left to discard.
+    const slot = () => container.querySelector(".quick-reply-slot");
+    await waitFor(() => expect(slot()?.hasAttribute("inert")).toBe(true));
+    expect(onQuickReplyDirtyChange).toHaveBeenLastCalledWith(false);
+
+    current = delivered;
+    rerender(element(summary({ messageCount: 2, date: "2026-07-21T12:00:00Z" })));
+    const card = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('[data-message-id="reply-message"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    expect(card.classList.contains("message-card-staged")).toBe(true);
+    expect(slot()).not.toBeNull();
+    expect(onQuickReplyDirtyChange).toHaveBeenLastCalledWith(false);
+
+    act(() =>
+      card
+        .querySelector<HTMLElement & { finishRendering(): void }>("[data-email-body]")!
+        .finishRendering(),
+    );
+
+    await waitFor(() => expect(slot()).toBeNull());
+    expect(card.classList.contains("message-card-staged")).toBe(false);
+  });
+
+  it("doesn't hold a sent composer for a message from someone else", async () => {
+    const original = detail("Crossing subject", "original-message");
+    const delivered = structuredClone(original);
+    delivered.messages.push({
+      ...original.messages[0]!,
+      id: "other-message",
+      from: { email: "colleague@example.com" },
+      date: "2026-07-21T12:00:00Z",
+      body: { text: "Me too" },
+    });
+    let current = original;
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread: vi.fn(async () => current) },
+        drafts: { send: vi.fn(async () => ({ id: "reply-message", threadId: "thread-1" })) },
+        analytics: { trackFeature: vi.fn(async () => undefined) },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const { container, rerender } = renderPane(summary());
+    await screen.findByRole("heading", { name: "Crossing subject" });
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await writeReply("Thanks");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(container.querySelector(".quick-reply-slot[inert]")).not.toBeNull());
+
+    current = delivered;
+    rerender(paneElement(summary({ messageCount: 2, date: "2026-07-21T12:00:00Z" })));
+    const card = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('[data-message-id="other-message"]');
+      expect(element).not.toBeNull();
+      return element!;
+    });
+    act(() =>
+      card
+        .querySelector<HTMLElement & { finishRendering(): void }>("[data-email-body]")!
+        .finishRendering(),
+    );
+
+    expect(card.classList.contains("message-card-staged")).toBe(false);
+    expect(container.querySelector(".quick-reply-slot[inert]")).not.toBeNull();
+  });
+
+  it("closes the composer right away after a forward", async () => {
+    const forward = vi.fn(async () => undefined);
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread: vi.fn(async () => detail("Forward subject", "message-1")), forward },
+        attachments: {
+          prepare: vi.fn(async () => []),
+          pick: vi.fn(async () => []),
+          release: vi.fn(async () => undefined),
+        },
+        analytics: { trackFeature: vi.fn(async () => undefined) },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const { container } = renderPane(summary());
+    await screen.findByRole("heading", { name: "Forward subject" });
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "To" }), {
+      target: { value: "friend@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(forward).toHaveBeenCalledOnce());
+
+    await waitFor(() => expect(container.querySelector(".quick-reply-slot")).toBeNull());
+  });
+
+  it("closes a sent composer if the sent message doesn't appear", async () => {
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread: vi.fn(async () => detail("Timeout subject", "original-message")) },
+        drafts: { send: vi.fn(async () => ({ id: "reply-message", threadId: "thread-1" })) },
+        analytics: { trackFeature: vi.fn(async () => undefined) },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const { container } = renderPane(summary());
+    await screen.findByRole("heading", { name: "Timeout subject" });
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    await writeReply("Thanks");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(container.querySelector(".quick-reply-slot[inert]")).not.toBeNull();
+
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+
+      expect(container.querySelector(".quick-reply-slot")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens a reply asked for during a refresh once the refresh arrives", async () => {
+    const original = detail("Refresh subject", "original-message");
+    const updated = structuredClone(original);
+    updated.messages.push({
+      ...original.messages[0]!,
+      id: "newer-message",
+      from: { email: "colleague@example.com" },
+      date: "2026-07-21T12:00:00Z",
+      body: { text: "Newer" },
+    });
+    let deliver!: (thread: MailThread) => void;
+    const getThread = vi
+      .fn()
+      .mockResolvedValueOnce(original)
+      .mockImplementationOnce(
+        () =>
+          new Promise<MailThread>((resolve) => {
+            deliver = resolve;
+          }),
+      );
+    Object.defineProperty(window, "fluxmail", {
+      configurable: true,
+      value: {
+        accounts: { sendAs: async () => [] },
+        mail: { getThread },
+        analytics: { trackFeature: vi.fn(async () => undefined) },
+      } as unknown as FluxmailDesktopApi,
+    });
+    const ref = createRef<ReadingPaneHandle>();
+    const { container, rerender } = renderPane(summary(), { ref });
+    await screen.findByRole("heading", { name: "Refresh subject" });
+
+    rerender(paneElement(summary({ messageCount: 2, date: "2026-07-21T12:00:00Z" }), { ref }));
+    act(() => ref.current!.openComposer("reply"));
+    expect(container.querySelector(".quick-reply")).toBeNull();
+
+    await act(async () => deliver(updated));
+
+    expect(container.querySelector(".quick-reply")).not.toBeNull();
+    expect(
+      container.querySelector<HTMLElement>('[data-message-id="newer-message"]'),
+    ).not.toBeNull();
   });
 
   it("opens and closes the conversation find bar through its imperative handle", async () => {
@@ -1770,3 +2067,62 @@ function detail(subject: string, messageId: string): MailThread {
     ],
   };
 }
+
+describe("keepDeliveredReplyCard", () => {
+  function withPendingReply(): MailThread {
+    const thread = detail("Subject", "original-message");
+    thread.messages.push({
+      ...thread.messages[0]!,
+      id: "pending-message",
+      draftId: "pending-draft",
+      from: { email: "Me@example.com" },
+      flags: { read: true, starred: false, draft: true },
+    });
+    return thread;
+  }
+
+  function delivered(before: MailThread, ...ids: string[]): MailThread {
+    return {
+      ...before,
+      messages: [
+        before.messages[0]!,
+        ...ids.map((id) => ({
+          ...before.messages[1]!,
+          id,
+          draftId: undefined,
+          from: { email: "me@example.com" },
+          flags: { read: true, starred: false, draft: false },
+        })),
+      ],
+    };
+  }
+
+  it("gives the sent copy the pending copy's card", () => {
+    const keys = new Map<string, string>();
+    const before = withPendingReply();
+
+    keepDeliveredReplyCard(keys, before, delivered(before, "sent-message"), "pending-draft");
+
+    expect(keys.get("sent-message")).toBe("pending-message");
+  });
+
+  it("follows a card through earlier swaps", () => {
+    const keys = new Map([["pending-message", "first-card"]]);
+    const before = withPendingReply();
+
+    keepDeliveredReplyCard(keys, before, delivered(before, "sent-message"), "pending-draft");
+
+    expect(keys.get("sent-message")).toBe("first-card");
+  });
+
+  it("leaves cards alone when the match is unclear or the pending copy remains", () => {
+    const keys = new Map<string, string>();
+    const before = withPendingReply();
+
+    keepDeliveredReplyCard(keys, before, delivered(before, "one", "two"), "pending-draft");
+    keepDeliveredReplyCard(keys, before, before, "pending-draft");
+    keepDeliveredReplyCard(keys, before, delivered(before, "sent-message"), "other-draft");
+
+    expect(keys.size).toBe(0);
+  });
+});

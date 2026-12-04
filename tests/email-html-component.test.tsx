@@ -207,6 +207,22 @@ describe("EmailHtml links", () => {
   });
 });
 
+describe("EmailHtml readiness", () => {
+  it("reports ready once the message's document is in the frame", () => {
+    const onReady = vi.fn();
+    const { container } = render(
+      <EmailHtml message={{ ...message("ready"), body: { text: "Hello" } }} onReady={onReady} />,
+    );
+    expect(onReady).not.toHaveBeenCalled();
+
+    const frame = container.querySelector("iframe")!;
+    frame.contentDocument!.body.innerHTML = frameDocument(container).body.innerHTML;
+    fireEvent.load(frame);
+
+    expect(onReady).toHaveBeenCalledOnce();
+  });
+});
+
 describe("EmailHtml quoted history", () => {
   const reply = {
     html: '<p>Thursday works.</p><div class="gmail_quote"><div class="gmail_attr">On Tue, Nov 10, 2026, Maya wrote:</div><blockquote>Can we move it?</blockquote></div>',

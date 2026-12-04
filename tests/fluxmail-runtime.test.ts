@@ -1,7 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { EmailError, type EmailQuery, type Message, type ModifyAction } from "@fluxmail/core";
+import {
+  EmailError,
+  type EmailQuery,
+  type Message,
+  type ModifyAction,
+  type Thread,
+} from "@fluxmail/core";
 import Database from "better-sqlite3";
 import {
   encryptString,
@@ -3436,7 +3442,172 @@ describe("FluxmailRuntime draft mutations", () => {
     expect(deleteDraft).toHaveBeenCalledWith(account, "draft-1");
     expect(getThread).toHaveBeenCalledWith(account.id, "sent-thread");
     expect(putThread).toHaveBeenCalledWith(account, expect.objectContaining({ id: "sent-thread" }));
-    expect(onCacheChanged).toHaveBeenCalledTimes(3);
+    expect(onCacheChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a delivered undo-send reply in place until its Sent copy is cached", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-07-21T12:00:00.000Z");
+    const cache = createCache();
+    const original = inboxMessage({ id: "original", date: "2026-07-16T12:00:00Z" });
+    cache.putThread(account, {
+      id: original.threadId,
+      subject: original.subject,
+      messages: [original],
+    });
+    const draft = draftMessage({
+      threadId: original.threadId,
+      date: "2026-07-21T12:00:00Z",
+      body: { text: "Pending reply" },
+    });
+    const scheduled: {
+      scheduleId: string;
+      accountId: string;
+      draftId: string;
+      sendAt: string;
+      status: "pending" | "sent";
+      attempts: number;
+      sentThreadId?: string;
+    } = {
+      scheduleId: "reply-schedule",
+      accountId: account.id,
+      draftId: draft.draftId!,
+      sendAt: "2026-07-21T12:00:05.000Z",
+      status: "pending",
+      attempts: 0,
+    };
+    let deliverSentThread!: (thread: Thread) => void;
+    const getThread = vi.fn(
+      () =>
+        new Promise<Thread>((resolve) => {
+          deliverSentThread = resolve;
+        }),
+    );
+    const onCacheChanged = vi.fn();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        getMessage: vi.fn(async () => original),
+        createDraft: vi.fn(async () => draft),
+        scheduleSend: vi.fn(async () => scheduled),
+        listScheduled: vi.fn(() => [scheduled]),
+        listMessages: vi.fn(async () => ({ items: [original] })),
+        getThread,
+      },
+      onCacheChanged,
+    });
+    await runtime.schedule({
+      accountId: account.id,
+      to: [{ email: "sender@example.com" }],
+      subject: "Re: Hello",
+      text: "Pending reply",
+      replyToMessageId: original.id,
+      delaySeconds: 5,
+    });
+    const inbox = () => runtime.listThreads({ view: "inbox" }).then((page) => page.items);
+    await expect(inbox()).resolves.toMatchObject([
+      { id: original.threadId, date: draft.date, pendingSend: true },
+    ]);
+
+    scheduled.status = "sent";
+    scheduled.sentThreadId = original.threadId;
+    await vi.advanceTimersByTimeAsync(5_100);
+    expect(getThread).toHaveBeenCalledWith(account.id, original.threadId);
+    const changesBeforeDelivery = onCacheChanged.mock.calls.length;
+    // While the Sent copy is on its way, the conversation keeps its new date.
+    await expect(inbox()).resolves.toMatchObject([
+      { id: original.threadId, date: draft.date, pendingSend: true },
+    ]);
+
+    const sent = sentMessage({
+      id: "sent-reply",
+      threadId: original.threadId,
+      date: "2026-07-21T12:00:05Z",
+    });
+    deliverSentThread({
+      id: original.threadId,
+      subject: original.subject,
+      messages: [original, sent],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onCacheChanged).toHaveBeenCalledTimes(changesBeforeDelivery + 1);
+    const [delivered] = await inbox();
+    expect(delivered).toMatchObject({ id: original.threadId, date: sent.date, messageCount: 2 });
+    expect(delivered?.pendingSend).toBeUndefined();
+    expect(cache.hasDraft(account.id, draft.draftId!)).toBe(false);
+    cache.close();
+  });
+
+  it("stops showing a delivered reply as sending when its Sent copy doesn't load", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-07-21T12:00:00.000Z");
+    const cache = createCache();
+    const original = inboxMessage({ id: "original", date: "2026-07-16T12:00:00Z" });
+    cache.putThread(account, {
+      id: original.threadId,
+      subject: original.subject,
+      messages: [original],
+    });
+    const draft = draftMessage({
+      threadId: original.threadId,
+      date: "2026-07-21T12:00:00Z",
+      body: { text: "Pending reply" },
+    });
+    const scheduled: {
+      scheduleId: string;
+      accountId: string;
+      draftId: string;
+      sendAt: string;
+      status: "pending" | "sent";
+      attempts: number;
+      sentThreadId?: string;
+    } = {
+      scheduleId: "reply-schedule",
+      accountId: account.id,
+      draftId: draft.draftId!,
+      sendAt: "2026-07-21T12:00:05.000Z",
+      status: "pending",
+      attempts: 0,
+    };
+    const cancelScheduled = vi.fn(() => ({ draftId: draft.draftId! }));
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        getMessage: vi.fn(async () => original),
+        createDraft: vi.fn(async () => draft),
+        scheduleSend: vi.fn(async () => scheduled),
+        listScheduled: vi.fn(() => [scheduled]),
+        listMessages: vi.fn(async () => ({ items: [original] })),
+        // The Sent copy never arrives.
+        getThread: vi.fn(() => new Promise<Thread>(() => undefined)),
+        cancelScheduled,
+        deleteDraft: vi.fn(async () => undefined),
+      },
+      onCacheChanged: vi.fn(),
+    });
+    await runtime.schedule({
+      accountId: account.id,
+      to: [{ email: "sender@example.com" }],
+      subject: "Re: Hello",
+      text: "Pending reply",
+      replyToMessageId: original.id,
+      delaySeconds: 5,
+    });
+    scheduled.status = "sent";
+    scheduled.sentThreadId = original.threadId;
+    await vi.advanceTimersByTimeAsync(5_100);
+
+    // The schedule has already sent, so discarding the draft meanwhile doesn't cancel it.
+    await runtime.deleteDraft(account.id, draft.draftId!);
+    expect(cancelScheduled).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    const [thread] = await runtime.listThreads({ view: "inbox" }).then((page) => page.items);
+    expect(thread?.pendingSend).toBeUndefined();
+    expect(cache.hasDraft(account.id, draft.draftId!)).toBe(false);
+    cache.close();
   });
 
   it("reveals an undo send when its delivery attempt will be retried", async () => {

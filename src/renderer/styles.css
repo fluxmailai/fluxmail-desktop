@@ -999,6 +999,15 @@ textarea:focus-visible,
   width: 100%;
 }
 
+/* Moves and fades a list row when the list reorders. See ListMotion.tsx. */
+.list-motion-item {
+  position: relative;
+}
+
+.list-motion-item.list-motion-rising {
+  z-index: 1;
+}
+
 .thread-date-group {
   display: flex;
   height: 27px;
@@ -1546,6 +1555,12 @@ textarea:focus-visible,
 
 .message-card:last-of-type {
   margin-bottom: 14px;
+}
+
+/* A sent reply renders here out of sight while its composer is still shown. See ReadingPane. */
+.message-card.message-card-staged {
+  height: 0;
+  visibility: hidden;
 }
 
 .folded-messages {
