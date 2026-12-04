@@ -112,11 +112,21 @@ export interface ReadingPaneHandle {
 }
 
 interface InlineComposerState {
+  id: number;
   mode: InlineComposerMode;
   initialAttachments: ComposeAttachment[];
+  /**
+   * Set once the reply is sent: the messages shown at that moment. The composer stays up until
+   * the reply's own message has rendered, so the text doesn't blink out between the two.
+   */
+  sentFrom?: ReadonlySet<string>;
 }
 
+/** How long a sent reply's composer waits for the reply to appear before it closes anyway. */
+const SENT_COMPOSER_HANDOFF_MS = 2_000;
+
 const OPENED_THREAD_CACHE_SIZE = 30;
+const ignoreDirtyChange = () => undefined;
 const NO_MESSAGE_IDS: ReadonlySet<string> = new Set();
 const NO_EXPANDED_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
@@ -128,6 +138,30 @@ function paintedContent(thread: MailThread): string {
       flags: { ...message.flags, read: true },
     })),
   });
+}
+
+/**
+ * When a pending reply is delivered, its sent copy arrives with a new ID. Give the sent copy the
+ * pending copy's card, so the reply stays on screen instead of being drawn again from blank.
+ */
+export function keepDeliveredReplyCard(
+  cardKeys: Map<string, string>,
+  before: MailThread,
+  after: MailThread,
+  pendingDraftId: string,
+): void {
+  const pending = before.messages.find(
+    (message) => message.flags.draft && message.draftId === pendingDraftId,
+  );
+  if (!pending || after.messages.some((message) => message.id === pending.id)) return;
+  const shownIds = new Set(before.messages.map((message) => message.id));
+  const arrived = after.messages.filter(
+    (message) =>
+      !message.flags.draft &&
+      !shownIds.has(message.id) &&
+      message.from?.email.toLowerCase() === pending.from?.email.toLowerCase(),
+  );
+  if (arrived.length === 1) cardKeys.set(arrived[0]!.id, cardKeys.get(pending.id) ?? pending.id);
 }
 
 function withUnreadMessageIds(
@@ -195,8 +229,21 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
   ref,
 ) {
   const [detail, setDetail] = useState<MailThread>();
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  // The reply waiting to send in the shown conversation. It comes from the load that painted the
+  // conversation, so a kept conversation doesn't hide the reply before the sent copy loads.
+  const [pendingSendDraftId, setPendingSendDraftId] = useState<string>();
+  const pendingSendDraftIdRef = useRef(pendingSendDraftId);
+  pendingSendDraftIdRef.current = pendingSendDraftId;
+  /**
+   * Message cards keyed by another message's ID. A delivered reply keeps the card of the pending
+   * copy it replaces, so its body isn't rebuilt.
+   */
+  const cardKeys = useRef(new Map<string, string>());
   const [loading, setLoading] = useState(false);
   const [composer, setComposer] = useState<InlineComposerState>();
+  const composerSequence = useRef(0);
   const [draftSeed, setDraftSeed] = useState<ComposeSeed>();
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -209,6 +256,9 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
   >(undefined);
   // The conversation `detail` belongs to, since it is cleared only after the thread changes.
   const detailKey = useRef<string | undefined>(undefined);
+  // A kept conversation that is still loading its update. A reply waits for the update, so it
+  // answers the latest message.
+  const [refreshingKey, setRefreshingKey] = useState<string>();
   const composerRef = useRef<InlineComposerState | undefined>(undefined);
   const draftDialogRef = useRef<ComposeDialogHandle>(null);
   const draftSeedRef = useRef<ComposeSeed | undefined>(undefined);
@@ -315,7 +365,8 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
 
   const canReplaceComposer = useCallback((mode: InlineComposerMode) => {
     const current = composerRef.current;
-    if (!current) return true;
+    // A sent reply's composer is on its way out, so a new one replaces it.
+    if (!current || current.sentFrom) return true;
     if (current.mode === mode) return false;
     if (composerDirty.current && !window.confirm("Discard this unsent message?")) return false;
     composerDirty.current = false;
@@ -327,6 +378,35 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
     composerDirty.current = false;
     setComposer(undefined);
   }, []);
+
+  // The addresses this account sends from, to tell the sent reply from other new messages.
+  const ownAddresses = useMemo(
+    () =>
+      new Set(
+        [
+          thread?.accountEmail,
+          ...(sendAsIdentities[thread?.accountId ?? ""] ?? []).map((identity) => identity.email),
+        ]
+          .filter((email): email is string => Boolean(email))
+          .map((email) => email.toLowerCase()),
+      ),
+    [sendAsIdentities, thread?.accountEmail, thread?.accountId],
+  );
+  const ownAddressesRef = useRef(ownAddresses);
+  ownAddressesRef.current = ownAddresses;
+
+  const handleMessageBodyReady = useCallback(
+    (message: MailMessage) => {
+      const sentFrom = composerRef.current?.sentFrom;
+      if (
+        sentFrom &&
+        !sentFrom.has(message.id) &&
+        ownAddressesRef.current.has(message.from?.email.toLowerCase() ?? "")
+      )
+        closeComposer();
+    },
+    [closeComposer],
+  );
 
   const handleComposerDirtyChange = useCallback(
     (dirty: boolean) => {
@@ -343,7 +423,8 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
         !thread ||
         !detail ||
         identity !== `${thread.accountId}:${thread.id}` ||
-        detailKey.current !== identity
+        detailKey.current !== identity ||
+        refreshingKey === identity
       ) {
         if (identity) pendingComposer.current = { identity, mode, targeted: Boolean(target) };
         return;
@@ -359,7 +440,7 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
       if (!canReplaceComposer(mode)) return;
       if (mode !== "forward") {
         forwardRequest.current += 1;
-        setComposer({ mode, initialAttachments: [] });
+        setComposer({ id: ++composerSequence.current, mode, initialAttachments: [] });
         return;
       }
       const request = ++forwardRequest.current;
@@ -378,15 +459,15 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
               .catch(() => undefined);
           return;
         }
-        setComposer({ mode, initialAttachments });
+        setComposer({ id: ++composerSequence.current, mode, initialAttachments });
       } catch {
         if (request === forwardRequest.current && identity === threadIdentityRef.current) {
           onError("Could not add the original attachments. You can still forward without them.");
-          setComposer({ mode, initialAttachments: [] });
+          setComposer({ id: ++composerSequence.current, mode, initialAttachments: [] });
         }
       }
     },
-    [canReplaceComposer, detail, draftSeed, onError, thread],
+    [canReplaceComposer, detail, draftSeed, onError, refreshingKey, thread],
   );
 
   // Runs a composer asked for before the conversation finished loading.
@@ -415,18 +496,25 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
     if (pendingComposer.current?.identity !== (thread ? `${thread.accountId}:${thread.id}` : ""))
       pendingComposer.current = undefined;
     closeFind();
-    setDetail(undefined);
     const identity = thread ? `${thread.accountId}:${thread.id}` : undefined;
+    // The open conversation changed, such as when a reply is sent. Keep it on screen while the
+    // update loads, instead of a loading state.
+    const painted = identity && detailKey.current === identity ? detailRef.current : undefined;
+    if (!painted) setDetail(undefined);
     if (identity !== expansionThread.current) {
       expansionThread.current = identity;
+      cardKeys.current.clear();
       setUnreadMessageIds(NO_MESSAGE_IDS);
       setExpandedOverrides(NO_EXPANDED_OVERRIDES);
       setFoldedMessages({ thread: "", ids: NO_MESSAGE_IDS });
     }
-    detailKey.current = undefined;
+    detailKey.current = painted ? identity : undefined;
     setDraftSeed(undefined);
-    composerDirty.current = false;
-    setComposer(undefined);
+    // A sent reply's composer waits for the reply to show up in this same conversation.
+    if (!painted || !composerRef.current?.sentFrom) {
+      composerDirty.current = false;
+      setComposer(undefined);
+    }
     if (!thread) return;
     let canceled = false;
     const cacheKey = `${thread.accountId}:${thread.id}`;
@@ -440,9 +528,12 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
       !opened.detail.messages.some((message) => message.flags.draft);
     if (showOpened) {
       setDetail(opened.detail);
+      setPendingSendDraftId(undefined);
       detailKey.current = cacheKey;
     }
-    setLoading(!showOpened);
+    setLoading(!showOpened && !painted);
+    setRefreshingKey(painted && !showOpened ? cacheKey : undefined);
+    const shown = showOpened ? opened.detail : painted;
     void window.fluxmail.mail
       .getThread({ accountId: thread.accountId, threadId: thread.id })
       .finally(() => onThreadLoadedRef.current?.(thread))
@@ -454,12 +545,21 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
         if (cache.size > OPENED_THREAD_CACHE_SIZE) cache.delete(cache.keys().next().value!);
         // Keep the painted conversation when nothing it shows changed, so its message frames stay
         // loaded. Read state isn't shown, and a remembered conversation predates being marked read.
-        if (!showOpened || paintedContent(opened.detail) !== paintedContent(result))
-          setDetail(result);
+        const displayed = detailRef.current;
+        if (displayed && detailKey.current === cacheKey && pendingSendDraftIdRef.current)
+          keepDeliveredReplyCard(
+            cardKeys.current,
+            displayed,
+            result,
+            pendingSendDraftIdRef.current,
+          );
+        if (!shown || paintedContent(shown) !== paintedContent(result)) setDetail(result);
+        setPendingSendDraftId(thread.pendingSend ? thread.draftId : undefined);
         // Only a fresh load says which messages are unread, for the same reason. Messages unread
         // in an earlier load of this conversation stay expanded.
         setUnreadMessageIds((current) => withUnreadMessageIds(current, result.messages));
         detailKey.current = cacheKey;
+        setRefreshingKey(undefined);
         const draft = [...result.messages]
           .reverse()
           .find(
@@ -520,7 +620,9 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
         );
       })
       .finally(() => {
-        if (!canceled) setLoading(false);
+        if (canceled) return;
+        setLoading(false);
+        setRefreshingKey(undefined);
       });
     return () => {
       canceled = true;
@@ -556,8 +658,7 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
     );
   const messages = detail.messages.filter(
     (message) =>
-      !message.flags.draft ||
-      Boolean(thread.pendingSend && thread.draftId && message.draftId === thread.draftId),
+      !message.flags.draft || Boolean(pendingSendDraftId && message.draftId === pendingSendDraftId),
   );
   const totalFindMatches = messages.reduce(
     (total, message) => total + (findMatchCounts[message.id] ?? 0),
@@ -768,8 +869,14 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
             findMatchOffset += matchCount;
             return (
               <MessageCard
-                key={message.id}
+                key={cardKeys.current.get(message.id) ?? message.id}
                 message={message}
+                staged={Boolean(
+                  composer?.sentFrom &&
+                  !composer.sentFrom.has(message.id) &&
+                  ownAddresses.has(message.from?.email.toLowerCase() ?? ""),
+                )}
+                onBodyReady={handleMessageBodyReady}
                 // The first message's quote may be the only copy of what someone was added to
                 // the conversation to read.
                 collapseQuotedHistory={index > 0}
@@ -843,27 +950,48 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
             </div>
           ) : null}
           {!draftSeed && composer && replyTarget ? (
-            <InlineComposer
-              key={composer.mode}
-              accountId={thread.accountId}
-              accountEmail={thread.accountEmail}
-              sendAsIdentities={sendAsIdentities[thread.accountId]}
-              threadId={thread.id}
-              message={replyTarget}
-              mode={composer.mode}
-              initialAttachments={composer.initialAttachments}
-              imageRelay={imageRelay}
-              imageRelayAvailable={imageRelayAvailable}
-              onCancel={closeComposer}
-              onSent={(delivery) => {
-                closeComposer();
-                onDelivery?.(delivery);
-              }}
-              undoSendDelaySeconds={undoSendDelaySeconds}
-              onError={onError}
-              onDirtyChange={handleComposerDirtyChange}
-              blockRemoteImages={blockRemoteImages}
-            />
+            // Once sent, the composer is only shown until the reply replaces it.
+            <div className="quick-reply-slot" inert={Boolean(composer.sentFrom)}>
+              <InlineComposer
+                // A new composer after a sent one starts empty.
+                key={`${composer.mode}:${composer.id}`}
+                accountId={thread.accountId}
+                accountEmail={thread.accountEmail}
+                sendAsIdentities={sendAsIdentities[thread.accountId]}
+                threadId={thread.id}
+                message={replyTarget}
+                mode={composer.mode}
+                initialAttachments={composer.initialAttachments}
+                imageRelay={imageRelay}
+                imageRelayAvailable={imageRelayAvailable}
+                onCancel={closeComposer}
+                onSent={(delivery) => {
+                  handleComposerDirtyChange(false);
+                  // A scheduled message stays a draft, and a forward can start a new
+                  // conversation, so only a reply sent now waits to appear here.
+                  if (delivery.kind === "scheduled" || composer.mode === "forward") {
+                    closeComposer();
+                    onDelivery?.(delivery);
+                    return;
+                  }
+                  const sentFrom = new Set(messages.map((message) => message.id));
+                  setComposer((current) => (current ? { ...current, sentFrom } : current));
+                  window.setTimeout(
+                    () =>
+                      setComposer((current) =>
+                        current?.sentFrom === sentFrom ? undefined : current,
+                      ),
+                    SENT_COMPOSER_HANDOFF_MS,
+                  );
+                  onDelivery?.(delivery);
+                }}
+                undoSendDelaySeconds={undoSendDelaySeconds}
+                onError={onError}
+                // A sent reply has nothing left to discard.
+                onDirtyChange={composer.sentFrom ? ignoreDirtyChange : handleComposerDirtyChange}
+                blockRemoteImages={blockRemoteImages}
+              />
+            </div>
           ) : null}
         </div>
         <OverlayScrollbar scroller={scroller} fadeClass="reading-fade" />
@@ -888,6 +1016,8 @@ function FoldedMessagesRow({ count, onReveal }: { count: number; onReveal(): voi
 
 const MessageCard = memo(function MessageCard({
   message,
+  staged = false,
+  onBodyReady,
   collapseQuotedHistory,
   expanded,
   onExpandedChange,
@@ -901,6 +1031,9 @@ const MessageCard = memo(function MessageCard({
   onMailto,
 }: {
   message: MailMessage;
+  /** Rendered out of sight, with no height, until its body is ready to be shown. */
+  staged?: boolean;
+  onBodyReady?(message: MailMessage): void;
   collapseQuotedHistory: boolean;
   expanded: boolean;
   onExpandedChange(messageId: string, expanded: boolean): void;
@@ -917,6 +1050,7 @@ const MessageCard = memo(function MessageCard({
     (count: number) => onFindMatchCountChange(message.id, count),
     [message.id, onFindMatchCountChange],
   );
+  const handleBodyReady = useCallback(() => onBodyReady?.(message), [message, onBodyReady]);
   const [trackingPixels, setTrackingPixels] = useState<TrackingPixelDetail[]>([]);
   const senderName = message.from?.name || message.from?.email || "Unknown sender";
   const senderEmail =
@@ -926,7 +1060,11 @@ const MessageCard = memo(function MessageCard({
     if (!findQuery) onExpandedChange(message.id, !expanded);
   };
   return (
-    <article className="message-card" data-message-id={message.id}>
+    <article
+      className={`message-card${staged ? " message-card-staged" : ""}`}
+      data-message-id={message.id}
+      aria-hidden={staged || undefined}
+    >
       <div className="message-header">
         <button
           type="button"
@@ -982,6 +1120,7 @@ const MessageCard = memo(function MessageCard({
             onMailto={onMailto}
             onTrackingPixelsChange={setTrackingPixels}
             collapseQuotedHistory={collapseQuotedHistory}
+            onReady={handleBodyReady}
           />
           {message.attachments?.length ? (
             <div className="attachment-list">
