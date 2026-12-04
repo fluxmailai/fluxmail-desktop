@@ -129,8 +129,8 @@ trap 'rm -f "$notes_path"' EXIT
 pnpm release:notes "<version>" > "$notes_path"
 
 gh release create "<tag>" \
-  out/make/Fluxmail-<version>-arm64.dmg \
-  out/make/Fluxmail-<version>-x64.dmg \
+  out/make/dmg/arm64/Fluxmail-<version>-arm64.dmg \
+  out/make/dmg/x64/Fluxmail-<version>-x64.dmg \
   out/make/zip/darwin/arm64/Fluxmail-darwin-arm64-<version>.zip \
   out/make/zip/darwin/x64/Fluxmail-darwin-x64-<version>.zip \
   out/make/RELEASES-darwin-arm64.json \
@@ -154,10 +154,12 @@ Before replacement:
 
 Replace all six artifacts together so the release has one consistent signing and packaging policy:
 
+Electron Forge 8 and later write each DMG to `out/make/dmg/<arch>/`. Releases built before Forge 8, through v0.10.0, write it to `out/make/Fluxmail-<version>-<arch>.dmg`; use those paths when you rebuild one of them.
+
 ```sh
 gh release upload "<tag>" \
-  out/make/Fluxmail-<version>-arm64.dmg \
-  out/make/Fluxmail-<version>-x64.dmg \
+  out/make/dmg/arm64/Fluxmail-<version>-arm64.dmg \
+  out/make/dmg/x64/Fluxmail-<version>-x64.dmg \
   out/make/zip/darwin/arm64/Fluxmail-darwin-arm64-<version>.zip \
   out/make/zip/darwin/x64/Fluxmail-darwin-x64-<version>.zip \
   out/make/RELEASES-darwin-arm64.json \
