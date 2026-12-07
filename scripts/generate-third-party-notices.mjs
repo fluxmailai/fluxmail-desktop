@@ -90,6 +90,17 @@ const reviewedLicenseFallbacks = new Map([
       ],
     },
   ],
+  [
+    "proxy-agent-negotiate@1.1.0",
+    {
+      license: "MIT",
+      file: "proxy-agents.txt",
+      sources: [
+        "https://github.com/TooTallNate/proxy-agents/blob/065d1ffc2c4d60a33091b0607d8706ebc4bae6b8/packages/negotiate/package.json",
+        "https://github.com/TooTallNate/proxy-agents/blob/065d1ffc2c4d60a33091b0607d8706ebc4bae6b8/packages/https-proxy-agent/LICENSE",
+      ],
+    },
+  ],
 ]);
 // Some packages declare one license in package.json but bundle a notice led by another.
 // Prepend the missing declared-license notice while retaining the package's notice.
