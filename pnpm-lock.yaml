@@ -190,8 +190,8 @@ importers:
   .:
     dependencies:
       '@fluxmail/core':
-        specifier: 0.33.2
-        version: 0.33.2
+        specifier: 0.34.1
+        version: 0.34.1
       '@tiptap/extension-link':
         specifier: ^3.35.1
         version: 3.35.1(@tiptap/core@3.35.1(@tiptap/pm@3.35.1))(@tiptap/pm@3.35.1)
@@ -214,8 +214,8 @@ importers:
         specifier: ^3.5.0
         version: 3.5.0
       fluxmail:
-        specifier: 0.33.2
-        version: 0.33.2(@types/better-sqlite3@9.6.0)
+        specifier: 0.34.1
+        version: 0.34.1(@types/better-sqlite3@9.6.0)
       google-auth-library:
         specifier: 11.3.4
         version: 11.3.4
@@ -466,19 +466,19 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
-  '@fluxmail/core@0.33.2':
-    resolution: {integrity: sha512-U7/gZA/RB6q3KfZ26e+MFruxrbI9OsyImmG9KGYN/PTRXWScNJUrG/yuoGavLv6F1h1WO0CgbP5KpkE7X6tWpQ==}
+  '@fluxmail/core@0.34.1':
+    resolution: {integrity: sha512-XeBpG2xDuX0AXDEgxHzVTpTaj8Cn4IygR5d/W3p1ZeomKCeF9u2ecYvpLb0ChOnpjyDPp1mSeE4pN7qNkgKEJw==}
 
-  '@fluxmail/provider-gmail@0.33.2':
-    resolution: {integrity: sha512-G6HNWyzX0wwCQRZnbKob3ijewB2tKsh7+cB/IleCecBAx1HpuneecE5w4LtiBbcGPq5Pwb1fQiyqPoWrznDIqw==}
+  '@fluxmail/provider-gmail@0.34.1':
+    resolution: {integrity: sha512-oG5MXycJJJQVfThMhRPtgo9IfHGIJkoXGGw/sqC2zhOrJboWjZTIU0GHis06iVNZRpMDfnh1ziTrFs93mxeHkg==}
     peerDependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
       nodemailer: ^10.4.0
 
-  '@fluxmail/provider-imap@0.33.2':
-    resolution: {integrity: sha512-HUqrwBt5ejGNu1o9h0S8Iao1g1Bn2GPBTUcob8DhAVcm0XYWq5/jGNsM7635Sm217yCPB5+5JnxcRCSdU8Hd7Q==}
+  '@fluxmail/provider-imap@0.34.1':
+    resolution: {integrity: sha512-FFbVj2qeqzddr8pMXe9jXMzDxbMydjXu81jNwZcRzeo+MFx4c0yjEGz6gxTGeqiLN3Eg3zG6uFndqZQBJjCPWQ==}
     peerDependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
       '@types/nodemailer': ^8.0.2
       imapflow: ^2.11.0
       nodemailer: ^10.4.0
@@ -487,10 +487,10 @@ packages:
       '@types/nodemailer':
         optional: true
 
-  '@fluxmail/provider-outlook@0.33.2':
-    resolution: {integrity: sha512-Fq7KFdNzk3KbgZgKkLpmOMqXU6+cbgup25zBjXNwiVBKRykzp86kfkKbPecNhjcyJgwjgdm9Wvh2GwUGY0ijfg==}
+  '@fluxmail/provider-outlook@0.34.1':
+    resolution: {integrity: sha512-KQzRAp9kxAIAT7XNBYBetMRXDnuzoflLHe7FXZ+X8RG4cABioELo9PgyYcA1+yBBF+f9o8l/m0iv8icFGaT64w==}
     peerDependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
 
   '@googleapis/gmail@22.1.0':
     resolution: {integrity: sha512-UAvJaEFxWTHaGPZCAnsObwJ717ZgjJRKUpzqQPtxkL1gPV4SyoWgXJp3EjD0oyEYaAJDS+KdvHt/rRiFYHz4bw==}
@@ -1500,6 +1500,10 @@ packages:
     resolution: {integrity: sha512-MnA+YT8fwfJPgBx3m60MNqakm30XOkyIoH1y6huTQvC0PwZG7ki8NacLBcrPbNoo8vEZy7Jpuk7+jMO+CUovTQ==}
     engines: {node: '>= 14'}
 
+  agent-base@9.0.0:
+    resolution: {integrity: sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA==}
+    engines: {node: '>= 20'}
+
   ansi-align@3.0.1:
     resolution: {integrity: sha512-IOfwwBF5iczOjp/WeY4YxyjqAFMQoZufdQWDd19SEExbVLNXqvpzSJ/M7Za4/sCPmQ0+GRquoA7bGcINcxew6w==}
 
@@ -1657,9 +1661,9 @@ packages:
     resolution: {integrity: sha512-yPVavfyCcRhmorC7rWlkHn15b4wDVgVmBA7kV4QVBsF7kv/9TKJAbAXVTxvTnwP8HHKjRCJDClKbciiYS7p0DQ==}
     engines: {node: '>=16'}
 
-  commander@13.1.0:
-    resolution: {integrity: sha512-/rFeCpNJQbhSZjGVwO9RFV3xPqbnERS8MmIQzCtD/zl6gpJuV/bMLuN92oG3F7d8oDEHHRrujSXNUr8fpjntKw==}
-    engines: {node: '>=18'}
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
   commander@9.5.0:
     resolution: {integrity: sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==}
@@ -1993,8 +1997,8 @@ packages:
     resolution: {integrity: sha512-Jk78K/Tzt6saxQPGChlJw69xuFGpWyTSAS8EdU0h/FyXwD2K46yNOXmo6nRHcZ9ooekyBAzMkwmiGNt7wOC5zg==}
     engines: {node: '>=22.12.0'}
 
-  fluxmail@0.33.2:
-    resolution: {integrity: sha512-zYzARMocAHer0M2Ea/C2KnZOTBLzmuEeBucl1aStHw9iphcZ9Q4aOdnavGQ0cuEZfyRNmaCUnetPVMFxekF9hw==}
+  fluxmail@0.34.1:
+    resolution: {integrity: sha512-8XFr9JmDbLYsbX2lEGZAMYax9WnVZREGxwUXEvCrPmpfdfK5nMSWl9RVVUi//g4hybXelroRB7wwz8SV+pV+ig==}
     engines: {node: '>=22.22.0'}
     hasBin: true
 
@@ -2108,6 +2112,10 @@ packages:
   https-proxy-agent@7.0.6:
     resolution: {integrity: sha512-vK9P5/iUfdl95AI+JVyUuIcVtd4ofvtrOr3HNtM2yxC9bnMbEdp3x01OhQNnjb8IJYi38VlTE3mBXwcfvywuSw==}
     engines: {node: '>= 14'}
+
+  https-proxy-agent@9.1.0:
+    resolution: {integrity: sha512-ag87y7cJJ9/3+GxFr8Oy4O5faDsGRGnBGsJj/YjOSsSx/5eadKLYTMPlzuR6obgoCDDm0abAAZitXXQkMOPSpA==}
+    engines: {node: '>= 20'}
 
   iconv-lite@0.7.3:
     resolution: {integrity: sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ==}
@@ -2712,6 +2720,15 @@ packages:
 
   proto-list@1.2.4:
     resolution: {integrity: sha512-vtK/94akxsTMhe0/cbfpR+syPuszcuwhqVjJq26CuNDgFGj682oRBXOP5MJpv2r7JtE8MsiepGIqvvOTBwn2vA==}
+
+  proxy-agent-negotiate@1.1.0:
+    resolution: {integrity: sha512-N8IBcM3UgCVzz2L2Lqv8DVntDnnC8/hiV4nEDUPkqq72TPUgYWjQc+bdZlBPZK9LzPAvOY//gAt0S0DApoOXWQ==}
+    engines: {node: '>= 20'}
+    peerDependencies:
+      kerberos: ^2.0.0
+    peerDependenciesMeta:
+      kerberos:
+        optional: true
 
   pump@3.0.4:
     resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
@@ -3550,33 +3567,34 @@ snapshots:
   '@floating-ui/utils@0.2.12':
     optional: true
 
-  '@fluxmail/core@0.33.2':
+  '@fluxmail/core@0.34.1':
     dependencies:
       htmlparser2: 12.0.0
 
-  '@fluxmail/provider-gmail@0.33.2(@fluxmail/core@0.33.2)(nodemailer@10.6.1)':
+  '@fluxmail/provider-gmail@0.34.1(@fluxmail/core@0.34.1)(nodemailer@10.6.1)':
     dependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
       '@googleapis/gmail': 22.1.0
       googleapis-common: 9.3.1
-      https-proxy-agent: 7.0.6
+      https-proxy-agent: 9.1.0
       iconv-lite: 0.7.3
       nodemailer: 10.6.1
     transitivePeerDependencies:
+      - kerberos
       - supports-color
 
-  '@fluxmail/provider-imap@0.33.2(@fluxmail/core@0.33.2)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)':
+  '@fluxmail/provider-imap@0.34.1(@fluxmail/core@0.34.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)':
     dependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
       iconv-lite: 0.7.3
       imapflow: 2.12.2
       libmime: 5.6.5
       nodemailer: 10.6.1
       postal-mime: 4.2.1
 
-  '@fluxmail/provider-outlook@0.33.2(@fluxmail/core@0.33.2)':
+  '@fluxmail/provider-outlook@0.34.1(@fluxmail/core@0.34.1)':
     dependencies:
-      '@fluxmail/core': 0.33.2
+      '@fluxmail/core': 0.34.1
 
   '@googleapis/gmail@22.1.0':
     dependencies:
@@ -4303,6 +4321,8 @@ snapshots:
 
   agent-base@7.1.4: {}
 
+  agent-base@9.0.0: {}
+
   ansi-align@3.0.1:
     dependencies:
       string-width: 4.2.3
@@ -4449,7 +4469,7 @@ snapshots:
 
   commander@11.1.0: {}
 
-  commander@13.1.0: {}
+  commander@15.1.0: {}
 
   commander@9.5.0: {}
 
@@ -4677,12 +4697,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fluxmail@0.33.2(@types/better-sqlite3@9.6.0):
+  fluxmail@0.34.1(@types/better-sqlite3@9.6.0):
     dependencies:
-      '@fluxmail/core': 0.33.2
-      '@fluxmail/provider-gmail': 0.33.2(@fluxmail/core@0.33.2)(nodemailer@10.6.1)
-      '@fluxmail/provider-imap': 0.33.2(@fluxmail/core@0.33.2)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)
-      '@fluxmail/provider-outlook': 0.33.2(@fluxmail/core@0.33.2)
+      '@fluxmail/core': 0.34.1
+      '@fluxmail/provider-gmail': 0.34.1(@fluxmail/core@0.34.1)(nodemailer@10.6.1)
+      '@fluxmail/provider-imap': 0.34.1(@fluxmail/core@0.34.1)(imapflow@2.12.2)(nodemailer@10.6.1)(postal-mime@4.2.1)
+      '@fluxmail/provider-outlook': 0.34.1(@fluxmail/core@0.34.1)
       '@hono/node-server': 2.1.11(hono@4.13.20)
       '@hono/zod-openapi': 1.6.3(hono@4.13.20)(zod@4.6.7)
       '@modelcontextprotocol/client': 2.4.0
@@ -4690,7 +4710,7 @@ snapshots:
       '@modelcontextprotocol/server': 2.4.0
       '@node-rs/argon2': 2.2.2
       better-sqlite3: 13.2.0
-      commander: 13.1.0
+      commander: 15.1.0
       drizzle-orm: 0.45.4(@types/better-sqlite3@9.6.0)(better-sqlite3@13.2.0)
       hono: 4.13.20
       imapflow: 2.12.2
@@ -4727,6 +4747,7 @@ snapshots:
       - bun-types
       - expo-sqlite
       - gel
+      - kerberos
       - knex
       - kysely
       - mysql2
@@ -4885,6 +4906,15 @@ snapshots:
       agent-base: 7.1.4
       debug: 4.4.3
     transitivePeerDependencies:
+      - supports-color
+
+  https-proxy-agent@9.1.0:
+    dependencies:
+      agent-base: 9.0.0
+      debug: 4.4.3
+      proxy-agent-negotiate: 1.1.0
+    transitivePeerDependencies:
+      - kerberos
       - supports-color
 
   iconv-lite@0.7.3:
@@ -5503,6 +5533,8 @@ snapshots:
       prosemirror-transform: 1.12.4
 
   proto-list@1.2.4: {}
+
+  proxy-agent-negotiate@1.1.0: {}
 
   pump@3.0.4:
     dependencies:
