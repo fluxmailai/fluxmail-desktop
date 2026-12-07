@@ -118,26 +118,26 @@ const reviewedLicenseConflicts = new Map([
     },
   ],
   [
-    "@posthog/types@1.427.0",
+    "@posthog/types@1.427.2",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/packages/types/package.json",
-        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/bb26439fea6e6308e82c239bdab6995cf07b570e/packages/types/package.json",
+        "https://github.com/PostHog/posthog-js/blob/bb26439fea6e6308e82c239bdab6995cf07b570e/LICENSE",
       ],
     },
   ],
   [
-    "posthog-node@6.0.6",
+    "posthog-node@6.2.0",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/b7ace5ddb3f56dff71b912f13281c7524f20bdb9/packages/node/package.json",
-        "https://github.com/PostHog/posthog-js/blob/b7ace5ddb3f56dff71b912f13281c7524f20bdb9/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/9a2f54e915b81f1771dfc0a7a844e78eed3e1e9c/packages/node/package.json",
+        "https://github.com/PostHog/posthog-js/blob/9a2f54e915b81f1771dfc0a7a844e78eed3e1e9c/LICENSE",
       ],
     },
   ],
