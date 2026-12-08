@@ -74,6 +74,12 @@ interface Props {
   onSearchText(value: string): void;
   onSearch(): void;
   onSelect(thread: ThreadSummary): void;
+  /**
+   * Whether a press can open a conversation right away. Leaving one that has an unsent reply or
+   * an open draft can ask first, and a dialog that opens while the button is down can leave the
+   * window thinking it is still held, so then the conversation waits for the click.
+   */
+  canOpenOnPress?(): boolean;
   onToggleSelection(thread: ThreadSummary): void;
   onToggleSelectAll(): void;
   onModify(action: ModifyActionInput, threads?: ThreadSummary[]): Promise<void>;
@@ -165,6 +171,7 @@ export function ThreadListPane(props: Props) {
         active={threadKey(thread) === (props.selected ? threadKey(props.selected) : "")}
         checked={props.selection.has(threadKey(thread))}
         onOpen={() => props.onSelect(thread)}
+        canOpenOnPress={props.canOpenOnPress}
         onCheck={() => props.onToggleSelection(thread)}
         moveLabel={mailboxMoveLabel(props.view)}
         restore={props.view === "trash"}
@@ -388,6 +395,7 @@ export function ThreadRow({
   active,
   checked,
   onOpen,
+  canOpenOnPress,
   onCheck,
   moveLabel,
   restore,
@@ -402,6 +410,7 @@ export function ThreadRow({
   active: boolean;
   checked: boolean;
   onOpen(): void;
+  canOpenOnPress?(): boolean;
   onCheck(): void;
   moveLabel: string;
   restore: boolean;
@@ -412,10 +421,31 @@ export function ThreadRow({
   contextOpen?: boolean;
   onContextMenu?(point: { x: number; y: number }): void;
 }) {
+  // A press opens the conversation, as in Mail, so it shows as read without waiting for the
+  // button to come back up. The click that follows the press is then skipped.
+  const openedOnPress = useRef(false);
   return (
     <div
       className={`thread-row ${active ? "active" : ""} ${thread.unread ? "unread" : ""} ${contextOpen ? "context-open" : ""}`}
-      onClick={onOpen}
+      onMouseDown={(event) => {
+        openedOnPress.current = false;
+        // Control-click opens the context menu on macOS.
+        if (event.button !== 0 || event.ctrlKey) return;
+        // Opening a scheduled message cancels its send, so that waits for a full click.
+        if (thread.scheduleId && !thread.pendingSend) return;
+        if (canOpenOnPress && !canOpenOnPress()) return;
+        const control = (event.target as Element).closest("button, a, input, [role='button']");
+        // The row's checkbox and its action buttons do their own thing on click.
+        if (control && !control.classList.contains("thread-open")) return;
+        openedOnPress.current = true;
+        onOpen();
+      }}
+      onClick={(event) => {
+        // A keyboard press of the row's button has no mouse press before it.
+        const pressed = openedOnPress.current && event.detail > 0;
+        openedOnPress.current = false;
+        if (!pressed) onOpen();
+      }}
       onContextMenu={
         onContextMenu
           ? (event) => {

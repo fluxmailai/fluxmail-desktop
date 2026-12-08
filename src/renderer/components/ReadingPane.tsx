@@ -109,6 +109,8 @@ export interface ReadingPaneHandle {
   openComposer(mode: InlineComposerMode, target?: Pick<ThreadSummary, "accountId" | "id">): void;
   openFind(): void;
   closeDraft(): boolean | Promise<boolean>;
+  /** Whether a draft is open here, which closing may first ask about. */
+  hasDraft(): boolean;
 }
 
 interface InlineComposerState {
@@ -483,6 +485,7 @@ export const ReadingPane = forwardRef<ReadingPaneHandle, Props>(function Reading
       openComposer: (mode, target) => void openComposer(mode, target),
       openFind,
       closeDraft: () => draftDialogRef.current?.close() ?? true,
+      hasDraft: () => Boolean(draftDialogRef.current),
     }),
     [openComposer, openFind],
   );

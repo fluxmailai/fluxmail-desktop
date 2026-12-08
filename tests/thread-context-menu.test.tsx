@@ -348,6 +348,75 @@ describe("thread row context menu", () => {
   });
 });
 
+describe("thread row opening", () => {
+  function renderRow(overrides: Partial<ThreadSummary> = {}, canOpenOnPress?: () => boolean) {
+    const handlers = { onOpen: vi.fn(), onCheck: vi.fn(), onToggleRead: vi.fn(), onStar: vi.fn() };
+    const { container } = render(
+      createElement(ThreadRow, {
+        thread: { ...thread, ...overrides },
+        canOpenOnPress,
+        active: false,
+        checked: false,
+        moveLabel: "Archive",
+        restore: false,
+        ...handlers,
+      }),
+    );
+    return { row: container.querySelector(".thread-row")!, ...handlers };
+  }
+
+  it("opens the conversation on the press, not the release", () => {
+    const { row, onOpen } = renderRow();
+    const open = row.querySelector(".thread-open")!;
+    fireEvent.mouseDown(open, { button: 0 });
+    expect(onOpen).toHaveBeenCalledOnce();
+    fireEvent.mouseUp(open, { button: 0 });
+    fireEvent.click(open, { button: 0, detail: 1 });
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a full click to open a scheduled message, which cancels its send", () => {
+    const { row, onOpen } = renderRow({ scheduleId: "schedule-1" });
+    const open = row.querySelector(".thread-open")!;
+    fireEvent.mouseDown(open, { button: 0 });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(open, { button: 0, detail: 1 });
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a full click when leaving the open conversation could ask first", () => {
+    const { row, onOpen } = renderRow({}, () => false);
+    const open = row.querySelector(".thread-open")!;
+    fireEvent.mouseDown(open, { button: 0 });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(open, { button: 0, detail: 1 });
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("still opens from the keyboard", () => {
+    const { row, onOpen } = renderRow();
+    fireEvent.click(row.querySelector(".thread-open")!, { detail: 0 });
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("leaves the row's controls and other buttons alone", () => {
+    const { row, onOpen, onCheck, onToggleRead } = renderRow();
+    const checkbox = row.querySelector(".row-check")!;
+    fireEvent.mouseDown(checkbox, { button: 0 });
+    fireEvent.click(checkbox, { detail: 1 });
+    const toggleRead = row.querySelector<HTMLElement>(
+      '[aria-label="Mark conversation unread"], [aria-label="Mark conversation read"]',
+    )!;
+    fireEvent.mouseDown(toggleRead, { button: 0 });
+    fireEvent.click(toggleRead, { detail: 1 });
+    fireEvent.mouseDown(row.querySelector(".thread-open")!, { button: 2 });
+    fireEvent.mouseDown(row.querySelector(".thread-open")!, { button: 0, ctrlKey: true });
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onCheck).toHaveBeenCalledOnce();
+    expect(onToggleRead).toHaveBeenCalledOnce();
+  });
+});
+
 describe("thread row senders", () => {
   function renderRow(overrides: Partial<ThreadSummary>) {
     return render(

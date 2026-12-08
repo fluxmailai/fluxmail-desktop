@@ -3150,17 +3150,16 @@ textarea:focus-visible,
   align-items: flex-end;
   flex-direction: column;
   gap: 8px;
+  pointer-events: none;
+}
+
+/* Slides when the toasts around it come and go. See ToastStack.tsx. */
+.toast-slot {
+  pointer-events: auto;
 }
 
 .toast {
-  position: fixed;
-  z-index: 100;
-  right: 20px;
-  bottom: 18px;
-  display: flex;
   max-width: 420px;
-  align-items: center;
-  gap: 12px;
   border: 1px solid rgb(255 255 255 / 0.1);
   border-radius: 12px;
   padding: 12px 12px 12px 15px;
@@ -3168,10 +3167,55 @@ textarea:focus-visible,
   color: white;
   box-shadow: var(--shadow-md);
   font-size: 11px;
+  transform-origin: 50% 100%;
+  animation: toast-in 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-.toast-stack .toast {
-  position: static;
+.toast.toast-exiting {
+  animation: toast-out 180ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.toast.toast-returned {
+  animation: toast-return 160ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.toast-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The same toast with a newer message, such as a second action in a row. */
+.toast-body-changed {
+  animation: toast-body-in 160ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+
+@keyframes toast-return {
+  from {
+    opacity: 0.85;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes toast-body-in {
+  from {
+    opacity: 0.25;
+    transform: translateY(2px);
+  }
 }
 
 .toast span {
@@ -3183,6 +3227,13 @@ textarea:focus-visible,
   background: transparent;
   color: rgb(255 255 255 / 0.72);
   font-size: 18px;
+  transition:
+    color 100ms ease,
+    background-color 100ms ease;
+}
+
+.toast button:hover {
+  color: white;
 }
 
 .toast .toast-action {
@@ -3192,6 +3243,10 @@ textarea:focus-visible,
   color: white;
   font-size: 11px;
   font-weight: 600;
+}
+
+.toast .toast-action:hover {
+  background: rgb(255 255 255 / 0.16);
 }
 
 :root[data-theme="dark"] {

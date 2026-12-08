@@ -35,6 +35,7 @@ import {
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Onboarding } from "./components/Onboarding";
 import { FluxmailLogoMark } from "./components/FluxmailLogoMark";
+import { ToastStack } from "./components/ToastStack";
 import { mailboxDeleteAction, mailboxMoveAction } from "./mail-actions";
 import { replySubject } from "./email/quoted-reply";
 import type { MailtoFields } from "../shared/mailto";
@@ -70,7 +71,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [error, setError] = useState<string>();
   const [deliveryNotices, setDeliveryNotices] = useState<DeliveryNotice[]>([]);
-  const [actionNotice, setActionNotice] = useState<string>();
+  const [actionNotice, setActionNotice] = useState<{ id: number; message: string }>();
   const [startupError, setStartupError] = useState<AppError>();
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({ state: "idle" });
   const [sidebarWidth, setSidebarWidth] = useState(228);
@@ -82,6 +83,7 @@ export function App() {
   const refreshTimer = useRef<number | undefined>(undefined);
   const deliveryTimers = useRef(new Map<string, number>());
   const deliveryNoticeSequence = useRef(0);
+  const actionNoticeSequence = useRef(0);
   const errorTimer = useRef<number | undefined>(undefined);
   const actionTimer = useRef<number | undefined>(undefined);
   const listRequest = useRef(0);
@@ -116,7 +118,7 @@ export function App() {
   }, []);
   const showActionNotice = useCallback((message: string) => {
     window.clearTimeout(actionTimer.current);
-    setActionNotice(message);
+    setActionNotice({ id: (actionNoticeSequence.current += 1), message });
     actionTimer.current = window.setTimeout(() => {
       actionTimer.current = undefined;
       setActionNotice(undefined);
@@ -173,6 +175,11 @@ export function App() {
     quickReplyDirty.current = false;
     return true;
   }, []);
+  // Leaving the open conversation asks first when it has an unsent reply or an open draft.
+  const canOpenThreadOnPress = useCallback(
+    () => !quickReplyDirty.current && !readingPaneRef.current?.hasDraft(),
+    [],
+  );
   const closeReadingDraft = useCallback(() => readingPaneRef.current?.closeDraft() ?? true, []);
   const prepareReadingNavigation = useCallback((): boolean | Promise<boolean> => {
     const draftClosed = closeReadingDraft();
@@ -1111,6 +1118,7 @@ export function App() {
         onSearchText={setSearchText}
         onSearch={submitSearch}
         onSelect={openThread}
+        canOpenOnPress={canOpenThreadOnPress}
         onToggleSelection={(thread) =>
           setSelection((current) => {
             const next = new Set(current);
@@ -1200,44 +1208,70 @@ export function App() {
           onError={showError}
         />
       ) : null}
-      {deliveryNotices.length || error || actionNotice ? (
-        <div className="toast-stack">
-          {error ? (
-            <div className="toast" role="alert">
-              <span>{error}</span>
-              <button onClick={dismissError} aria-label="Dismiss message">
-                ×
-              </button>
-            </div>
-          ) : null}
-          {deliveryNotices.map((notice) => (
-            <div className="toast" role="status" key={notice.id}>
-              <span>{notice.message}</span>
-              {notice.delivery && notice.delivery.kind !== "sent" ? (
-                <button className="toast-action" onClick={() => void cancelDelivery(notice)}>
-                  {notice.delivery.kind === "undo" ? "Undo" : "Cancel"}
+      <ToastStack
+        toasts={[
+          ...(error
+            ? [
+                {
+                  key: "error",
+                  version: error,
+                  role: "alert" as const,
+                  content: (
+                    <>
+                      <span>{error}</span>
+                      <button onClick={dismissError} aria-label="Dismiss message">
+                        ×
+                      </button>
+                    </>
+                  ),
+                },
+              ]
+            : []),
+          ...deliveryNotices.map((notice) => ({
+            key: `delivery-${notice.id}`,
+            version: notice.message,
+            role: "status" as const,
+            content: (
+              <>
+                <span>{notice.message}</span>
+                {notice.delivery && notice.delivery.kind !== "sent" ? (
+                  <button className="toast-action" onClick={() => void cancelDelivery(notice)}>
+                    {notice.delivery.kind === "undo" ? "Undo" : "Cancel"}
+                  </button>
+                ) : null}
+                <button
+                  onClick={() => dismissDeliveryNotice(notice.id)}
+                  aria-label="Dismiss message"
+                >
+                  ×
                 </button>
-              ) : null}
-              <button onClick={() => dismissDeliveryNotice(notice.id)} aria-label="Dismiss message">
-                ×
-              </button>
-            </div>
-          ))}
-          {actionNotice ? (
-            <div className="toast" role="status">
-              <span>{actionNotice}</span>
-              {latestUndo.current ? (
-                <button className="toast-action" onClick={() => void undoLatest()}>
-                  Undo
-                </button>
-              ) : null}
-              <button onClick={dismissActionNotice} aria-label="Dismiss message">
-                ×
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+              </>
+            ),
+          })),
+          ...(actionNotice
+            ? [
+                {
+                  key: "action",
+                  version: actionNotice.id,
+                  role: "status" as const,
+                  content: (
+                    <>
+                      <span>{actionNotice.message}</span>
+                      {latestUndo.current ? (
+                        <button className="toast-action" onClick={() => void undoLatest()}>
+                          Undo
+                        </button>
+                      ) : null}
+                      <button onClick={dismissActionNotice} aria-label="Dismiss message">
+                        ×
+                      </button>
+                    </>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+      />
     </div>
   );
 }
