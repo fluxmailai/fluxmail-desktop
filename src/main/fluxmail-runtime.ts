@@ -1888,6 +1888,10 @@ export class FluxmailRuntime {
     const accounts = this.accountsFor(input);
     const currentViewKey = viewKey(input);
     const refreshGeneration = mode === "refresh" ? (this.viewRefreshGeneration += 1) : undefined;
+    // Pages written since the renderer was last told the cache changed.
+    let unannouncedPages = 0;
+    // New mail whose notification waits for the end-of-sync cache-changed event.
+    const deferredNotifications: Array<{ messages: Message[]; account: AccountInfo }> = [];
     const pageResults = await Promise.allSettled(
       accounts.map(async (account) => {
         const query = toEmailQuery(input);
@@ -1925,15 +1929,26 @@ export class FluxmailRuntime {
           );
         this.options.cache.setPageToken(account.id, currentViewKey, page.nextPageToken);
         if (mode === "refresh") refreshedAccounts?.add(account.id);
+        if (refreshGeneration !== undefined)
+          this.committedViewRefreshes.set(currentAccountViewKey, refreshGeneration);
+        unannouncedPages += 1;
         if (input.view === "inbox" && mode === "refresh") {
           const notification = this.options.cache.recordInboxPage(account.id, page.items);
           const newMessages = notification.newMessages.filter(
             (message) => message.from?.email.toLowerCase() !== account.email.toLowerCase(),
           );
-          if (newMessages.length) this.options.onNewMessages(newMessages, account);
+          // Tell the renderer to reload the mailbox before showing the system notification, so
+          // the notification doesn't arrive ahead of the mail. Don't wait for other accounts'
+          // pages, because a slow account would hold the reload back. While another account's
+          // view has no first page yet, a reload would start its own sync of the view and wait
+          // for that account anyway, so the notification waits for the end of this sync.
+          if (newMessages.length && this.viewInitialized(accounts, currentViewKey)) {
+            unannouncedPages = 0;
+            this.options.onCacheChanged();
+            this.options.onNewMessages(newMessages, account);
+          } else if (newMessages.length)
+            deferredNotifications.push({ messages: newMessages, account });
         }
-        if (refreshGeneration !== undefined)
-          this.committedViewRefreshes.set(currentAccountViewKey, refreshGeneration);
         return page.items.length;
       }),
     );
@@ -1945,8 +1960,17 @@ export class FluxmailRuntime {
     });
     const failure = pageResults.find((result) => result.status === "rejected");
     if (!pages.length && failure) throw failure.reason;
-    if (pages.length) this.options.onCacheChanged();
+    if (unannouncedPages) this.options.onCacheChanged();
+    for (const { messages, account } of deferredNotifications)
+      this.options.onNewMessages(messages, account);
     return pages.reduce((sum, value) => sum + value, 0);
+  }
+
+  /** Whether every account already has a first page of the view, so listing it won't sync. */
+  private viewInitialized(accounts: AccountInfo[], currentViewKey: string): boolean {
+    return accounts.every(
+      (account) => this.options.cache.getPageState(account.id, currentViewKey).initialized,
+    );
   }
 
   private accountsFor(input: ThreadListInput): AccountInfo[] {

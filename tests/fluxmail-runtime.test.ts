@@ -972,6 +972,109 @@ describe("FluxmailRuntime thread loading", () => {
     ]);
   });
 
+  it("reloads the Inbox before notifying, without waiting for slower accounts", async () => {
+    const otherAccount: AccountInfo = {
+      id: "account-2",
+      email: "other@example.com",
+      provider: "gmail",
+      status: "active",
+    };
+    let inboxRound = 0;
+    let releaseOtherInbox: (page: { items: Message[] }) => void = () => undefined;
+    const listMessages = vi.fn(async (accountId: string, query: { folder?: string }) => {
+      if (query.folder !== "inbox" || inboxRound < 2) return { items: [] };
+      if (accountId === otherAccount.id)
+        return new Promise<{ items: Message[] }>((resolve) => (releaseOtherInbox = resolve));
+      return { items: [inboxMessage({ id: "arrived", threadId: "arrived-thread" })] };
+    });
+    const events: string[] = [];
+    let notified: () => void = () => undefined;
+    const runtime = createRuntimeWithCache({
+      cache: createCache(),
+      accounts: [account, otherAccount],
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: () => events.push("cache-changed"),
+      onNewMessages: (messages, notifiedAccount) => {
+        events.push(
+          `notify:${notifiedAccount.id}:${messages.map((message) => message.id).join(",")}`,
+        );
+        notified();
+      },
+    });
+
+    inboxRound = 1;
+    await runtime.refresh("poll");
+    events.length = 0;
+
+    inboxRound = 2;
+    const notification = new Promise<void>((resolve) => (notified = resolve));
+    const refresh = runtime.refresh("poll");
+    await notification;
+    expect(events).toEqual(["cache-changed", `notify:${account.id}:arrived`]);
+    // The reload that `cache-changed` starts already lists the new mail.
+    const inbox = await runtime.listThreads({ view: "inbox", pageSize: 100 });
+    expect(inbox.items.map((thread) => thread.id)).toContain("arrived-thread");
+
+    releaseOtherInbox({ items: [] });
+    await refresh;
+  });
+
+  it("holds a notification for the sync's end while another account's Inbox is unloaded", async () => {
+    const addedAccount: AccountInfo = {
+      id: "account-2",
+      email: "added@example.com",
+      provider: "gmail",
+      status: "active",
+    };
+    let inboxRound = 0;
+    let releaseAddedInbox: (page: { items: Message[] }) => void = () => undefined;
+    const listMessages = vi.fn(async (accountId: string, query: { folder?: string }) => {
+      if (query.folder !== "inbox") return { items: [] };
+      // The account's first Inbox page hasn't loaded, as after it was just connected.
+      if (accountId === addedAccount.id && inboxRound < 2) throw new Error("Not loaded yet");
+      if (inboxRound < 2) return { items: [] };
+      if (accountId === addedAccount.id)
+        return new Promise<{ items: Message[] }>((resolve) => (releaseAddedInbox = resolve));
+      return { items: [inboxMessage({ id: "arrived", threadId: "arrived-thread" })] };
+    });
+    const events: string[] = [];
+    const runtime = createRuntimeWithCache({
+      cache: createCache(),
+      accounts: [account, addedAccount],
+      service: {
+        listFolders: vi.fn(async () => [{ id: "INBOX", name: "Inbox", role: "inbox" as const }]),
+        listMessages,
+      },
+      onCacheChanged: () => events.push("cache-changed"),
+      onNewMessages: (_messages, notifiedAccount) => events.push(`notify:${notifiedAccount.id}`),
+    });
+
+    inboxRound = 1;
+    await runtime.refresh("poll");
+    events.length = 0;
+    listMessages.mockClear();
+
+    inboxRound = 2;
+    const refresh = runtime.refresh("poll");
+    await vi.waitFor(() =>
+      expect(listMessages).toHaveBeenCalledWith(
+        addedAccount.id,
+        { folder: "inbox" },
+        expect.anything(),
+      ),
+    );
+    await Promise.resolve();
+    expect(events).toEqual([]);
+
+    releaseAddedInbox({ items: [] });
+    await vi.waitFor(() => expect(events).toContain(`notify:${account.id}`));
+    expect(events.slice(0, 2)).toEqual(["cache-changed", `notify:${account.id}`]);
+    await refresh;
+  });
+
   it("reads one Sent page and reports no change when nothing new was sent", async () => {
     const sent = sentMessage({ id: "sent-1", threadId: "sent-thread-1" });
     const listMessages = vi.fn(async (_accountId: string, query: { folder?: string }) =>
