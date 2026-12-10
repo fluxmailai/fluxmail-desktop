@@ -14,6 +14,12 @@ const primary: AccountInfo = {
   provider: "gmail",
   status: "active",
 };
+const outlook: AccountInfo = {
+  id: "account-outlook",
+  email: "jo@example.org",
+  provider: "outlook",
+  status: "active",
+};
 const secondary: AccountInfo = {
   id: "account-b",
   email: "sam@example.com",
@@ -856,6 +862,117 @@ describe("MailCache", () => {
     upgraded.close();
   });
 
+  it("shows Gmail's HTML-escaped snippets as text and keeps them as they arrived", () => {
+    const { cache, directory } = createCacheWithDirectory();
+    const escaped = message({
+      id: "escaped",
+      threadId: "escaped-thread",
+      snippet: "We don&#39;t see it &amp;amp; more",
+    });
+    cache.putMessages(primary, [escaped]);
+    // Caching the same message again must not decode it a second time.
+    cache.putMessages(primary, [escaped]);
+
+    expect(cache.listThreads({ view: "inbox", offset: 0, limit: 20 })[0]?.snippet).toBe(
+      "We don't see it &amp; more",
+    );
+    expect(
+      cache.listThreads({ view: "search", query: "don't", offset: 0, limit: 20 }),
+    ).toHaveLength(1);
+    expect(cache.listThreads({ view: "search", query: "39", offset: 0, limit: 20 })).toHaveLength(
+      0,
+    );
+    expect(storedSnippets(directory)).toEqual({
+      "escaped-thread": "We don&#39;t see it &amp;amp; more",
+    });
+    cache.close();
+  });
+
+  it("keeps the snippets of other providers as they arrive", () => {
+    const cache = createCache();
+    cache.putMessages(outlook, [
+      message({
+        id: "plain",
+        threadId: "plain-thread",
+        accountId: outlook.id,
+        snippet: "Escape it as &amp;lt; at AT&amp;T",
+      }),
+    ]);
+
+    expect(cache.listThreads({ view: "all", offset: 0, limit: 20 })[0]?.snippet).toBe(
+      "Escape it as &amp;lt; at AT&amp;T",
+    );
+    cache.close();
+  });
+
+  it("reads Gmail snippets cached by older versions as text once it knows the providers", () => {
+    const { cache, directory } = createCacheWithDirectory();
+    cache.putMessages(primary, [
+      message({ id: "old", threadId: "old-thread", snippet: "We don&#39;t see it &amp;amp; more" }),
+    ]);
+    cache.putMessages(outlook, [
+      message({
+        id: "plain",
+        threadId: "plain-thread",
+        accountId: outlook.id,
+        snippet: "AT&amp;T",
+      }),
+    ]);
+    cache.close();
+    const downgrade = () => {
+      // Older versions index snippets as they arrived and write version 7.
+      const database = new Database(path.join(directory, "mail-cache.db"));
+      database.exec(`
+        DELETE FROM thread_search;
+        INSERT INTO thread_search(key, subject, sender_name, sender_email, snippet)
+          SELECT account_id || ':' || thread_id, subject, sender_name, sender_email, snippet
+          FROM threads;
+        UPDATE cache_meta SET value = '7' WHERE key = 'schema_version';
+      `);
+      database.close();
+    };
+    const open = () =>
+      new MailCache(directory, {
+        encrypt: (value) => Buffer.from(value),
+        decrypt: (value) => value.toString(),
+      });
+    const expectReadable = (target: MailCache) => {
+      expect(
+        Object.fromEntries(
+          target
+            .listThreads({ view: "all", offset: 0, limit: 20 })
+            .map((thread) => [thread.id, thread.snippet]),
+        ),
+      ).toEqual({ "old-thread": "We don't see it &amp; more", "plain-thread": "AT&amp;T" });
+      expect(
+        target.listThreads({ view: "search", query: "don't", offset: 0, limit: 20 }),
+      ).toHaveLength(1);
+    };
+
+    downgrade();
+    const upgraded = open();
+    // Until the runtime names the providers, the cache can't tell which snippets are Gmail's.
+    expect(
+      upgraded.listThreads({ view: "all", offset: 0, limit: 20 }).map((thread) => thread.snippet),
+    ).toContain("We don&#39;t see it &amp;amp; more");
+    upgraded.setAccountProviders([primary, outlook]);
+    expectReadable(upgraded);
+    upgraded.setAccountProviders([primary, outlook]);
+    expectReadable(upgraded);
+    upgraded.close();
+
+    // Going back to an older version and updating again reads the same text.
+    downgrade();
+    const reopened = open();
+    reopened.setAccountProviders([primary, outlook]);
+    expectReadable(reopened);
+    reopened.close();
+    expect(storedSnippets(directory)).toEqual({
+      "old-thread": "We don&#39;t see it &amp;amp; more",
+      "plain-thread": "AT&amp;T",
+    });
+  });
+
   it("drops Keychain-encrypted bodies when upgrading without losing thread summaries", () => {
     const { cache, directory } = createCacheWithDirectory();
     cache.putThread(primary, {
@@ -1277,6 +1394,22 @@ describe("MailCache", () => {
     cache.close();
   });
 });
+
+function storedSnippets(directory: string): Record<string, string> {
+  const database = new Database(path.join(directory, "mail-cache.db"), { readonly: true });
+  try {
+    return Object.fromEntries(
+      (
+        database.prepare("SELECT thread_id, snippet FROM threads").all() as Array<{
+          thread_id: string;
+          snippet: string;
+        }>
+      ).map((row) => [row.thread_id, row.snippet]),
+    );
+  } finally {
+    database.close();
+  }
+}
 
 function createCache(): MailCache {
   return createCacheWithDirectory().cache;

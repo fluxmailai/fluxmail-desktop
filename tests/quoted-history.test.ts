@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
 import { buildDemoMessages } from "../src/main/demo-fixtures";
+import { decodeSnippet } from "../src/shared/snippet";
 import { buildEmailDocument } from "../src/renderer/components/EmailHtml";
 import {
   conversationTitle,
@@ -446,9 +447,11 @@ describe("demo fixture replies", () => {
     expect(formats).toEqual(new Set(["gmail", "outlook", "apple"]));
     for (const reply of replies) {
       const index = messages.indexOf(reply);
-      const previous = messages[index - 1];
-      expect(reply.snippet).not.toContain(previous.snippet!.slice(0, 40));
-      expect(reply.body!.text).toContain(previous.snippet!.slice(0, 40));
+      // Demo snippets are escaped the way Gmail escapes them.
+      const replySnippet = decodeSnippet(reply.snippet!);
+      const previous = decodeSnippet(messages[index - 1]!.snippet!).slice(0, 40);
+      expect(replySnippet).not.toContain(previous);
+      expect(reply.body!.text).toContain(previous);
     }
   });
 

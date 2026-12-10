@@ -36,6 +36,7 @@ import type {
   ThreadPage,
   UndoSendDelaySeconds,
 } from "../shared/contracts";
+import { withReadableSnippet } from "../shared/snippet";
 import { MailCache, type ScheduledDraftRef } from "./cache";
 import { DesktopAnalytics, type MailOperation, type SyncTrigger } from "./analytics";
 import { toEmailQuery } from "./mail-mapping";
@@ -1983,6 +1984,7 @@ export class FluxmailRuntime {
     const connected = new Set(accounts.map((account) => account.id));
     for (const accountId of this.options.cache.accountIds())
       if (!connected.has(accountId)) this.options.cache.deleteAccount(accountId);
+    this.options.cache.setAccountProviders(accounts);
     for (const accountId of this.recentSentGaps.keys())
       if (!connected.has(accountId)) this.recentSentGaps.delete(accountId);
   }
@@ -2067,7 +2069,8 @@ export class FluxmailRuntime {
         input.accountId,
         input.replyToMessageId,
       );
-      body = buildQuotedReplyBody(body, original);
+      const { provider } = this.context.registry.getAccount(input.accountId);
+      body = buildQuotedReplyBody(body, withReadableSnippet(provider, original));
       const referencedContentIds = referencedInlineContentIds(body.html);
       const existingContentIds = new Set(
         attachments?.flatMap((attachment) =>
