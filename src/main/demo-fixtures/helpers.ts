@@ -6,6 +6,15 @@ export const DEMO_ACCOUNT_ID = "demo-gmail-account";
 export const DEMO_ACCOUNT_EMAIL = "john@acme.example.com";
 export const DEMO_ACCOUNT_NAME = "John Carter";
 
+/** Escapes text the way Gmail escapes the snippets it returns, so fake mail reads like Gmail. */
+export function gmailSnippet(text: string): string {
+  return text.replace(
+    /[&<>"']/g,
+    (character) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!,
+  );
+}
+
 export interface DemoAttachmentSpec {
   filename: string;
   mimeType: string;
@@ -163,7 +172,7 @@ export function buildMessages(spec: DemoThreadSpec, anchor: Date): Message[] {
       ...(messageSpec.cc ? { cc: [address(messageSpec.cc)] } : {}),
       subject: spec.subject ?? "",
       date: dateAt(anchor, messageSpec.at.days, messageSpec.at.time),
-      snippet: text.slice(0, 200),
+      snippet: gmailSnippet(text.slice(0, 200)),
       body: reply,
       attachments: (messageSpec.attachments ?? []).map((attachment, attachmentIndex) => ({
         id: `${spec.id}-att${index + 1}-${attachmentIndex + 1}`,

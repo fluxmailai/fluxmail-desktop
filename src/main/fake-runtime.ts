@@ -30,8 +30,10 @@ import type {
 } from "../shared/contracts";
 import type { DesktopAnalytics } from "./analytics";
 import { replyRecipients } from "../shared/reply-recipients";
+import { readableSnippet, withReadableSnippet } from "../shared/snippet";
 import { threadParticipants } from "../shared/thread-participants";
 import { buildQuotedReplyBody } from "./quoted-reply";
+import { gmailSnippet } from "./demo-fixtures/helpers";
 import {
   buildDemoMessages,
   DEMO_ACCOUNT_EMAIL,
@@ -83,9 +85,10 @@ const e2eMessages: Message[] = [
     to: [{ email: account.email }],
     subject: "Receipt for Tuesday",
     date: todayAt(22),
-    snippet: "Thanks for shopping with us.",
+    // Gmail escapes snippets, so this one arrives the same way.
+    snippet: "Thanks for shopping with us &amp; we&#39;ll see you soon.",
     body: {
-      html: '<p>Thanks for shopping with us.</p><p><a href="mailto:help@market.test?subject=Receipt%20question">Contact us</a></p>',
+      html: '<p>Thanks for shopping with us &amp; we&#39;ll see you soon.</p><p><a href="mailto:help@market.test?subject=Receipt%20question">Contact us</a></p>',
     },
     flags: { read: true, starred: true, draft: false },
     attachments: [
@@ -365,7 +368,7 @@ export class FakeFluxmailRuntime {
                   "No recipients",
                 senderEmail: recipients[0]?.email ?? "",
                 participants: undefined,
-                snippet: draft.snippet ?? "",
+                snippet: readableSnippet(account.provider, draft.snippet ?? ""),
                 date: schedule.sendAt,
                 hasAttachments: Boolean(draft.attachments?.length),
               },
@@ -560,7 +563,7 @@ export class FakeFluxmailRuntime {
       ...(input.bcc?.length ? { bcc: input.bcc } : {}),
       subject: input.subject,
       date: new Date().toISOString(),
-      snippet: input.text,
+      snippet: gmailSnippet(input.text ?? ""),
       body: { text: input.text, html: input.html },
       attachments: (input.attachments ?? []).map(({ token, ...attachment }) => ({
         id: token,
@@ -597,7 +600,7 @@ export class FakeFluxmailRuntime {
         ...(input.text === undefined ? {} : { text: input.text }),
         ...(input.html === undefined ? {} : { html: input.html }),
       },
-      original,
+      withReadableSnippet(account.provider, original),
     );
     return {
       ...input,
@@ -633,7 +636,7 @@ export class FakeFluxmailRuntime {
       ...(cc?.length ? { cc } : {}),
       subject: input.subject,
       date: new Date().toISOString(),
-      snippet: input.text,
+      snippet: gmailSnippet(input.text ?? ""),
       body: { text: input.text, html: input.html },
       flags: { read: true, starred: false, draft: false },
     });
@@ -704,7 +707,7 @@ export class FakeFluxmailRuntime {
       ...(input.bcc?.length ? { bcc: input.bcc } : {}),
       subject,
       date: new Date().toISOString(),
-      snippet: input.text ?? input.comment ?? "",
+      snippet: gmailSnippet(input.text ?? input.comment ?? ""),
       body: { text: input.text ?? input.comment ?? "", html: input.html },
       attachments: [
         ...(input.includeAttachments ? (original?.attachments ?? []) : []),
@@ -831,7 +834,7 @@ export class FakeFluxmailRuntime {
           senderName: participants.text,
           senderEmail: participants.email,
           ...(participants.labels.length ? { participants: participants.labels } : {}),
-          snippet: latest.snippet || "",
+          snippet: readableSnippet(account.provider, latest.snippet || ""),
           date: latest.date,
           unread: sortedMessages.some((message) => !message.flags.read),
           starred: sortedMessages.some((message) => message.flags.starred),

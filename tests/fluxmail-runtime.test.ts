@@ -2799,6 +2799,39 @@ describe("FluxmailRuntime draft mutations", () => {
     ]);
   });
 
+  it("quotes a decoded Gmail snippet when the original has no body", async () => {
+    const original = inboxMessage({
+      id: "original",
+      body: undefined,
+      snippet: "We don&#39;t &lt;know&gt;",
+    });
+    const send = vi.fn(async () => ({ id: "reply", threadId: "thread" }));
+    const runtime = createRuntime({
+      service: { send, getMessage: vi.fn(async () => original) },
+      cache: { putMessages: vi.fn() },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.send({
+      accountId: account.id,
+      to: [{ email: "friend@example.com" }],
+      subject: "Re: Hello",
+      text: "Reply",
+      html: "<p>Reply</p>",
+      replyToMessageId: "original",
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      account.id,
+      expect.objectContaining({
+        body: {
+          text: expect.stringContaining("\n> We don't <know>"),
+          html: expect.stringContaining("We don't &lt;know&gt;"),
+        },
+      }),
+    );
+  });
+
   it("adds the quoted message only during the final update of a saved reply", async () => {
     const original = inboxMessage({
       id: "original",
@@ -3184,6 +3217,54 @@ describe("FluxmailRuntime draft mutations", () => {
     expect(cancelScheduled.mock.invocationCallOrder[0]).toBeLessThan(
       send.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it("decodes the snippets of scheduled Gmail drafts only", async () => {
+    const outlook = { ...account, id: "account-outlook", provider: "outlook" as const };
+    const cache = createCache();
+    cache.putMessages(account, [
+      draftMessage({
+        id: "gmail-draft",
+        threadId: "gmail-thread",
+        draftId: "gmail-draft",
+        snippet: "See you at Sam&#39;s",
+      }),
+    ]);
+    cache.putMessages(outlook, [
+      draftMessage({
+        id: "outlook-draft",
+        threadId: "outlook-thread",
+        draftId: "outlook-draft",
+        accountId: outlook.id,
+        snippet: "Call AT&amp;T",
+      }),
+    ]);
+    const schedule = (accountId: string, draftId: string, sendAt: string) => ({
+      scheduleId: draftId,
+      accountId,
+      draftId,
+      sendAt,
+      status: "pending" as const,
+      attempts: 0,
+    });
+    const runtime = createRuntimeWithCache({
+      cache,
+      accounts: [account, outlook],
+      service: {
+        listScheduled: vi.fn(() => [
+          schedule(account.id, "gmail-draft", "2026-07-24T12:00:00.000Z"),
+          schedule(outlook.id, "outlook-draft", "2026-07-25T12:00:00.000Z"),
+        ]),
+      },
+      onCacheChanged: vi.fn(),
+    });
+
+    const page = await runtime.listThreads({ view: "scheduled" });
+
+    expect(page.items.map((thread) => thread.snippet)).toEqual([
+      "See you at Sam's",
+      "Call AT&amp;T",
+    ]);
   });
 
   it("lists pending scheduled drafts in send-time order", async () => {
@@ -4503,7 +4584,13 @@ function createRuntime(input: {
         maxAttachmentBytes: 25 * 1024 * 1024,
       },
       configuration: { setLicenseKey: vi.fn() },
-      registry: { listAccounts: () => [account] },
+      registry: {
+        listAccounts: () => [account],
+        getAccount: (accountId: string) => {
+          if (accountId !== account.id) throw new Error(`Unknown account ${accountId}`);
+          return account;
+        },
+      },
       service: { listScheduled: vi.fn(() => []), ...input.service },
       scheduler: { stop: vi.fn() },
       licenseController: {
@@ -4557,6 +4644,11 @@ function createRuntimeWithCache(input: {
       configuration: { setLicenseKey: vi.fn() },
       registry: {
         listAccounts: () => runtimeAccounts,
+        getAccount: (accountId: string) => {
+          const found = runtimeAccounts.find((candidate) => candidate.id === accountId);
+          if (!found) throw new Error(`Unknown account ${accountId}`);
+          return found;
+        },
         removeAccount: (accountId: string) => {
           const index = runtimeAccounts.findIndex((candidate) => candidate.id === accountId);
           if (index >= 0) runtimeAccounts.splice(index, 1);

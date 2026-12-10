@@ -10,6 +10,7 @@ import type {
   ModifyActionInput,
   ThreadSummary,
 } from "../shared/contracts";
+import { readableSnippet } from "../shared/snippet";
 import { threadParticipants, type ParticipantLabel } from "../shared/thread-participants";
 
 interface BodyCipher {
@@ -80,13 +81,20 @@ export interface ScheduledDraftRef {
   pendingSend?: boolean;
 }
 
-const CACHE_SCHEMA_VERSION = 7;
+const CACHE_SCHEMA_VERSION = 8;
+/** Marks a search index built before it held Gmail snippets as display text. */
+const STALE_SEARCH_SNIPPETS_KEY = "stale_search_snippets";
 
 export class MailCache {
   readonly hasCachedMail: boolean;
   private readonly db: Database.Database;
   /** Counts writes that may have dropped or replaced a thread's hydrated conversation. */
   private readonly threadRevisions = new Map<string, number>();
+  /**
+   * The provider of each account the cache has been told about. Thread rows keep a provider's
+   * snippet as it arrived, so readers use this to turn Gmail's escaped snippets into text.
+   */
+  private readonly accountProviders = new Map<string, AccountInfo["provider"]>();
 
   constructor(
     dataDir: string,
@@ -97,6 +105,9 @@ export class MailCache {
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
+    this.db.function("readable_snippet", (accountId: unknown, snippet: unknown) =>
+      this.readableSnippet(String(accountId), String(snippet)),
+    );
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS cache_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS messages (
@@ -227,9 +238,18 @@ export class MailCache {
     if (storedVersion < 6) this.db.prepare("DELETE FROM thread_bodies").run();
     // Rows written before version 7 named only the latest sender.
     if (storedVersion < 7) this.refreshThreadNames();
-    this.db
-      .prepare("INSERT OR REPLACE INTO cache_meta(key, value) VALUES ('schema_version', ?)")
-      .run(String(CACHE_SCHEMA_VERSION));
+    this.db.transaction(() => {
+      // Search indexes built before version 8 hold Gmail's escaped snippets. The cache learns which
+      // accounts are Gmail from the runtime, so setAccountProviders rebuilds the index then.
+      if (storedVersion < 8) {
+        this.db
+          .prepare("INSERT OR REPLACE INTO cache_meta(key, value) VALUES (?, '1')")
+          .run(STALE_SEARCH_SNIPPETS_KEY);
+      }
+      this.db
+        .prepare("INSERT OR REPLACE INTO cache_meta(key, value) VALUES ('schema_version', ?)")
+        .run(String(CACHE_SCHEMA_VERSION));
+    })();
     this.hasCachedMail = Boolean(this.db.prepare("SELECT 1 FROM threads LIMIT 1").get());
     try {
       chmodSync(dbPath, 0o600);
@@ -363,7 +383,7 @@ export class MailCache {
         const recipients = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])];
         return [
           {
-            ...toSummary(row),
+            ...this.toSummary(row),
             scheduleId: schedule.scheduleId,
             draftId: schedule.draftId,
             subject: message.subject,
@@ -374,7 +394,7 @@ export class MailCache {
                 .join(", ") || "No recipients",
             senderEmail: recipients[0]?.email ?? "",
             participants: undefined,
-            snippet: message.snippet ?? "",
+            snippet: this.readableSnippet(schedule.accountId, message.snippet ?? ""),
             date: schedule.sendAt,
             hasAttachments: Boolean(message.attachments?.length),
           },
@@ -648,7 +668,7 @@ export class MailCache {
         )
       : undefined;
     return rows.map((row) => {
-      const summary = toSummary(row);
+      const summary = this.toSummary(row);
       const draft = (
         input.view === "drafts"
           ? latestDraft?.get(row.account_id, row.thread_id, scheduledDraftKeys)
@@ -1319,6 +1339,7 @@ export class MailCache {
   }
 
   private rebuildThread(account: AccountInfo, threadId: string, mutationId?: string): void {
+    this.accountProviders.set(account.id, account.provider);
     const owner = this.db
       .prepare(
         `SELECT mutation_id FROM thread_mutation_owners
@@ -1404,18 +1425,45 @@ export class MailCache {
           participants.search,
         );
       }
-      // The search table can't look up a key by index, so rebuild it in one pass instead.
-      this.db.exec(`
+      this.rebuildSearchIndex();
+    })();
+  }
+
+  /**
+   * Records the providers of the connected accounts, so their snippets read as text. The first
+   * call after upgrading to version 8 also rebuilds the search index from the stored snippets.
+   */
+  setAccountProviders(accounts: AccountInfo[]): void {
+    for (const account of accounts) this.accountProviders.set(account.id, account.provider);
+    if (!this.db.prepare("SELECT 1 FROM cache_meta WHERE key = ?").get(STALE_SEARCH_SNIPPETS_KEY))
+      return;
+    this.db.transaction(() => {
+      this.rebuildSearchIndex();
+      this.db.prepare("DELETE FROM cache_meta WHERE key = ?").run(STALE_SEARCH_SNIPPETS_KEY);
+    })();
+  }
+
+  private readableSnippet(accountId: string, snippet: string): string {
+    const provider = this.accountProviders.get(accountId);
+    return provider ? readableSnippet(provider, snippet) : snippet;
+  }
+
+  private toSummary(row: CachedThreadRow): ThreadSummary {
+    return { ...toSummary(row), snippet: this.readableSnippet(row.account_id, row.snippet) };
+  }
+
+  private rebuildSearchIndex(): void {
+    // The search table can't look up a key by index, so rebuild it in one pass instead.
+    this.db.exec(`
         DELETE FROM thread_search;
         INSERT INTO thread_search(key, subject, sender_name, sender_email, snippet)
         SELECT threads.account_id || ':' || threads.thread_id, subject,
                CASE WHEN p.participants_json IS NULL THEN sender_name ELSE p.search_names END,
-               sender_email, snippet
+               sender_email, readable_snippet(threads.account_id, snippet)
         FROM threads
         LEFT JOIN thread_participants p
           ON p.account_id = threads.account_id AND p.thread_id = threads.thread_id;
       `);
-    })();
   }
 
   private writeThread(row: CachedThreadRow): void {
@@ -1458,7 +1506,13 @@ export class MailCache {
       .prepare(
         "INSERT INTO thread_search(key, subject, sender_name, sender_email, snippet) VALUES (?, ?, ?, ?, ?)",
       )
-      .run(key, row.subject, searchableNames(row), row.sender_email, row.snippet);
+      .run(
+        key,
+        row.subject,
+        searchableNames(row),
+        row.sender_email,
+        this.readableSnippet(row.account_id, row.snippet),
+      );
   }
 
   private writeParticipants(
