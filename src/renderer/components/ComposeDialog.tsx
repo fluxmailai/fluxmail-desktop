@@ -20,10 +20,9 @@ import { emailHtmlFromEditor } from "../email/editor-html";
 import { MailEditorContent, MailEditorToolbar, useMailEditor } from "./MailEditor";
 import { EmailHtml } from "./EmailHtml";
 import { IconButton } from "./Controls";
-import { quotedReplyCitation, replyWithoutQuotedText } from "../../shared/quoted-reply";
-import { replyTargets } from "../../shared/reply-recipients";
-import { attachmentsWithoutQuotedInline, replyWithoutQuotedHtml } from "../email/quoted-reply";
-import { parseAddressField } from "../../shared/addresses";
+import { quotedReplyCitation } from "../../shared/quoted-reply";
+import { composerBody } from "../email/composer-body";
+import { parseAddressField, replyRecipient } from "../../shared/addresses";
 import { SendControls } from "./SendControls";
 import { defaultSender, SenderSelect, useSendAsIdentities } from "./SenderSelect";
 
@@ -741,78 +740,9 @@ export const ComposeDialog = forwardRef<ComposeDialogHandle, Props>(function Com
   );
 });
 
-/**
- * Seeds the editor with the reply itself. A saved reply carries the quoted message, and the
- * editor cannot round-trip the original markup, so the quote is left out here and appended again
- * from the original message when the reply is sent. That only reproduces the draft when the quote
- * belongs to the message this reply answers, so any other quote stays in the body.
- */
-function composerBody(seed: ComposeSeed): {
-  html: string;
-  text: string;
-  attachments: ComposeAttachment[];
-} {
-  const attachments = seed.initialAttachments ?? [];
-  const saved = {
-    html: seed.initialHtml ?? htmlFromText(seed.initialText ?? ""),
-    text: seed.initialText ?? textFromHtml(seed.initialHtml),
-    attachments,
-  };
-  if (!seed.replyToMessageId) return saved;
-  const replyHtml = seed.initialHtml ? replyWithoutQuotedHtml(seed.initialHtml) : undefined;
-  const replyText =
-    seed.initialText === undefined ? undefined : replyWithoutQuotedText(seed.initialText);
-  const quoted = Boolean(replyHtml?.quoted || replyText?.quoted);
-  if (quoted && seed.quotedMessageId !== seed.replyToMessageId) return saved;
-  const text = replyText ? replyText.text : textFromHtml(replyHtml?.html);
-  const html = replyHtml?.html ?? htmlFromText(text);
-  return {
-    html,
-    text,
-    attachments: quoted ? attachmentsWithoutQuotedInline(attachments, html) : attachments,
-  };
-}
-
-function textFromHtml(value?: string): string {
-  if (!value) return "";
-  const document = new DOMParser().parseFromString(value, "text/html");
-  return document.body.textContent?.trim() ?? "";
-}
-
-function htmlFromText(value: string): string {
-  const escaped = value.replace(
-    /[&<>]/g,
-    (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]!,
-  );
-  return `<p>${escaped.replaceAll("\n", "<br>")}</p>`;
-}
-
-export function replyRecipient(accountEmail: string, message: MailMessage): string {
-  const ownAddress = accountEmail.toLowerCase();
-  const externalReplyTargets = replyTargets(message).filter(
-    (address) => address.email.toLowerCase() !== ownAddress,
-  );
-  if (externalReplyTargets.length) return externalReplyTargets.map(formatAddress).join(", ");
-  const recipient = message.to.find((address) => address.email.toLowerCase() !== ownAddress);
-  return formatAddress(recipient);
-}
-
 export function canCloseForward(
   hasUnsavedChanges: boolean,
   confirmDiscard: () => boolean = () => window.confirm("Discard this unsent forward?"),
 ): boolean {
   return !hasUnsavedChanges || confirmDiscard();
-}
-
-function formatAddress(address?: { name?: string; email: string }): string {
-  if (!address) return "";
-  if (!address.name) return address.email;
-  const name = /[,;"]/.test(address.name)
-    ? `"${address.name.replaceAll('"', '\\"')}"`
-    : address.name;
-  return `${name} <${address.email}>`;
-}
-
-export function formatAddresses(addresses?: Array<{ name?: string; email: string }>): string {
-  return (addresses ?? []).map(formatAddress).join(", ");
 }

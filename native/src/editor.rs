@@ -8,7 +8,7 @@ use anyhow::Result;
 use futures::{StreamExt as _, future, stream::LocalBoxStream};
 use gpui::{App, Rgba, Window};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     theme::Theme,
@@ -40,6 +40,8 @@ pub enum EditorMessage {
         key: EditorKey,
     },
     Focus,
+    /// What `openDraft` worked out, once the draft's own text is in the editor.
+    Draft(Box<OpenedDraft>),
     /// WebKit's content process ended. The page is reloading, and posts `Loaded` again.
     #[serde(skip)]
     Ended,
@@ -57,6 +59,21 @@ pub struct EditorState {
     pub link: bool,
     pub can_undo: bool,
     pub can_redo: bool,
+}
+
+/// A saved draft as the composer edits it: the quote the sidecar adds again on sending is out
+/// of its text, and a reply's To field names who the reply goes to when the draft names nobody.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedDraft {
+    pub html: String,
+    pub text: String,
+    pub reply_to_message_id: Option<String>,
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    /// Attachment tokens, without inline images only the removed quote showed.
+    pub attachments: Vec<Value>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -98,6 +115,14 @@ impl EditorView {
 
     /// Runs a toolbar command: `bold`, `italic`, `underline`, `bulletList`, `orderedList`,
     /// `unsetLink`, `undo` or `redo`.
+    /// Puts a saved draft in the editor. `input` is the page's `openDraft` input: the draft, the
+    /// conversation's messages, the account's address, its attachment tokens and its recipient
+    /// fields as typed.
+    pub fn open_draft(&mut self, input: &Value) {
+        self.web
+            .run(format!("window.fluxmailEditor.openDraft({input});"));
+    }
+
     pub fn command(&mut self, command: &str) {
         let command = json!(command);
         self.web
@@ -164,6 +189,16 @@ mod tests {
         assert!(
             matches!(state, EditorMessage::State(state) if state.bold && state.bullet_list && state.can_undo)
         );
+        let draft: EditorMessage = serde_json::from_str(
+            r#"{"type":"draft","html":"<p>Hi</p>","text":"Hi","replyToMessageId":"m1",
+            "to":"Ana <ana@example.com>","cc":"","bcc":"","attachments":[{"token":"t"}]}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            draft,
+            EditorMessage::Draft(draft)
+                if draft.reply_to_message_id.as_deref() == Some("m1") && draft.attachments.len() == 1
+        ));
         let key: EditorMessage = serde_json::from_str(r#"{"type":"key","key":"send"}"#).unwrap();
         assert!(matches!(
             key,

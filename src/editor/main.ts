@@ -8,7 +8,11 @@ import { Editor } from "@tiptap/core";
 import Link from "@tiptap/extension-link";
 import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
+import type { ComposeAttachment, DraftRecipientFields, MailMessage } from "../shared/contracts";
+import { formatAddresses, replyRecipient } from "../shared/addresses";
+import { composerBody } from "../renderer/email/composer-body";
 import { editorHtmlFromEmail, emailHtmlFromEditor } from "../renderer/email/editor-html";
+import { quotedReplyTarget } from "../renderer/email/quoted-reply";
 
 type Command =
   | "bold"
@@ -39,7 +43,18 @@ type ShellMessage =
   | ({ type: "state" } & EditorState)
   /** Command-Enter sends, and Escape closes the composer. */
   | { type: "key"; key: "send" | "escape" }
-  | { type: "focus" };
+  | { type: "focus" }
+  /** What `openDraft` worked out, after it put the draft's own text in the editor. */
+  | {
+      type: "draft";
+      html: string;
+      text: string;
+      replyToMessageId?: string;
+      to: string;
+      cc: string;
+      bcc: string;
+      attachments: ComposeAttachment[];
+    };
 
 interface Theme {
   background: string;
@@ -52,6 +67,15 @@ declare global {
   interface Window {
     fluxmailEditor: {
       setContent(html: string, focus: boolean): void;
+      openDraft(input: {
+        draft: MailMessage;
+        /** The conversation's other messages, oldest first. */
+        messages: MailMessage[];
+        accountEmail: string;
+        attachments: ComposeAttachment[];
+        /** The fields as the user typed them, which Fluxmail keeps beside the draft. */
+        recipientFields: DraftRecipientFields | null;
+      }): void;
       command(command: Command): void;
       setLink(href: string): void;
       /** Types text at the caret, as the keyboard would. */
@@ -158,6 +182,35 @@ window.fluxmailEditor = {
     showPlaceholder();
     post({ type: "content", ...content() });
     if (focus) editor.commands.focus("end");
+  },
+  openDraft({ draft, messages, accountEmail, attachments, recipientFields }) {
+    // As the Electron reading pane does: a draft answers the message it quotes, even once newer
+    // replies have arrived, and otherwise the newest message.
+    const answerable = [...messages].reverse().filter((message) => !message.flags.draft);
+    const quoted = quotedReplyTarget(draft.body, answerable);
+    const replyTarget = quoted ?? answerable[0];
+    const body = composerBody({
+      initialHtml: draft.body?.html,
+      initialText: draft.body?.text,
+      replyToMessageId: replyTarget?.id,
+      quotedMessageId: quoted?.id,
+      initialAttachments: attachments,
+    });
+    editor.commands.setContent(editorHtmlFromEmail(body.html), { emitUpdate: false });
+    showPlaceholder();
+    // A reply saved with no recipients goes to the message it answers, as the Electron
+    // composer fills it in.
+    const to = recipientFields?.to ?? formatAddresses(draft.to);
+    post({
+      type: "draft",
+      html: emailHtmlFromEditor(editor.getHTML()),
+      text: body.text,
+      replyToMessageId: replyTarget?.id,
+      to: to || (replyTarget ? replyRecipient(accountEmail, replyTarget) : ""),
+      cc: recipientFields?.cc ?? formatAddresses(draft.cc),
+      bcc: recipientFields?.bcc ?? formatAddresses(draft.bcc),
+      attachments: body.attachments,
+    });
   },
   command(command) {
     const chain = editor.chain().focus();

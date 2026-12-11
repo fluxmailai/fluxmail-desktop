@@ -15,8 +15,7 @@ import {
   threadsToPrefetch,
   withPendingReads,
 } from "../src/renderer/App";
-import { replyRecipient } from "../src/renderer/components/ComposeDialog";
-import { parseAddressField } from "../src/shared/addresses";
+import { parseAddressField, replyRecipient } from "../src/shared/addresses";
 import {
   mailboxDeleteAction,
   mailboxDeleteLabel,

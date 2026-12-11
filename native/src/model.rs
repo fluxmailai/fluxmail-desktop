@@ -100,6 +100,11 @@ pub struct ThreadSummary {
     pub labels: Vec<String>,
     /// The scheduled message's draft, in the Scheduled view.
     pub draft_id: Option<String>,
+    /// The schedule of a message in the Scheduled view. Opening it cancels the schedule.
+    pub schedule_id: Option<String>,
+    /// Set on a message waiting out its undo delay, which opens without canceling.
+    #[serde(default)]
+    pub pending_send: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

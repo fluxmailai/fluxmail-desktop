@@ -1,7 +1,7 @@
-//! The new-message composer, over the mail window like the Electron app's `ComposeDialog`. The
-//! fields are GPUI text fields and the message is the TipTap editor in [`EditorView`]. Drafts save
-//! 1.5 seconds after a change, one save at a time, and sending waits for the last save so the
-//! sent message replaces its draft.
+//! The composer, like the Electron app's `ComposeDialog`: a new message over the mail window, or a
+//! saved draft in the reading pane under its conversation. The fields are GPUI text fields and the
+//! message is the TipTap editor in [`EditorView`]. Drafts save 1.5 seconds after a change, one
+//! save at a time, and sending waits for the last save so the sent message replaces its draft.
 
 use std::{sync::Arc, time::Duration};
 
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::{
     bridge::Bridge,
     demo::Step,
-    editor::{EditorKey, EditorMessage, EditorState, EditorView},
+    editor::{EditorKey, EditorMessage, EditorState, EditorView, OpenedDraft},
     text_field::{TextField, TextFieldEvent},
     theme::Theme,
 };
@@ -48,6 +48,25 @@ pub enum Delivery {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// A new message over the mail window, which Escape closes.
+    Dialog,
+    /// A saved draft in the reading pane. It has no close button and ignores Escape, and it saves
+    /// when the reading pane moves to another conversation.
+    Draft,
+}
+
+/// A saved draft for the composer to open.
+pub struct DraftSeed {
+    pub draft_id: String,
+    /// The address the draft is sent from.
+    pub from: Option<String>,
+    pub subject: String,
+    /// The editor page's `openDraft` input, which works out the rest.
+    pub open: Value,
+}
+
 /// A draft save, which later saves and sending wait for. It resolves to the draft's ID.
 type Save = Shared<LocalBoxFuture<'static, Result<String, String>>>;
 
@@ -59,7 +78,7 @@ enum Field {
     Subject,
 }
 
-/// The composer's text, read when a save or send starts.
+/// The composer's message, read when a save or send starts.
 #[derive(Clone, Debug, Default)]
 struct Fields {
     to: String,
@@ -68,6 +87,10 @@ struct Fields {
     subject: String,
     html: String,
     text: String,
+    from: Option<String>,
+    reply_to_message_id: Option<String>,
+    /// Attachment tokens from the sidecar.
+    attachments: Vec<Value>,
 }
 
 impl Fields {
@@ -76,6 +99,7 @@ impl Fields {
         [&self.text, &self.subject, &self.to, &self.cc, &self.bcc]
             .iter()
             .any(|value| !value.trim().is_empty())
+            || !self.attachments.is_empty()
     }
 }
 
@@ -102,7 +126,14 @@ struct ScheduledResult {
 pub struct Composer {
     bridge: Arc<Bridge>,
     theme: Theme,
+    mode: Mode,
     account_id: String,
+    from: Option<String>,
+    reply_to_message_id: Option<String>,
+    /// Attachment tokens, released when the composer goes.
+    attachments: Vec<Value>,
+    /// The saved draft for the editor page to open once it loads.
+    pending_draft: Option<Value>,
     undo_send_delay: u32,
     to: Entity<TextField>,
     cc: Entity<TextField>,
@@ -134,11 +165,13 @@ pub struct Composer {
 impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Composer {
+    /// A composer for a new message, or for `draft` in the reading pane.
     pub fn new(
         bridge: Arc<Bridge>,
         theme: Theme,
         account_id: String,
         undo_send_delay: u32,
+        draft: Option<DraftSeed>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -149,6 +182,9 @@ impl Composer {
         let cc = field("", cx);
         let bcc = field("", cx);
         let subject = field("", cx);
+        if let Some(draft) = &draft {
+            subject.update(cx, |field, cx| field.set_text(&draft.subject, window, cx));
+        }
         let subscriptions = [
             (to.clone(), Field::To),
             (cc.clone(), Field::Cc),
@@ -185,12 +221,35 @@ impl Composer {
                 }
             })
         });
-        let focus = to.focus_handle(cx);
-        window.focus(&focus, cx);
+        // A draft in the reading pane leaves focus where it is, so the list's shortcuts keep
+        // working until the user clicks into the draft.
+        if draft.is_none() {
+            let focus = to.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        let mode = if draft.is_some() {
+            Mode::Draft
+        } else {
+            Mode::Dialog
+        };
+        let (draft_id, from, pending_draft) = match draft {
+            Some(draft) => (Some(draft.draft_id), draft.from, Some(draft.open)),
+            None => (None, None, None),
+        };
+        // The draft's tokens, until the editor page says which of them to keep.
+        let attachments = pending_draft
+            .as_ref()
+            .and_then(|draft| draft["attachments"].as_array().cloned())
+            .unwrap_or_default();
         Self {
             bridge,
             theme,
+            mode,
             account_id,
+            from,
+            reply_to_message_id: None,
+            attachments,
+            pending_draft,
             undo_send_delay,
             to,
             cc,
@@ -204,7 +263,7 @@ impl Composer {
             text: String::new(),
             format: EditorState::default(),
             link: None,
-            draft_id: None,
+            draft_id,
             revision: 0,
             saved_revision: 0,
             save: None,
@@ -214,6 +273,10 @@ impl Composer {
             _subscriptions: subscriptions,
             _editor_messages: editor_messages,
         }
+    }
+
+    pub fn draft_id(&self) -> Option<&str> {
+        self.draft_id.as_deref()
     }
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -276,6 +339,9 @@ impl Composer {
             subject: self.subject.read(cx).text().to_string(),
             html: self.html.clone(),
             text: self.text.clone(),
+            from: self.from.clone(),
+            reply_to_message_id: self.reply_to_message_id.clone(),
+            attachments: self.attachments.clone(),
         }
     }
 
@@ -335,8 +401,10 @@ impl Composer {
                 if let Some(editor) = &mut self.editor {
                     let first = editor.set_loaded();
                     editor.set_theme(&theme);
-                    // A reloaded page is empty, so bring back the message.
-                    if !first {
+                    if let Some(draft) = self.pending_draft.take() {
+                        editor.open_draft(&draft);
+                    } else if !first {
+                        // A reloaded page is empty, so bring back the message.
                         editor.set_content(&self.html, false);
                     }
                 }
@@ -365,12 +433,55 @@ impl Composer {
                 self.recipients_collapsed = true;
                 cx.notify();
             }
+            EditorMessage::Draft(draft) => self.opened_draft(*draft, window, cx),
             EditorMessage::Ended => {
                 if let Some(editor) = &mut self.editor {
                     editor.content_process_ended();
                 }
             }
         }
+    }
+
+    /// Fills the composer from the saved draft the editor page opened. This is the saved state,
+    /// so it is not a change to save.
+    fn opened_draft(&mut self, draft: OpenedDraft, window: &mut Window, cx: &mut Context<Self>) {
+        log::debug!(
+            "draft opened: {} characters, {} attachments",
+            draft.text.chars().count(),
+            draft.attachments.len()
+        );
+        for (field, text) in [
+            (&self.to, &draft.to),
+            (&self.cc, &draft.cc),
+            (&self.bcc, &draft.bcc),
+        ] {
+            field.update(cx, |field, cx| field.set_text(text, window, cx));
+        }
+        self.show_cc = !draft.cc.is_empty();
+        self.show_bcc = !draft.bcc.is_empty();
+        self.recipients_collapsed = !draft.to.is_empty();
+        self.html = draft.html;
+        self.text = draft.text;
+        self.reply_to_message_id = draft.reply_to_message_id;
+        // Tokens for inline images only the quote showed go now, as the Electron composer drops
+        // them.
+        let kept: Vec<&str> = draft
+            .attachments
+            .iter()
+            .filter_map(|attachment| attachment["token"].as_str())
+            .collect();
+        let dropped: Vec<Value> = self
+            .attachments
+            .drain(..)
+            .filter(|attachment| {
+                attachment["token"]
+                    .as_str()
+                    .is_none_or(|token| !kept.contains(&token))
+            })
+            .collect();
+        release_attachments(&self.bridge, &dropped);
+        self.attachments = draft.attachments;
+        cx.notify();
     }
 
     /// Notes a change and saves the draft once changes stop for 1.5 seconds.
@@ -520,8 +631,16 @@ impl Composer {
         .detach();
     }
 
-    /// Saves any change and closes. A failed save keeps the composer open.
+    /// Closes a new message. A draft in the reading pane stays open, as in the Electron app.
     pub fn close(&mut self, _: &CloseComposer, _: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == Mode::Dialog {
+            self.finish(cx);
+        }
+    }
+
+    /// Saves any change and then emits [`ComposerEvent::Closed`]. A failed save keeps the
+    /// composer open and reports the error.
+    pub fn finish(&mut self, cx: &mut Context<Self>) {
         if self.finishing {
             return;
         }
@@ -560,7 +679,7 @@ impl Composer {
     }
 
     /// Deletes the draft, if one was saved, and closes.
-    fn discard(&mut self, cx: &mut Context<Self>) {
+    pub fn discard(&mut self, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
@@ -651,13 +770,87 @@ impl Composer {
     }
 
     fn status(&self) -> &'static str {
-        if self.save.is_some() {
-            "Saving draft..."
-        } else if self.draft_id.is_some() {
-            "Draft saved"
-        } else {
-            ""
+        match (self.mode, self.save.is_some(), self.draft_id.is_some()) {
+            (Mode::Dialog, true, _) => "Saving draft...",
+            (Mode::Dialog, false, true) => "Draft saved",
+            (Mode::Draft, true, _) => "Saving...",
+            (Mode::Draft, false, true) => "Saved",
+            (_, false, false) => "",
         }
+    }
+
+    fn remove_attachment(&mut self, token: &str, cx: &mut Context<Self>) {
+        let (removed, kept) = self
+            .attachments
+            .drain(..)
+            .partition(|attachment| attachment["token"] == token);
+        self.attachments = kept;
+        release_attachments(&self.bridge, &removed);
+        self.changed(cx);
+    }
+
+    /// The attached files, each with a button that removes it.
+    fn render_attachments(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.attachments.is_empty() {
+            return None;
+        }
+        let theme = self.theme;
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .px(px(17.))
+                .py(px(9.))
+                .children(
+                    self.attachments
+                        .iter()
+                        .enumerate()
+                        .map(|(index, attachment)| {
+                            let token =
+                                attachment["token"].as_str().unwrap_or_default().to_string();
+                            let filename = attachment["filename"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_string();
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .px(px(8.))
+                                .py(px(5.))
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(theme.hairline)
+                                .bg(theme.field)
+                                .text_size(px(11.))
+                                .text_color(theme.ink_soft)
+                                .child(
+                                    svg()
+                                        .path("icons/paperclip.svg")
+                                        .size(px(13.))
+                                        .text_color(theme.ink_soft),
+                                )
+                                .child(filename)
+                                .child(
+                                    div()
+                                        .id(("remove-attachment", index))
+                                        .px(px(3.))
+                                        .rounded(px(4.))
+                                        .cursor_pointer()
+                                        .text_color(theme.muted)
+                                        .hover(|button| button.text_color(theme.ink))
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                this.remove_attachment(&token, cx)
+                                            },
+                                        ))
+                                        .child("×"),
+                                )
+                        }),
+                ),
+        )
     }
 
     fn render_row(&self, label: &'static str, field: &Entity<TextField>) -> gpui::Div {
@@ -924,6 +1117,118 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let status = self.status();
+        let header = match self.mode {
+            Mode::Dialog => div().min_h(px(46.)).pl(px(17.)).pr(px(9.)).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.title(cx)),
+            ),
+            Mode::Draft => div()
+                .min_h(px(40.))
+                .px(px(17.))
+                .border_b_1()
+                .border_color(theme.hairline_soft)
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight(680.))
+                        .text_color(theme.danger)
+                        .child("Draft"),
+                ),
+        }
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .when(!status.is_empty(), |header| {
+            header.child(
+                div()
+                    .flex_none()
+                    .text_size(px(9.))
+                    .text_color(theme.muted)
+                    .child(status),
+            )
+        })
+        .when(self.mode == Mode::Dialog, |header| {
+            header.child(super::icon_button(
+                "close-compose",
+                "icons/x.svg",
+                theme.muted,
+                theme,
+                {
+                    let this = cx.entity().downgrade();
+                    move |_, window, cx| {
+                        this.update(cx, |this, cx| this.close(&CloseComposer, window, cx))
+                            .ok();
+                    }
+                },
+            ))
+        });
+        let panel = div()
+            .id("compose")
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(Self::send))
+            .on_action(cx.listener(Self::close))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(theme.paper)
+            .text_color(theme.ink)
+            .child(header)
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(17.))
+                    .pt(px(4.))
+                    .child(self.render_recipients(cx))
+                    .child(self.render_row("Subject", &self.subject)),
+            )
+            // The web view sizes itself to its parent, so the parent needs a definite size
+            // rather than one that flex layout works out.
+            .child(
+                div().flex_1().min_h_0().relative().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .children(self.editor.as_ref().map(|editor| editor.view.clone())),
+                ),
+            )
+            .children(self.render_attachments(cx))
+            .children(self.link.clone().map(|link| {
+                div()
+                    .flex_none()
+                    .px(px(14.))
+                    .py(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_t_1()
+                    .border_color(theme.hairline_soft)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .child("Link address"),
+                    )
+                    .child(div().flex_1().child(link))
+            }))
+            .child(self.render_footer(cx));
+        if self.mode == Mode::Draft {
+            return panel
+                .size_full()
+                .rounded(px(14.))
+                .border_1()
+                .border_color(theme.hairline)
+                .shadow_sm()
+                .into_any_element();
+        }
         let viewport = window.viewport_size();
         let width = (viewport.width - px(48.)).min(px(670.));
         let height = (viewport.height - px(70.)).min(px(690.));
@@ -932,12 +1237,8 @@ impl Render for Composer {
         } else {
             rgba(0x191b1857)
         };
-        let status = self.status();
         div()
             .id("compose-backdrop")
-            .key_context(KEY_CONTEXT)
-            .on_action(cx.listener(Self::send))
-            .on_action(cx.listener(Self::close))
             .absolute()
             .inset_0()
             .occlude()
@@ -946,101 +1247,29 @@ impl Render for Composer {
             .items_end()
             .justify_end()
             .p(px(24.))
-            .child(
-                div()
-                    .id("compose")
-                    .w(width)
-                    .h(height)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .rounded(px(17.))
-                    .bg(theme.paper)
-                    .shadow_lg()
-                    .text_color(theme.ink)
-                    .child(
-                        div()
-                            .min_h(px(46.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .pl(px(17.))
-                            .pr(px(9.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(15.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(self.title(cx)),
-                            )
-                            .when(!status.is_empty(), |header| {
-                                header.child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(9.))
-                                        .text_color(theme.muted)
-                                        .child(status),
-                                )
-                            })
-                            .child(super::icon_button(
-                                "close-compose",
-                                "icons/x.svg",
-                                theme.muted,
-                                theme,
-                                {
-                                    let this = cx.entity().downgrade();
-                                    move |_, window, cx| {
-                                        this.update(cx, |this, cx| {
-                                            this.close(&CloseComposer, window, cx)
-                                        })
-                                        .ok();
-                                    }
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .px(px(17.))
-                            .pt(px(4.))
-                            .child(self.render_recipients(cx))
-                            .child(self.render_row("Subject", &self.subject)),
-                    )
-                    // The web view sizes itself to its parent, so the parent needs a definite
-                    // size rather than one that flex layout works out.
-                    .child(
-                        div().flex_1().min_h_0().relative().child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .children(self.editor.as_ref().map(|editor| editor.view.clone())),
-                        ),
-                    )
-                    .children(self.link.clone().map(|link| {
-                        div()
-                            .flex_none()
-                            .px(px(14.))
-                            .py(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .border_t_1()
-                            .border_color(theme.hairline_soft)
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(11.))
-                                    .text_color(theme.muted)
-                                    .child("Link address"),
-                            )
-                            .child(div().flex_1().child(link))
-                    }))
-                    .child(self.render_footer(cx)),
-            )
+            .child(panel.w(width).h(height).rounded(px(17.)).shadow_lg())
+            .into_any_element()
     }
+}
+
+impl Drop for Composer {
+    fn drop(&mut self) {
+        release_attachments(&self.bridge, &self.attachments);
+    }
+}
+
+/// Lets the sidecar forget attachment tokens the composer no longer holds.
+pub(super) fn release_attachments(bridge: &Bridge, attachments: &[Value]) {
+    let tokens: Vec<&Value> = attachments
+        .iter()
+        .map(|attachment| &attachment["token"])
+        .filter(|token| token.is_string())
+        .collect();
+    if tokens.is_empty() {
+        return;
+    }
+    // The request goes out now. Nothing waits for its answer.
+    drop(bridge.request::<Value>("fluxmail:attachment:release", json!(tokens)));
 }
 
 /// Reads the recipient fields with the sidecar and builds the input that saving and sending
@@ -1067,9 +1296,16 @@ async fn compose_input(
         "subject": fields.subject,
         "html": fields.html,
         "text": fields.text,
-        "attachments": [],
+        "attachments": fields.attachments,
         "recipientFields": { "to": fields.to, "cc": fields.cc, "bcc": fields.bcc },
     });
+    let mut input = input;
+    if let Some(from) = &fields.from {
+        input["from"] = from.as_str().into();
+    }
+    if let Some(reply_to_message_id) = &fields.reply_to_message_id {
+        input["replyToMessageId"] = reply_to_message_id.as_str().into();
+    }
     Ok((input, parsed))
 }
 
@@ -1130,7 +1366,8 @@ impl super::MailWindow {
         let bridge = self.bridge.clone();
         let theme = self.theme;
         self.menu = None;
-        let composer = cx.new(|cx| Composer::new(bridge, theme, account_id, delay, window, cx));
+        let composer =
+            cx.new(|cx| Composer::new(bridge, theme, account_id, delay, None, window, cx));
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.composer_event(event, window, cx)
         });
@@ -1151,13 +1388,22 @@ impl super::MailWindow {
                 return;
             }
             ComposerEvent::Closed => log::debug!("composer closed"),
-            ComposerEvent::Delivered(Delivery::Sent) => {
-                self.show_delivery("Message sent.", None, super::TOAST_DURATION, cx)
-            }
-            ComposerEvent::Delivered(Delivery::Undo {
+            ComposerEvent::Delivered(delivery) => self.show_delivered(delivery, cx),
+        }
+        self.composer = None;
+        window.focus(&self.focus, cx);
+        self.load_bootstrap(false, cx);
+        self.reload_threads(cx);
+    }
+
+    /// Says the message was sent, with Undo while it waits out the undo delay.
+    pub(super) fn show_delivered(&mut self, delivery: &Delivery, cx: &mut Context<Self>) {
+        match delivery {
+            Delivery::Sent => self.show_delivery("Message sent.", None, super::TOAST_DURATION, cx),
+            Delivery::Undo {
                 schedule_id,
                 send_at,
-            }) => {
+            } => {
                 let until = chrono::DateTime::parse_from_rfc3339(send_at)
                     .ok()
                     .and_then(|send_at| {
@@ -1169,10 +1415,6 @@ impl super::MailWindow {
                 self.show_delivery("Message sent.", Some(schedule_id.clone()), until, cx);
             }
         }
-        self.composer = None;
-        window.focus(&self.focus, cx);
-        self.load_bootstrap(false, cx);
-        self.reload_threads(cx);
     }
 
     /// Shows a sent message's notice for `duration`. With a schedule, the notice offers Undo
@@ -1224,6 +1466,8 @@ impl super::MailWindow {
             let result = request.await;
             this.update(cx, |this, cx| match result {
                 Ok(_) => {
+                    // The draft can open in the reading pane again.
+                    this.finished_draft = None;
                     this.show_delivery(
                         "Sending canceled. The message is in Drafts.",
                         None,
@@ -1251,7 +1495,13 @@ impl super::MailWindow {
             Step::UndoSend => return self.undo_send(cx),
             _ => {}
         }
-        let Some(composer) = self.composer.as_ref().map(|(composer, _)| composer.clone()) else {
+        // The steps act on the new-message composer, or else on the reading pane's draft.
+        let Some(composer) = self
+            .composer
+            .as_ref()
+            .map(|(composer, _)| composer.clone())
+            .or_else(|| self.draft.as_ref().map(|draft| draft.composer.clone()))
+        else {
             log::warn!("the demo step needs an open composer");
             return;
         };

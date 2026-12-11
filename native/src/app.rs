@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 mod actions;
 mod compose;
+mod draft;
 mod labels;
 mod menu;
 mod search;
@@ -121,6 +122,15 @@ pub struct MailWindow {
     /// so another toast doesn't take away its Undo.
     delivery: Option<Toast>,
     composer: Option<(Entity<Composer>, Subscription)>,
+    /// The open conversation's saved draft, under it in the reading pane.
+    draft: Option<draft::OpenDraft>,
+    /// Where the reading pane goes once the draft has saved.
+    after_draft: Option<draft::AfterDraft>,
+    /// A draft just sent from the reading pane, which stays closed while it waits out the undo
+    /// delay.
+    finished_draft: Option<String>,
+    /// For work that needs the window after a request, such as opening a draft.
+    window: gpui::AnyWindowHandle,
     reader: Option<ReaderView>,
     settings: Settings,
     list_scroll: UniformListScrollHandle,
@@ -241,6 +251,10 @@ impl MailWindow {
             toast: None,
             delivery: None,
             composer: None,
+            draft: None,
+            after_draft: None,
+            finished_draft: None,
+            window: window.window_handle(),
             reader,
             settings,
             list_scroll: UniformListScrollHandle::new(),
@@ -293,7 +307,13 @@ impl MailWindow {
         self.search
             .update(cx, |search, cx| search.set_theme(theme, cx));
         self.settings.set_theme(theme, cx);
-        if let Some((composer, _)) = &self.composer {
+        for composer in self
+            .composer
+            .as_ref()
+            .map(|(composer, _)| composer)
+            .into_iter()
+            .chain(self.draft.as_ref().map(|draft| &draft.composer))
+        {
             composer.update(cx, |composer, cx| composer.set_theme(theme, cx));
         }
         cx.notify();
@@ -807,8 +827,12 @@ impl MailWindow {
     /// Renders the open conversation again, after its images or the reader's settings change.
     fn show_open_thread(&mut self) {
         let options = self.reader_options();
-        if let (Some(reader), Some(thread)) = (&mut self.reader, &self.open_thread) {
-            reader.show(thread, options, &self.inline_images);
+        let Some(thread) = &self.open_thread else {
+            return;
+        };
+        let thread = draft::without_drafts(thread, self.pending_send_draft());
+        if let Some(reader) = &mut self.reader {
+            reader.show(&thread, options, &self.inline_images);
         }
     }
 
@@ -958,6 +982,10 @@ impl MailWindow {
     }
 
     fn close_thread(&mut self, cx: &mut Context<Self>) {
+        if self.defer_to_draft(draft::AfterDraft::Close, cx) {
+            return;
+        }
+        self.finished_draft = None;
         self.selected = None;
         self.open_thread = None;
         self.thread_generation += 1;
@@ -965,23 +993,49 @@ impl MailWindow {
     }
 
     fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(thread) = self.threads.get(index) else {
+        let Some(summary) = self.threads.get(index).cloned() else {
             return;
         };
+        if self.defer_to_draft(draft::AfterDraft::Open(summary.id.clone()), cx) {
+            return;
+        }
+        let thread = &summary;
         let target = ThreadTarget {
             account_id: thread.account_id.clone(),
             thread_id: thread.id.clone(),
         };
         let unread = thread.unread;
         log::debug!("opening row {index}");
+        if self.selected.as_ref() != Some(&thread.id) {
+            self.finished_draft = None;
+        }
+        // Opening a scheduled message cancels its schedule, so it opens as a draft to edit, as
+        // in the Electron app. A message waiting out its undo delay opens as it is.
+        let cancel = summary
+            .schedule_id
+            .as_ref()
+            .filter(|_| !summary.pending_send)
+            .map(|schedule_id| {
+                self.bridge.request::<Value>(
+                    "fluxmail:draft:cancel-scheduled",
+                    json!({ "scheduleId": schedule_id }),
+                )
+            });
         self.selected = Some(thread.id.clone());
         self.list_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
         self.thread_generation += 1;
         let generation = self.thread_generation;
-        let request = self
-            .bridge
-            .request::<Value>("fluxmail:mail:thread", json!(target));
+        let bridge = self.bridge.clone();
+        let params = json!(target);
+        let request = async move {
+            if let Some(cancel) = cancel {
+                cancel.await?;
+            }
+            bridge
+                .request::<Value>("fluxmail:mail:thread", params)
+                .await
+        };
         // A conversation from the cache opens at once. One that takes longer replaces the previous
         // conversation with "Loading…", so the pane never shows one conversation under another's
         // highlight for long.
@@ -1010,6 +1064,7 @@ impl MailWindow {
                         this.inline_images.clear();
                         this.show_open_thread();
                         this.load_inline_images(generation, cx);
+                        this.load_draft(summary, generation, cx);
                         if unread {
                             // Marked here too, so mark unread right away sends markUnread.
                             if let Some(row) = this
@@ -1664,16 +1719,31 @@ impl MailWindow {
                             )
                             .children(self.render_label_chips(cx)),
                     )
-                    // The web view sizes itself to its parent, so the parent needs a definite
-                    // size rather than one that flex layout works out.
-                    .child(
-                        div().flex_1().min_h_0().relative().child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .children(self.reader.as_ref().map(|reader| reader.view.clone())),
-                        ),
+                    // A draft goes under the conversation, or fills the pane when it is all the
+                    // conversation has.
+                    .when(
+                        self.draft
+                            .as_ref()
+                            .is_none_or(|draft| draft.beside_messages),
+                        |pane| {
+                            // The web view sizes itself to its parent, so the parent needs a
+                            // definite size rather than one that flex layout works out.
+                            pane.child(div().flex_1().min_h(px(140.)).relative().child(
+                                div().absolute().inset_0().children(
+                                    self.reader.as_ref().map(|reader| reader.view.clone()),
+                                ),
+                            ))
+                        },
                     )
+                    .children(self.draft.as_ref().map(|draft| {
+                        div()
+                            .when(draft.beside_messages, |slot| slot.flex_none().h(px(380.)))
+                            .when(!draft.beside_messages, |slot| slot.flex_1().min_h_0())
+                            .px(px(12.))
+                            .pt(px(8.))
+                            .pb(px(12.))
+                            .child(draft.composer.clone())
+                    }))
                     .into_any_element(),
                 None => div()
                     .flex_1()
