@@ -115,34 +115,25 @@ fn lock_profile(directory: &Path) -> Result<File> {
 }
 
 /// Electron's single-instance lock is a `SingletonLock` link to `<host>-<pid>`. A lock left by a
-/// crash can name a pid that now belongs to another program, so the process must also be this
-/// machine's Electron or Fluxmail executable.
+/// crash can name a pid that now belongs to another program, so the process must also be an
+/// Electron or Fluxmail executable. The host part isn't compared: the Mac's network name can
+/// change while Electron runs.
 fn electron_is_running(directory: &Path) -> bool {
     let Ok(target) = fs::read_link(directory.join("SingletonLock")) else {
         return false;
     };
-    let target = target.to_string_lossy();
-    let Some((host, pid)) = target.rsplit_once('-') else {
+    let Some(pid) = target
+        .to_string_lossy()
+        .rsplit('-')
+        .next()
+        .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+    else {
         return false;
     };
-    let Ok(pid) = pid.parse::<libc::pid_t>() else {
-        return false;
-    };
-    host_name().is_some_and(|name| name == host)
-        && process_path(pid).is_some_and(|path| {
-            path.file_name()
-                .is_some_and(|name| name == "Electron" || name == "Fluxmail")
-        })
-}
-
-fn host_name() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: The buffer is writable for its whole length.
-    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
-        return None;
-    }
-    let end = buffer.iter().position(|&byte| byte == 0)?;
-    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+    process_path(pid).is_some_and(|path| {
+        path.file_name()
+            .is_some_and(|name| name == "Electron" || name == "Fluxmail")
+    })
 }
 
 /// The executable of a running process, or `None` if there is no such process.
@@ -191,9 +182,13 @@ fn app_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Says why the app quit when it was opened from Finder, where nobody sees its error output.
+/// Says why the app quit when it was opened as `Fluxmail Native.app`, from Finder or `open`,
+/// where nobody sees its error output. Scripts that run the binary itself get stderr only.
 fn show_startup_error(error: &anyhow::Error) {
-    if std::io::stderr().is_terminal()
+    let in_bundle = std::env::current_exe()
+        .is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"));
+    if !in_bundle
+        || std::io::stderr().is_terminal()
         || std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
     {
         return;
@@ -305,7 +300,7 @@ mod tests {
         let directory = profile("stale");
         let mut other = Command::new("/bin/sleep").arg("5").spawn().unwrap();
         symlink(
-            format!("{}-{}", host_name().unwrap(), other.id()),
+            format!("host-{}", other.id()),
             directory.join("SingletonLock"),
         )
         .unwrap();
@@ -349,7 +344,7 @@ mod tests {
         assert!(signed.status.success(), "codesign failed");
         let electron = Command::new(&executable).arg(seconds).spawn().unwrap();
         symlink(
-            format!("{}-{}", host_name().unwrap(), electron.id()),
+            format!("host-{}", electron.id()),
             directory.join("SingletonLock"),
         )
         .unwrap();

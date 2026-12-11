@@ -95,6 +95,22 @@ function forwardKey(event: KeyboardEvent): void {
   post(key);
 }
 
+/**
+ * Whether WebKit's context menu has anything useful here. Like the Electron app's menu, it does on
+ * a selection, a link or an image. Elsewhere it would only offer Reload and Back.
+ */
+export function keepsContextMenu(event: MouseEvent): boolean {
+  // The target can belong to a message frame, whose `Element` differs from this page's.
+  const target = event.target as Element | null;
+  if (typeof target?.closest === "function" && target.closest("a[href], img")) return true;
+  const selection = target?.ownerDocument?.getSelection();
+  return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
+}
+
+function limitContextMenu(event: MouseEvent): void {
+  if (!keepsContextMenu(event)) event.preventDefault();
+}
+
 declare global {
   interface Window {
     fluxmailReader: {
@@ -307,10 +323,12 @@ function attachFrame(frame: HTMLIFrameElement): void {
   };
   frameDocument.addEventListener("click", openLink);
   frameDocument.addEventListener("keydown", forwardKey);
+  frameDocument.addEventListener("contextmenu", limitContextMenu);
   cleanups.push(() => {
     observer.disconnect();
     frameDocument.removeEventListener("click", openLink);
     frameDocument.removeEventListener("keydown", forwardKey);
+    frameDocument.removeEventListener("contextmenu", limitContextMenu);
   });
 }
 
@@ -338,6 +356,7 @@ window.addEventListener("error", (event) =>
 
 // Keys pressed outside a message, such as on its header, go to the shell too.
 document.addEventListener("keydown", forwardKey);
+document.addEventListener("contextmenu", limitContextMenu);
 
 window.fluxmailReader = {
   render(payload) {

@@ -166,26 +166,24 @@ if (headless) app.dock?.hide();
 const singleInstance = app.requestSingleInstanceLock();
 const nativeShellOpen = singleInstance && nativeShellHoldsProfile(app.getPath("userData"));
 if (!singleInstance || nativeShellOpen) {
+  // Let go first: a GPUI shell starting at the same moment waits for this lock, and the dialog
+  // below stays up until the user closes it.
+  if (nativeShellOpen) app.releaseSingleInstanceLock();
+  if (!app.isPackaged) {
+    const holder = nativeShellOpen
+      ? "Fluxmail Native is using"
+      : "another instance is already using";
+    const quit = nativeShellOpen ? "Quit it" : "Quit that instance";
+    console.error(
+      `Fluxmail could not start because ${holder} ${app.getPath("userData")}. ${quit}, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
+    );
+  }
   // Another copy of this app shows its own window, but the GPUI shell can't be asked to, so say why
   // nothing opened.
-  if (nativeShellOpen) {
-    // Let go first: a GPUI shell starting at the same moment waits for this lock, and the dialog
-    // stays up until the user closes it.
-    app.releaseSingleInstanceLock();
-    if (!app.isPackaged) {
-      console.error(
-        `Fluxmail could not start because Fluxmail Native is using ${app.getPath("userData")}. Quit it, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
-      );
-    }
-    if (!headless) {
-      dialog.showErrorBox(
-        "Fluxmail is already open",
-        "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
-      );
-    }
-  } else if (!app.isPackaged) {
-    console.error(
-      `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
+  if (nativeShellOpen && !headless) {
+    dialog.showErrorBox(
+      "Fluxmail is already open",
+      "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
     );
   }
   app.quit();

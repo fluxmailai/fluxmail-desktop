@@ -223,3 +223,27 @@ describe("reader keyboard", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 });
+
+describe("reader context menu", () => {
+  it("keeps WebKit's menu only on a selection, a link or an image", async () => {
+    await loadReader();
+    const { keepsContextMenu } = await import("../src/reader/main");
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<p id="plain">Plain text</p><a id="link" href="https://example.com"><span>Link</span></a><img id="image" alt="">',
+    );
+    const menuOn = (element: Element) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      element.dispatchEvent(event);
+      return { kept: keepsContextMenu(event), prevented: event.defaultPrevented };
+    };
+    const plain = document.getElementById("plain")!;
+    window.getSelection()?.removeAllRanges();
+    expect(menuOn(plain)).toEqual({ kept: false, prevented: true });
+    expect(menuOn(document.querySelector("#link span")!)).toEqual({ kept: true, prevented: false });
+    expect(menuOn(document.getElementById("image")!)).toEqual({ kept: true, prevented: false });
+    window.getSelection()?.selectAllChildren(plain);
+    expect(menuOn(plain)).toEqual({ kept: true, prevented: false });
+    window.getSelection()?.removeAllRanges();
+  });
+});
