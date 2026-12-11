@@ -7,7 +7,7 @@ mod demo;
 mod model;
 mod native_events;
 mod reader;
-mod search;
+mod text_field;
 mod theme;
 
 use std::{
@@ -28,8 +28,8 @@ use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
 use crate::{
     app::{
-        Archive, FocusSearch, MailWindow, Refresh, SelectNext, SelectPrevious, ToggleRead,
-        ToggleStar, Trash, Undo,
+        Archive, CloseSettings, FocusSearch, MailWindow, OpenSettings, Refresh, SelectNext,
+        SelectPrevious, ToggleRead, ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
     reader::ns_string,
@@ -42,24 +42,38 @@ struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        let bytes: &'static [u8] = match path {
-            "icons/archive.svg" => include_bytes!("../assets/icons/archive.svg"),
-            "icons/clock-3.svg" => include_bytes!("../assets/icons/clock-3.svg"),
-            "icons/file-text.svg" => include_bytes!("../assets/icons/file-text.svg"),
-            "icons/inbox.svg" => include_bytes!("../assets/icons/inbox.svg"),
-            "icons/mail.svg" => include_bytes!("../assets/icons/mail.svg"),
-            "icons/mail-open.svg" => include_bytes!("../assets/icons/mail-open.svg"),
-            "icons/paperclip.svg" => include_bytes!("../assets/icons/paperclip.svg"),
-            "icons/refresh-cw.svg" => include_bytes!("../assets/icons/refresh-cw.svg"),
-            "icons/search.svg" => include_bytes!("../assets/icons/search.svg"),
-            "icons/send.svg" => include_bytes!("../assets/icons/send.svg"),
-            "icons/shield-exclamation-point.svg" => {
-                include_bytes!("../assets/icons/shield-exclamation-point.svg")
-            }
-            "icons/star.svg" => include_bytes!("../assets/icons/star.svg"),
-            "icons/trash.svg" => include_bytes!("../assets/icons/trash.svg"),
-            _ => return Ok(None),
-        };
+        macro_rules! icons {
+            ($($name:literal),* $(,)?) => {
+                match path {
+                    $(concat!("icons/", $name, ".svg") => {
+                        include_bytes!(concat!("../assets/icons/", $name, ".svg"))
+                    })*
+                    _ => return Ok(None),
+                }
+            };
+        }
+        let bytes: &'static [u8] = icons!(
+            "archive",
+            "check",
+            "clock-3",
+            "external-link",
+            "file-text",
+            "inbox",
+            "mail",
+            "mail-open",
+            "monitor",
+            "moon",
+            "paperclip",
+            "refresh-cw",
+            "search",
+            "send",
+            "settings",
+            "shield-exclamation-point",
+            "star",
+            "sun",
+            "trash",
+            "x",
+        );
         Ok(Some(Cow::Borrowed(bytes)))
     }
 
@@ -218,8 +232,10 @@ fn main() -> Result<()> {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
-            // Shortcuts that would type into the search field are off while it has focus.
-            let list = Some("MailWindow && !SearchInput");
+            // Shortcuts that would type into a text field are off while it has focus, and the
+            // mail window's shortcuts are off while Settings is open.
+            let list = Some("MailWindow && !TextInput && !Settings");
+            let mail = Some("MailWindow && !Settings");
             cx.bind_keys([
                 KeyBinding::new("j", SelectNext, list),
                 KeyBinding::new("down", SelectNext, list),
@@ -232,13 +248,19 @@ fn main() -> Result<()> {
                 KeyBinding::new("z", Undo, list),
                 KeyBinding::new("cmd-z", Undo, list),
                 KeyBinding::new("/", FocusSearch, list),
-                KeyBinding::new("cmd-k", FocusSearch, Some("MailWindow")),
-                KeyBinding::new("cmd-r", Refresh, Some("MailWindow")),
+                KeyBinding::new("cmd-k", FocusSearch, mail),
+                KeyBinding::new("cmd-r", Refresh, mail),
+                KeyBinding::new("cmd-,", OpenSettings, Some("MailWindow")),
+                KeyBinding::new("escape", CloseSettings, Some("Settings")),
                 KeyBinding::new("cmd-q", Quit, None),
             ]);
-            search::bind_keys(cx);
+            text_field::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.set_menus([Menu::new("Fluxmail").items([MenuItem::action("Quit Fluxmail", Quit)])]);
+            cx.set_menus([Menu::new("Fluxmail").items([
+                MenuItem::action("Settings…", OpenSettings),
+                MenuItem::separator(),
+                MenuItem::action("Quit Fluxmail", Quit),
+            ])]);
 
             let shutdown_bridge = bridge.clone();
             cx.on_app_quit(move |_| {

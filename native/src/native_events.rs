@@ -1,11 +1,14 @@
-//! AppKit key events for scripted demos. They go to the window with `sendEvent:`, as if the user
-//! typed, so a recording covers the path through the responder chain, such as keys typed while
-//! the reading pane has keyboard input.
+//! AppKit key and mouse events for scripted demos. They go to the window with `sendEvent:`, as if
+//! the user typed or clicked, so a recording covers the path through the responder chain and
+//! AppKit's hit testing, such as keys typed while the reading pane has keyboard input or a click
+//! over the reading pane.
 
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
 use crate::reader::ns_string;
 
+const LEFT_MOUSE_DOWN: usize = 1;
+const LEFT_MOUSE_UP: usize = 2;
 const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 
@@ -72,6 +75,37 @@ pub unsafe fn press(window: &AnyObject, character: char) -> bool {
         }
     }
     true
+}
+
+/// Clicks at a point in the window's content, in points from its top left corner.
+///
+/// # Safety
+/// `window` must be a live `NSWindow`, used on the main thread.
+pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
+    // AppKit measures window locations from the bottom left corner.
+    let location = CGPoint {
+        x,
+        y: content_height - y,
+    };
+    unsafe {
+        for kind in [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP] {
+            let event: Option<Retained<AnyObject>> = msg_send![
+                class!(NSEvent),
+                mouseEventWithType: kind,
+                location: location,
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: window_number(window),
+                context: std::ptr::null::<AnyObject>(),
+                eventNumber: 0isize,
+                clickCount: 1isize,
+                pressure: 1f32
+            ];
+            if let Some(event) = event {
+                let _: () = msg_send![window, sendEvent: &*event];
+            }
+        }
+    }
 }
 
 unsafe fn window_number(window: &AnyObject) -> isize {

@@ -30,6 +30,8 @@ import {
   imageRelayInputSchema,
   imageRelayResultSchema,
   IPC,
+  licenseActivationResultSchema,
+  licenseKeySchema,
   mailModifyInputSchema,
   mailModifyResultSchema,
   mailUndoInputSchema,
@@ -60,6 +62,7 @@ import { FluxmailRuntime, prepareFluxmailConfiguration } from "../main/fluxmail-
 import { HostedImageRelay, HostedImageRelayAccess } from "../main/image-relay";
 import { mailboxRefreshInput } from "../main/mailbox-input";
 import { safeMimeType } from "../main/mime";
+import { openLegalNotices } from "../main/legal-notices";
 import { DesktopPreferences } from "../main/preferences";
 import { publicErrorPayload } from "../main/public-error";
 import { createSyncQueue, type SyncTrigger } from "../main/sync-queue";
@@ -337,8 +340,37 @@ function registerHandlers(): void {
     appearancePreferenceSchema,
     (appearance) => requirePreferences().setAppearance(appearance),
   );
+  // Unlike Electron's handler, this only saves the setting: the shell doesn't draw the Dock badge yet.
+  handle(IPC.preferencesDockBadgeSet, z.boolean(), z.boolean(), (enabled) =>
+    requirePreferences().setDockBadge(enabled),
+  );
   handle(IPC.preferencesOpenNextAfterArchiveSet, z.boolean(), z.boolean(), (enabled) =>
     requirePreferences().setOpenNextAfterArchive(enabled),
+  );
+  handle(IPC.preferencesImageRelaySet, z.boolean(), z.boolean(), async (enabled) => {
+    if (enabled && !requireRuntime().license().canUsePrivateImageRelay) {
+      throw new Error("Private image relay is available on Pro, Team, and Enterprise.");
+    }
+    return requirePreferences().setImageRelay(enabled);
+  });
+  handle(IPC.licenseActivate, licenseKeySchema, licenseActivationResultSchema, (key) =>
+    requireRuntime().activateLicense(key),
+  );
+  handle(IPC.accountsRemove, z.string(), z.void(), async (accountId) => {
+    requireRuntime().removeAccount(accountId);
+    sendEvent({ type: "accounts-changed" });
+  });
+  handle(IPC.systemOpenLegalNotices, z.undefined(), z.void(), () =>
+    openLegalNotices({
+      // The shell runs the service from the repository's `.vite/sidecar` until it is packaged.
+      isPackaged: false,
+      resourcesPath: "",
+      repositoryRoot: path.resolve(__dirname, "../.."),
+      openPath: (filePath) =>
+        new Promise((resolve) =>
+          execFile("/usr/bin/open", [filePath], (error) => resolve(error ? error.message : "")),
+        ),
+    }),
   );
   handle(IPC.preferencesBlockRemoteImagesSet, z.boolean(), z.boolean(), (enabled) =>
     requirePreferences().setBlockRemoteImages(enabled),

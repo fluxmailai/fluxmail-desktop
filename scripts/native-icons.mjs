@@ -6,18 +6,25 @@ import { pathToFileURL } from "node:url";
 
 const ICONS = [
   "archive",
+  "check",
   "clock-3",
+  "external-link",
   "file-text",
   "inbox",
   "mail",
   "mail-open",
+  "monitor",
+  "moon",
   "paperclip",
   "refresh-cw",
   "search",
   "send",
+  "settings",
   "shield-exclamation-point",
   "star",
+  "sun",
   "trash",
+  "x",
 ];
 const outDir = path.resolve("native/assets/icons");
 

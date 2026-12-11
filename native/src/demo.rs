@@ -9,15 +9,19 @@
 //! in a message does), `press <letters>` (AppKit key events sent to the window, so they reach the
 //! web view when it has keyboard input), `kill-reader` (ends WebKit's content process, as a crash
 //! would), `save <n>` (opens the save panel for the open conversation's nth file), `save-to <n>
-//! <path>` (saves it there without the panel), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#`
-//! are skipped.
+//! <path>` (saves it there without the panel), `click <x> <y>` (an AppKit click at that point
+//! in the window, in points from its top left corner), `settings` (opens Settings), `setting
+//! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
+//! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
+//! Enter), `scroll-settings <points>` (scrolls Settings that far from the top), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#` are
+//! skipped.
 
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::Keystroke;
 
-use crate::model::Mailbox;
+use crate::{app::Control, model::Mailbox};
 
 #[derive(Clone, Debug)]
 pub enum Step {
@@ -38,6 +42,11 @@ pub enum Step {
     Save(usize),
     SaveTo(usize, std::path::PathBuf),
     Press(String),
+    Click(f64, f64),
+    OpenSettings,
+    Setting(Control, serde_json::Value),
+    License(String),
+    ScrollSettings(f32),
     Appearance(String),
     Quit,
 }
@@ -99,6 +108,31 @@ fn parse(line: &str) -> Result<Step> {
                 })
                 .collect::<Result<_>>()?,
         ),
+        "click" => {
+            let (x, y) = argument
+                .split_once(' ')
+                .context("click takes an x and a y")?;
+            Step::Click(x.parse()?, y.trim().parse()?)
+        }
+        "settings" => Step::OpenSettings,
+        "setting" => {
+            let (name, value) = argument
+                .split_once(' ')
+                .context("setting takes a name and a value")?;
+            let control =
+                Control::from_name(name).with_context(|| format!("unknown setting {name}"))?;
+            let value = match value.trim() {
+                "true" => serde_json::Value::Bool(true),
+                "false" => serde_json::Value::Bool(false),
+                value => match value.parse::<u32>() {
+                    Ok(number) => number.into(),
+                    Err(_) => value.into(),
+                },
+            };
+            Step::Setting(control, value)
+        }
+        "license" => Step::License(argument.to_string()),
+        "scroll-settings" => Step::ScrollSettings(argument.parse()?),
         "appearance" if matches!(argument, "light" | "dark" | "system") => {
             Step::Appearance(argument.to_string())
         }

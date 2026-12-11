@@ -1,9 +1,11 @@
-//! The "Search mail" field at the top of the thread list. GPUI has no text field of its own, so
-//! this follows GPUI's `examples/input.rs`: the entity keeps the text and selection and answers
-//! the platform's text input calls (typing, IME composition, dictation), and `TextElement` draws
-//! the line, the selection and the caret.
+//! A one-line text field, such as "Search mail" above the thread list or the license key in
+//! Settings. GPUI has no text field of its own, so this follows GPUI's `examples/input.rs`: the
+//! entity keeps the text and selection and answers the platform's text input calls (typing, IME
+//! composition, dictation), and `TextElement` draws the line, the selection and the caret.
 //!
-//! Enter emits `SearchEvent::Submit` with the text, and Escape emits `SearchEvent::Cancel`.
+//! Enter emits `TextFieldEvent::Submit` with the text, Escape emits `TextFieldEvent::Cancel`, and
+//! every edit the user makes emits `TextFieldEvent::Changed`. `set_text` and `clear` don't. A masked field draws a bullet for each character
+//! and won't copy or cut, like a password field.
 
 use std::ops::Range;
 
@@ -19,7 +21,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use crate::theme::Theme;
 
 actions!(
-    search_field,
+    text_field,
     [
         Backspace,
         Delete,
@@ -40,7 +42,9 @@ actions!(
 );
 
 /// The key context of the field. The window's single-key shortcuts are off while it is focused.
-pub const KEY_CONTEXT: &str = "SearchInput";
+pub const KEY_CONTEXT: &str = "TextInput";
+
+const BULLET: char = '•';
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(KEY_CONTEXT);
@@ -65,12 +69,13 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-pub enum SearchEvent {
+pub enum TextFieldEvent {
     Submit(String),
     Cancel,
+    Changed,
 }
 
-pub struct SearchField {
+pub struct TextField {
     focus_handle: FocusHandle,
     content: SharedString,
     selected_range: Range<usize>,
@@ -80,11 +85,16 @@ pub struct SearchField {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     theme: Theme,
+    placeholder: SharedString,
+    icon: Option<&'static str>,
+    hint: Option<SharedString>,
+    masked: bool,
+    disabled: bool,
 }
 
-impl EventEmitter<SearchEvent> for SearchField {}
+impl EventEmitter<TextFieldEvent> for TextField {}
 
-impl SearchField {
+impl TextField {
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
@@ -96,7 +106,44 @@ impl SearchField {
             last_bounds: None,
             is_selecting: false,
             theme,
+            placeholder: SharedString::default(),
+            icon: None,
+            hint: None,
+            masked: false,
+            disabled: false,
         }
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = placeholder.into();
+        self
+    }
+
+    /// An SVG drawn before the text, such as `icons/search.svg`.
+    pub fn icon(mut self, path: &'static str) -> Self {
+        self.icon = Some(path);
+        self
+    }
+
+    /// A shortcut shown at the end while the field doesn't have focus, such as "⌘K".
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn masked(mut self) -> Self {
+        self.masked = true;
+        self
+    }
+
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// A disabled field ignores typing, as while a request it started is in flight.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        cx.notify();
     }
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
@@ -132,11 +179,13 @@ impl SearchField {
     }
 
     pub fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(SearchEvent::Submit(self.content.to_string()));
+        if !self.disabled {
+            cx.emit(TextFieldEvent::Submit(self.content.to_string()));
+        }
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(SearchEvent::Cancel);
+        cx.emit(TextFieldEvent::Cancel);
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +293,9 @@ impl SearchField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -252,6 +304,9 @@ impl SearchField {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -289,7 +344,27 @@ impl SearchField {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        self.content_offset(line.closest_index_for_x(position.x - bounds.left()))
+    }
+
+    /// The text as drawn: the content, or a bullet for each of its characters when masked.
+    fn display_text(&self) -> SharedString {
+        if self.masked {
+            BULLET
+                .to_string()
+                .repeat(self.content.chars().count())
+                .into()
+        } else {
+            self.content.clone()
+        }
+    }
+
+    fn display_offset(&self, offset: usize) -> usize {
+        display_offset(&self.content, self.masked, offset)
+    }
+
+    fn content_offset(&self, display_offset: usize) -> usize {
+        content_offset(&self.content, self.masked, display_offset)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -356,7 +431,7 @@ impl SearchField {
     }
 }
 
-impl EntityInputHandler for SearchField {
+impl EntityInputHandler for TextField {
     fn text_for_range(
         &mut self,
         range_utf16: Range<usize>,
@@ -416,6 +491,9 @@ impl EntityInputHandler for SearchField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -430,6 +508,7 @@ impl EntityInputHandler for SearchField {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(TextFieldEvent::Changed);
         cx.notify();
     }
 
@@ -441,6 +520,9 @@ impl EntityInputHandler for SearchField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.disabled {
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -463,6 +545,7 @@ impl EntityInputHandler for SearchField {
             .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
         self.selection_reversed = false;
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(TextFieldEvent::Changed);
         cx.notify();
     }
 
@@ -474,17 +557,17 @@ impl EntityInputHandler for SearchField {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.start)),
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(self.display_offset(range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -510,16 +593,17 @@ impl EntityInputHandler for SearchField {
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-        if last_layout.text != self.content {
+        if last_layout.text != self.display_text() {
             return None;
         }
-        Some(self.offset_to_utf16(last_layout.closest_index_for_x(line_point.x)))
+        let offset = self.content_offset(last_layout.closest_index_for_x(line_point.x));
+        Some(self.offset_to_utf16(offset))
     }
 }
 
 /// Draws the text, or the placeholder, with the selection and the caret.
 struct TextElement {
-    input: Entity<SearchField>,
+    input: Entity<TextField>,
 }
 
 struct PrepaintState {
@@ -564,14 +648,19 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let theme = input.theme;
-        let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
-        let cursor = input.cursor_offset();
+        let empty = input.content.is_empty();
+        let selected_range = input.display_offset(input.selected_range.start)
+            ..input.display_offset(input.selected_range.end);
+        let cursor = input.display_offset(input.cursor_offset());
+        let marked_range = input
+            .marked_range
+            .as_ref()
+            .map(|range| input.display_offset(range.start)..input.display_offset(range.end));
         let style = window.text_style();
-        let (display_text, text_color) = if content.is_empty() {
-            (SharedString::from("Search mail"), theme.muted.into())
+        let (display_text, text_color) = if empty {
+            (input.placeholder.clone(), theme.muted.into())
         } else {
-            (content, style.color)
+            (input.display_text(), style.color)
         };
         let run = TextRun {
             len: display_text.len(),
@@ -581,8 +670,8 @@ impl Element for TextElement {
             underline: None,
             strikethrough: None,
         };
-        let runs = match input.marked_range.as_ref() {
-            Some(marked_range) if !input.content.is_empty() => vec![
+        let runs = match marked_range {
+            Some(marked_range) if !empty => vec![
                 TextRun {
                     len: marked_range.start,
                     ..run.clone()
@@ -611,7 +700,7 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
         // The placeholder isn't text the caret can move through.
-        let cursor_x = if input.content.is_empty() {
+        let cursor_x = if empty {
             px(0.)
         } else {
             line.x_for_index(cursor)
@@ -684,7 +773,7 @@ impl Element for TextElement {
             window,
             cx,
         ) {
-            log::warn!("could not draw the search text: {error:#}");
+            log::warn!("could not draw a text field: {error:#}");
         }
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -698,12 +787,12 @@ impl Element for TextElement {
     }
 }
 
-impl Render for SearchField {
+impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let focused = self.focus_handle.is_focused(window);
         div()
-            .id("search-field")
+            .id("text-field")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::backspace))
@@ -742,13 +831,16 @@ impl Render for SearchField {
             .text_size(px(13.))
             .line_height(px(18.))
             .text_color(theme.ink)
-            .child(
-                svg()
-                    .path("icons/search.svg")
-                    .size(px(15.))
-                    .flex_none()
-                    .text_color(theme.muted),
-            )
+            .when(self.disabled, |field| field.opacity(0.6))
+            .when_some(self.icon, |field, icon| {
+                field.child(
+                    svg()
+                        .path(icon)
+                        .size(px(15.))
+                        .flex_none()
+                        .text_color(theme.muted),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -756,20 +848,65 @@ impl Render for SearchField {
                     .overflow_hidden()
                     .child(TextElement { input: cx.entity() }),
             )
-            .when(!focused, |field| {
+            .when_some(self.hint.clone().filter(|_| !focused), |field, hint| {
                 field.child(
                     div()
                         .flex_none()
                         .text_size(px(11.))
                         .text_color(theme.muted)
-                        .child("⌘K"),
+                        .child(hint),
                 )
             })
     }
 }
 
-impl Focusable for SearchField {
+impl Focusable for TextField {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+/// Where a byte offset into `content` falls in the drawn text, which has a bullet for each
+/// character when the field is masked.
+fn display_offset(content: &str, masked: bool, offset: usize) -> usize {
+    if masked {
+        content[..offset].chars().count() * BULLET.len_utf8()
+    } else {
+        offset
+    }
+}
+
+/// The byte offset into `content` for an offset into the drawn text.
+fn content_offset(content: &str, masked: bool, display_offset: usize) -> usize {
+    if !masked {
+        return display_offset;
+    }
+    content
+        .char_indices()
+        .nth(display_offset / BULLET.len_utf8())
+        .map_or(content.len(), |(offset, _)| offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_offsets_through_a_masked_field() {
+        // "é" and "€" take two and three bytes, and each bullet takes three.
+        let content = "aé€b";
+        let ends = [0, 1, 3, 6, 7];
+        for (index, &end) in ends.iter().enumerate() {
+            let shown = display_offset(content, true, end);
+            assert_eq!(shown, index * BULLET.len_utf8());
+            assert_eq!(content_offset(content, true, shown), end);
+        }
+        assert_eq!(content_offset(content, true, 99), content.len());
+    }
+
+    #[test]
+    fn leaves_offsets_alone_when_unmasked() {
+        assert_eq!(display_offset("aé", false, 3), 3);
+        assert_eq!(content_offset("aé", false, 1), 1);
     }
 }

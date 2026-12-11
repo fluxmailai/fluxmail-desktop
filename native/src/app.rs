@@ -16,12 +16,17 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod settings;
+
+use settings::Settings;
+pub use settings::{CloseSettings, Control, OpenSettings};
+
 use crate::{
     bridge::{Bridge, Notice},
     demo::Step,
     model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
-    search::{SearchEvent, SearchField},
+    text_field::{TextField, TextFieldEvent},
     theme::Theme,
 };
 
@@ -69,7 +74,7 @@ pub struct MailWindow {
     mailbox: Mailbox,
     /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
     query: Option<String>,
-    search: Entity<SearchField>,
+    search: Entity<TextField>,
     threads: Vec<ThreadSummary>,
     next_cursor: Option<String>,
     total_count: u32,
@@ -86,6 +91,7 @@ pub struct MailWindow {
     sync_error: Option<SharedString>,
     toast: Option<Toast>,
     reader: Option<ReaderView>,
+    settings: Settings,
     list_scroll: UniformListScrollHandle,
     theme: Theme,
     window_appearance: WindowAppearance,
@@ -156,12 +162,19 @@ impl MailWindow {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
-        let search = cx.new(|cx| SearchField::new(theme, cx));
+        let search = cx.new(|cx| {
+            TextField::new(theme, cx)
+                .placeholder("Search mail")
+                .icon("icons/search.svg")
+                .hint("⌘K")
+        });
         let search_events =
             cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
-                SearchEvent::Submit(text) => this.submit_search(text, cx),
-                SearchEvent::Cancel => window.focus(&this.focus, cx),
+                TextFieldEvent::Submit(text) => this.submit_search(text, cx),
+                TextFieldEvent::Cancel => window.focus(&this.focus, cx),
+                TextFieldEvent::Changed => {}
             });
+        let settings = Settings::new(theme, window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
@@ -186,6 +199,7 @@ impl MailWindow {
             sync_error: None,
             toast: None,
             reader,
+            settings,
             list_scroll: UniformListScrollHandle::new(),
             theme,
             window_appearance: window.appearance(),
@@ -235,6 +249,7 @@ impl MailWindow {
         self.theme = theme;
         self.search
             .update(cx, |search, cx| search.set_theme(theme, cx));
+        self.settings.set_theme(theme, cx);
         cx.notify();
     }
 
@@ -264,6 +279,17 @@ impl MailWindow {
             for step in steps {
                 if let Step::Wait(duration) = step {
                     cx.background_executor().timer(duration).await;
+                    continue;
+                }
+                if let Step::Click(x, y) = step {
+                    let Ok(Some((window, height))) = this.update_in(cx, |this, window, _| {
+                        let ns_window = this.reader.as_ref()?.ns_window()?;
+                        Some((ns_window, f64::from(window.viewport_size().height)))
+                    }) else {
+                        return;
+                    };
+                    // SAFETY: `window` is the live window this view is in, on the main thread.
+                    unsafe { crate::native_events::click(&window, x, y, height) };
                     continue;
                 }
                 if let Step::Press(letters) = &step {
@@ -304,7 +330,11 @@ impl MailWindow {
                     continue;
                 }
                 let ran = this.update_in(cx, |this, window, cx| match step {
-                    Step::Wait(_) | Step::Keys(_) | Step::Press(_) => {}
+                    Step::Wait(_) | Step::Keys(_) | Step::Press(_) | Step::Click(..) => {}
+                    Step::OpenSettings => this.open_settings(&OpenSettings, window, cx),
+                    Step::Setting(control, value) => this.change_setting(control, value, cx),
+                    Step::License(key) => this.demo_license(&key, window, cx),
+                    Step::ScrollSettings(offset) => this.demo_scroll_settings(offset, cx),
                     Step::Save(index) => {
                         if let Some((message, attachment)) = this.demo_attachment(index) {
                             this.save_attachment(&message, &attachment, cx);
@@ -343,7 +373,7 @@ impl MailWindow {
                     Step::Search(text) => this.search.update(cx, |search, cx| {
                         search.focus_all(window, cx);
                         search.set_text(&text, window, cx);
-                        search.submit(&crate::search::Submit, window, cx);
+                        search.submit(&crate::text_field::Submit, window, cx);
                     }),
                     Step::Appearance(appearance) => {
                         this.appearance_override = Some(appearance);
@@ -1208,15 +1238,33 @@ impl MailWindow {
             .child(div().flex_1())
             .child(
                 div()
-                    .px(px(18.))
-                    .pb(px(14.))
-                    .text_size(px(11.))
-                    .text_color(theme.muted)
-                    .child(match (&self.sync_error, self.syncing) {
-                        (Some(error), _) => error.clone(),
-                        (None, true) => "Syncing…".into(),
-                        (None, false) => SharedString::default(),
-                    }),
+                    .pl(px(18.))
+                    .pr(px(10.))
+                    .pb(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .child(match (&self.sync_error, self.syncing) {
+                                (Some(error), _) => error.clone(),
+                                (None, true) => "Syncing…".into(),
+                                (None, false) => SharedString::default(),
+                            }),
+                    )
+                    .child(icon_button(
+                        "settings",
+                        "icons/settings.svg",
+                        theme.ink_soft,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_settings(&OpenSettings, window, cx)
+                        }),
+                    )),
             )
     }
 
@@ -1684,7 +1732,7 @@ impl Focusable for MailWindow {
 }
 
 impl Render for MailWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let root = div()
             .key_context("MailWindow")
@@ -1698,6 +1746,7 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::focus_search))
+            .on_action(cx.listener(Self::open_settings))
             .size_full()
             .relative()
             .flex()
@@ -1731,6 +1780,7 @@ impl Render for MailWindow {
                 .child(self.render_sidebar(cx))
                 .child(self.render_list(cx))
                 .child(self.render_reading_pane(cx))
+                .children(self.render_settings(window, cx))
                 .children(self.render_toast(cx)),
         }
     }

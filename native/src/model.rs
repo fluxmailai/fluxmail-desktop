@@ -14,26 +14,56 @@ pub struct Account {
 #[serde(rename_all = "camelCase")]
 pub struct Preferences {
     pub appearance: String,
+    pub dock_badge: bool,
     pub open_next_after_archive: bool,
     pub block_remote_images: bool,
     pub image_relay: bool,
+    pub undo_send_delay_seconds: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct License {
+    pub plan: String,
+    pub max_members: u32,
+    pub max_accounts: u32,
     pub can_use_private_image_relay: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Telemetry {
+    pub enabled: bool,
+    pub locked_by_environment: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Engine {
+    pub version: String,
+    pub store_format: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseActivation {
+    pub outcome: String,
+    pub license: License,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
+    pub desktop_version: String,
+    pub engine: Engine,
     pub accounts: Vec<Account>,
     pub unread_count: u32,
     pub draft_count: u32,
     pub scheduled_count: u32,
     pub preferences: Preferences,
     pub license: License,
+    pub telemetry: Telemetry,
 }
 
 #[derive(Clone, Debug, Deserialize)]
