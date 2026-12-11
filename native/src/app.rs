@@ -26,6 +26,7 @@ use crate::{
     demo::Step,
     model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
+    system,
     text_field::{TextField, TextFieldEvent},
     theme::Theme,
 };
@@ -121,13 +122,25 @@ impl MailWindow {
                 (None, None)
             }
         };
-        let mut tasks = vec![cx.spawn(async move |this, cx| {
+        let mut tasks = vec![cx.spawn_in(window, async move |this, cx| {
             let mut notices = notices;
             while let Some(notice) = notices.next().await {
-                if this
-                    .update(cx, |this, cx| this.handle_notice(notice, cx))
-                    .is_err()
-                {
+                let handled = match notice {
+                    Notice::Notification { title, body } => cx
+                        .update(|window, _| {
+                            if system::should_notify(
+                                window.is_window_active(),
+                                system::idle_state(),
+                            ) {
+                                system::notify(&title, &body);
+                            }
+                        })
+                        .is_ok(),
+                    notice => this
+                        .update(cx, |this, cx| this.handle_notice(notice, cx))
+                        .is_ok(),
+                };
+                if !handled {
                     break;
                 }
             }
@@ -251,6 +264,17 @@ impl MailWindow {
             .update(cx, |search, cx| search.set_theme(theme, cx));
         self.settings.set_theme(theme, cx);
         cx.notify();
+    }
+
+    /// Shows the unread count on the Dock icon when that setting is on, as Electron does.
+    fn update_dock_badge(&self) {
+        let count = self
+            .bootstrap
+            .as_ref()
+            .filter(|bootstrap| bootstrap.preferences.dock_badge)
+            .map(|bootstrap| bootstrap.unread_count);
+        system::set_dock_badge(count);
+        log::debug!("dock badge: {:?}", system::dock_badge());
     }
 
     /// Runs a scripted demo once the first page of threads is in. See `demo.rs`.
@@ -413,6 +437,8 @@ impl MailWindow {
                 }
                 _ => {}
             },
+            // Handled before it gets here, where the window's focus is known.
+            Notice::Notification { .. } => {}
             Notice::Fatal(message) => {
                 self.status = Status::Failed(message.into());
                 cx.notify();
@@ -519,6 +545,7 @@ impl MailWindow {
                     this.status = Status::Ready;
                     // The saved appearance and image settings arrive with the bootstrap.
                     this.update_theme(cx);
+                    this.update_dock_badge();
                     let options = this.reader_options();
                     if options != before {
                         this.show_open_thread();

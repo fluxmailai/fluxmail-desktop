@@ -35,6 +35,13 @@ clang -fobjc-arc -dynamiclib -framework Cocoa -framework CoreGraphics \
 displays="$work/capture-displays"
 clang -framework CoreGraphics -o "$displays" "$root/native/scripts/capture/capture_displays.c"
 
+# A locked screen records as the bare desktop, and macOS won't arrange a new display on it.
+# Plain grep reads all of ioreg's output: with -q, ioreg could die of SIGPIPE and fail pipefail.
+if ioreg -n Root -d1 -k IOConsoleLocked | grep '"IOConsoleLocked" = Yes' >/dev/null; then
+  echo "capture: the screen is locked. Unlock it and record again." >&2
+  exit 1
+fi
+
 # macOS sometimes keeps a capture display after its process dies, and only a logout removes it.
 # Never add another one on top.
 if [ -n "$("$displays")" ]; then

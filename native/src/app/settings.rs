@@ -312,6 +312,7 @@ impl MailWindow {
         };
         change(bootstrap);
         self.update_theme(cx);
+        self.update_dock_badge();
         if self.reader_options() != before {
             self.show_open_thread();
         }

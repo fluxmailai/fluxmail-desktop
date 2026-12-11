@@ -31,6 +31,9 @@ static IMP originalBehavior;
 static void fail(const char *message) {
     fprintf(stderr, "capture: %s\n", message);
     fflush(stderr);
+    // Release a display made before the failure. Left to the process exit, macOS can keep it
+    // until the user logs out.
+    captureDisplay = nil;
     _exit(78);
 }
 

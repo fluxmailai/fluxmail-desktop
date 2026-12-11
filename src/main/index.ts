@@ -97,7 +97,11 @@ import { nativeShellHoldsProfile } from "./native-shell-lock";
 import { publicErrorPayload } from "./public-error";
 import { DesktopPreferences } from "./preferences";
 import { shouldSyncOnFocus } from "./focus-sync";
-import { NEW_MAIL_IDLE_SECONDS, shouldNotifyNewMail } from "./new-mail-notifications";
+import {
+  NEW_MAIL_IDLE_SECONDS,
+  newMailNotification,
+  shouldNotifyNewMail,
+} from "./new-mail-notifications";
 import { createSyncQueue, type SyncTrigger } from "./sync-queue";
 import { DesktopUpdater, type UpdateClient } from "./updater";
 import { WindowCloseState } from "./window-close";
@@ -852,13 +856,8 @@ function showNewMail(
   const idleState = powerMonitor.getSystemIdleState(NEW_MAIL_IDLE_SECONDS);
   if (!shouldNotifyNewMail(windowFocused, idleState)) return;
   const count = messages.length;
-  const latest = messages[0]!;
   const notification = new Notification({
-    title:
-      count === 1
-        ? latest.from?.name || latest.from?.email || account.email
-        : `${count} new messages`,
-    body: count === 1 ? latest.subject || "(no subject)" : `New mail in ${account.email}`,
+    ...newMailNotification(messages, account.email),
     silent: false,
   });
   notification.on("click", () => {

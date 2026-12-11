@@ -63,6 +63,7 @@ import { HostedImageRelay, HostedImageRelayAccess } from "../main/image-relay";
 import { mailboxRefreshInput } from "../main/mailbox-input";
 import { safeMimeType } from "../main/mime";
 import { openLegalNotices } from "../main/legal-notices";
+import { newMailNotification } from "../main/new-mail-notifications";
 import { DesktopPreferences } from "../main/preferences";
 import { publicErrorPayload } from "../main/public-error";
 import { createSyncQueue, type SyncTrigger } from "../main/sync-queue";
@@ -198,8 +199,11 @@ async function createServices(): Promise<void> {
         resolveAttachment: async () => {
           throw new Error("Attachments are not available in this version of Fluxmail yet.");
         },
-        onNewMessages: (messages) => {
-          if (messages.length) sendEvent({ type: "new-mail", count: messages.length });
+        onNewMessages: (messages, account) => {
+          if (!messages.length) return;
+          // The shell decides whether to show it, from its window's focus and the idle time.
+          send({ notification: newMailNotification(messages, account.email) });
+          sendEvent({ type: "new-mail", count: messages.length });
         },
         onCacheChanged,
         onViewSyncChanged: sendViewSyncStatus,
@@ -340,7 +344,7 @@ function registerHandlers(): void {
     appearancePreferenceSchema,
     (appearance) => requirePreferences().setAppearance(appearance),
   );
-  // Unlike Electron's handler, this only saves the setting: the shell doesn't draw the Dock badge yet.
+  // Unlike Electron's handler, this only saves the setting: the shell draws the Dock badge itself.
   handle(IPC.preferencesDockBadgeSet, z.boolean(), z.boolean(), (enabled) =>
     requirePreferences().setDockBadge(enabled),
   );

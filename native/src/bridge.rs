@@ -37,6 +37,11 @@ impl std::error::Error for AppError {}
 pub enum Notice {
     Ready,
     Event(Value),
+    /// New mail the shell may show in Notification Center.
+    Notification {
+        title: String,
+        body: String,
+    },
     Fatal(String),
     Exited,
 }
@@ -193,6 +198,19 @@ fn route(line: &str, pending: &Pending) -> Option<Notice> {
     }
     if let Some(event) = message.get("event") {
         return Some(Notice::Event(event.clone()));
+    }
+    if let Some(notification) = message.get("notification") {
+        let text = |key: &str| {
+            notification
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        return Some(Notice::Notification {
+            title: text("title"),
+            body: text("body"),
+        });
     }
     if let Some(fatal) = message.get("fatal") {
         let error: AppError = serde_json::from_value(fatal.clone()).ok()?;

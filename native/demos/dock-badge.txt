@@ -1,0 +1,11 @@
+# The Dock badge on fake mail: the inbox's unread count, one less after opening an unread
+# conversation, cleared when the setting is off, and back when it's on. With RUST_LOG=fluxmail=debug
+# the log has each label.
+wait 2000
+open 0
+wait 2500
+setting dock-badge false
+wait 1500
+setting dock-badge true
+wait 1500
+quit
