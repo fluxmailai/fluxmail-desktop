@@ -7,6 +7,7 @@ mod demo;
 mod model;
 mod native_events;
 mod reader;
+mod search_suggestions;
 mod system;
 mod text_field;
 mod theme;

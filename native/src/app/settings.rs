@@ -196,6 +196,10 @@ impl Settings {
                         cx.notify();
                     }
                 }
+                TextFieldEvent::Up
+                | TextFieldEvent::Down
+                | TextFieldEvent::Tab
+                | TextFieldEvent::Click => {}
             });
         Self {
             open: false,

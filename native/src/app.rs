@@ -16,8 +16,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod search;
 mod settings;
 
+use search::Suggestions;
 use settings::Settings;
 pub use settings::{CloseSettings, Control, OpenSettings};
 
@@ -27,7 +29,7 @@ use crate::{
     model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
     system,
-    text_field::{TextField, TextFieldEvent},
+    text_field::TextField,
     theme::Theme,
 };
 
@@ -76,6 +78,7 @@ pub struct MailWindow {
     /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
     query: Option<String>,
     search: Entity<TextField>,
+    suggestions: Suggestions,
     threads: Vec<ThreadSummary>,
     next_cursor: Option<String>,
     total_count: u32,
@@ -176,12 +179,9 @@ impl MailWindow {
                 .icon("icons/search.svg")
                 .hint("⌘K")
         });
-        let search_events =
-            cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
-                TextFieldEvent::Submit(text) => this.submit_search(text, cx),
-                TextFieldEvent::Cancel => window.focus(&this.focus, cx),
-                TextFieldEvent::Changed => {}
-            });
+        let search_events = cx.subscribe_in(&search, window, |this, _, event, window, cx| {
+            this.search_event(event, window, cx)
+        });
         let settings = Settings::new(theme, window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -193,6 +193,7 @@ impl MailWindow {
             mailbox: Mailbox::Inbox,
             query: None,
             search,
+            suggestions: Suggestions::default(),
             threads: Vec::new(),
             next_cursor: None,
             total_count: 0,
@@ -296,11 +297,13 @@ impl MailWindow {
                 }
             }
             for step in steps {
+                log::debug!("demo step {step:?}");
                 if let Step::Wait(duration) = step {
                     cx.background_executor().timer(duration).await;
                     continue;
                 }
                 if let Step::Click(x, y) = step {
+                    draw_now(cx);
                     let Ok(Some((window, height))) = this.update_in(cx, |this, window, _| {
                         let ns_window = this.reader.as_ref()?.ns_window()?;
                         Some((ns_window, f64::from(window.viewport_size().height)))
@@ -309,6 +312,7 @@ impl MailWindow {
                     };
                     // SAFETY: `window` is the live window this view is in, on the main thread.
                     unsafe { crate::native_events::click(&window, x, y, height) };
+                    draw_now(cx);
                     continue;
                 }
                 if let Step::Press(letters) = &step {
@@ -342,6 +346,7 @@ impl MailWindow {
                         if pressed.is_err() {
                             return;
                         }
+                        draw_now(cx);
                         cx.background_executor()
                             .timer(Duration::from_millis(120))
                             .await;
@@ -389,11 +394,14 @@ impl MailWindow {
                     Step::Read => this.toggle_read(&ToggleRead, window, cx),
                     Step::Undo => this.undo(&Undo, window, cx),
                     Step::Mailbox(mailbox) => this.open_mailbox(mailbox, cx),
-                    Step::Search(text) => this.search.update(cx, |search, cx| {
-                        search.focus_all(window, cx);
-                        search.set_text(&text, window, cx);
-                        search.submit(&crate::text_field::Submit, window, cx);
-                    }),
+                    // Searches for the text as typed, even where Enter would insert a suggestion.
+                    Step::Search(text) => {
+                        this.search.update(cx, |search, cx| {
+                            search.focus_all(window, cx);
+                            search.set_text(&text, window, cx);
+                        });
+                        this.submit_search(&text, cx);
+                    }
                     Step::Appearance(appearance) => {
                         this.appearance_override = Some(appearance);
                         this.apply_theme(window, cx);
@@ -721,6 +729,7 @@ impl MailWindow {
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.focus_all(window, cx));
+        self.open_suggestions(cx);
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -1440,7 +1449,7 @@ impl MailWindow {
             .into_any_element()
     }
 
-    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let count = self.threads.len();
         div()
@@ -1460,7 +1469,12 @@ impl MailWindow {
                     .px(px(12.))
                     .pt(px(8.))
                     .window_control_area(WindowControlArea::Drag)
-                    .child(self.search.clone()),
+                    .child(
+                        div()
+                            .relative()
+                            .child(self.search.clone())
+                            .children(self.render_search_suggestions(window, cx)),
+                    ),
             )
             .child(
                 div()
@@ -1756,6 +1770,18 @@ impl Focusable for MailWindow {
     }
 }
 
+/// Draws a frame now, for a scripted demo. A hidden window, as in a headless run, can go a long
+/// time between frames, and GPUI only hit-tests clicks against the last frame and reports focus
+/// changes while drawing. The window stays marked for redrawing, so a visible one still shows the
+/// frame. Called from the window, not inside an update of the view, since drawing renders it.
+fn draw_now(cx: &mut gpui::AsyncWindowContext) {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.refresh();
+    })
+    .ok();
+}
+
 impl Render for MailWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
@@ -1803,7 +1829,7 @@ impl Render for MailWindow {
             ),
             _ => root
                 .child(self.render_sidebar(cx))
-                .child(self.render_list(cx))
+                .child(self.render_list(window, cx))
                 .child(self.render_reading_pane(cx))
                 .children(self.render_settings(window, cx))
                 .children(self.render_toast(cx)),

@@ -4,8 +4,9 @@
 //! composition, dictation), and `TextElement` draws the line, the selection and the caret.
 //!
 //! Enter emits `TextFieldEvent::Submit` with the text, Escape emits `TextFieldEvent::Cancel`, and
-//! every edit the user makes emits `TextFieldEvent::Changed`. `set_text` and `clear` don't. A masked field draws a bullet for each character
-//! and won't copy or cut, like a password field.
+//! every edit the user makes emits `TextFieldEvent::Changed`. `set_text` and `clear` don't. Up,
+//! Down, Tab and a click emit events too, for a list of suggestions under the field. A masked
+//! field draws a bullet for each character and won't copy or cut, like a password field.
 
 use std::ops::Range;
 
@@ -38,6 +39,9 @@ actions!(
         ShowCharacterPalette,
         Submit,
         Cancel,
+        Up,
+        Down,
+        Tab,
     ]
 );
 
@@ -66,6 +70,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
         KeyBinding::new("enter", Submit, context),
         KeyBinding::new("escape", Cancel, context),
+        KeyBinding::new("up", Up, context),
+        KeyBinding::new("down", Down, context),
+        KeyBinding::new("tab", Tab, context),
     ]);
 }
 
@@ -73,6 +80,11 @@ pub enum TextFieldEvent {
     Submit(String),
     Cancel,
     Changed,
+    Up,
+    Down,
+    Tab,
+    /// A click in the field, which also moves the caret.
+    Click,
 }
 
 pub struct TextField {
@@ -140,6 +152,11 @@ impl TextField {
         &self.content
     }
 
+    /// Where the caret is, as a byte offset into `text`.
+    pub fn cursor(&self) -> usize {
+        self.cursor_offset()
+    }
+
     /// A disabled field ignores typing, as while a request it started is in flight.
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
@@ -153,8 +170,20 @@ impl TextField {
 
     /// Replaces the text and puts the caret at the end.
     pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_text_at(text, text.len(), window, cx);
+    }
+
+    /// Replaces the text and puts the caret at `cursor`, a byte offset into it.
+    pub fn set_text_at(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.content = text.to_string().into();
-        self.selected_range = self.content.len()..self.content.len();
+        let cursor = cursor.min(self.content.len());
+        self.selected_range = cursor..cursor;
         self.selection_reversed = false;
         self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
@@ -186,6 +215,18 @@ impl TextField {
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(TextFieldEvent::Cancel);
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextFieldEvent::Up);
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextFieldEvent::Down);
+    }
+
+    fn tab(&mut self, _: &Tab, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextFieldEvent::Tab);
     }
 
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
@@ -260,6 +301,7 @@ impl TextField {
         } else {
             self.move_to(self.index_for_mouse_position(event.position), window, cx)
         }
+        cx.emit(TextFieldEvent::Click);
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -810,6 +852,9 @@ impl Render for TextField {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::tab))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
