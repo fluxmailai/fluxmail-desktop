@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,7 +20,6 @@ import {
   type MenuItemConstructorOptions,
 } from "electron";
 import { z } from "zod";
-import type { AttachmentInput } from "@fluxmail/core";
 import * as fluxmail from "fluxmail";
 import {
   accountSchema,
@@ -93,6 +90,7 @@ import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
 import { mailboxRefreshInput } from "./mailbox-input";
 import { safeMimeType } from "./mime";
+import { PendingAttachments } from "./pending-attachments";
 import { nativeShellHoldsProfile } from "./native-shell-lock";
 import { publicErrorPayload } from "./public-error";
 import { DesktopPreferences } from "./preferences";
@@ -144,20 +142,8 @@ let quitAfterWindowClose = false;
 let installUpdateOnExit = false;
 let shutdownStarted = false;
 let inboxPerformanceCaptured = false;
-let attachmentGeneration = 0;
 let startupError: unknown;
-const pendingAttachments = new Map<
-  string,
-  {
-    path?: string;
-    content?: Buffer;
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    contentId?: string;
-    disposition?: "inline" | "attachment";
-  }
->();
+const pendingAttachments = new PendingAttachments(requireRuntime);
 
 if (!app.isPackaged && process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR) {
   app.setPath("userData", process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR);
@@ -315,7 +301,7 @@ async function createServices(): Promise<void> {
           cache,
           analytics,
           openExternal: openTrustedExternal,
-          resolveAttachment,
+          resolveAttachment: (attachment) => pendingAttachments.resolve(attachment),
           onNewMessages: showNewMail,
           onCacheChanged,
           onViewSyncChanged: sendViewSyncStatus,
@@ -349,7 +335,7 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
-  resetPendingAttachments();
+  pendingAttachments.reset();
   windowClose.open(window);
   window.once("ready-to-show", () => {
     analytics?.capturePerformance({
@@ -372,14 +358,14 @@ function createWindow(): void {
   window.on("closed", () => {
     // A replaced window can report `closed` after `activate` opened the next one.
     if (windowClose.closed(window)) {
-      resetPendingAttachments();
+      pendingAttachments.reset();
       mainWindow = null;
     }
     if (quitAfterWindowClose) void shutdownAndExit();
   });
   window.webContents.on("did-finish-load", () => windowClose.rendererLoaded(window));
   window.webContents.on("render-process-gone", () => {
-    if (windowClose.rendererGone(window)) resetPendingAttachments();
+    if (windowClose.rendererGone(window)) pendingAttachments.reset();
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     void openTrustedExternal(url).catch(() => undefined);
@@ -626,11 +612,11 @@ function registerIpc(): void {
     IPC.attachmentPrepare,
     attachmentPrepareInputSchema,
     z.array(composeAttachmentSchema),
-    prepareAttachments,
+    (input) => pendingAttachments.prepare(input),
   );
-  handle(IPC.attachmentRelease, attachmentReleaseInputSchema, z.void(), (tokens) => {
-    for (const token of tokens) pendingAttachments.delete(token);
-  });
+  handle(IPC.attachmentRelease, attachmentReleaseInputSchema, z.void(), (tokens) =>
+    pendingAttachments.release(tokens),
+  );
   handle(IPC.attachmentSave, attachmentSaveInputSchema, z.boolean(), saveAttachment);
   handle(IPC.attachmentInline, attachmentInlineInputSchema, z.string(), async (input) => {
     const result = await requireRuntime().attachment(
@@ -889,7 +875,7 @@ function updateWindowBackground(): void {
 }
 
 async function pickAttachments(): Promise<ComposeAttachment[]> {
-  const generation = attachmentGeneration;
+  const generation = pendingAttachments.generation;
   const options: Electron.OpenDialogOptions = {
     properties: ["openFile", "multiSelections"],
     title: "Attach files",
@@ -898,99 +884,7 @@ async function pickAttachments(): Promise<ComposeAttachment[]> {
     ? await dialog.showOpenDialog(mainWindow, options)
     : await dialog.showOpenDialog(options);
   if (result.canceled) return [];
-  if (result.filePaths.length > 20) throw new Error("You can attach up to 20 files at a time.");
-  const attachments = await Promise.all(
-    result.filePaths.map(async (filePath) => {
-      const file = await stat(filePath);
-      const maximum = requireRuntime().maxAttachmentBytes();
-      if (file.size > maximum)
-        throw new Error(`This attachment is larger than Fluxmail's ${formatBytes(maximum)} limit.`);
-      return {
-        path: filePath,
-        filename: path.basename(filePath),
-        mimeType: mimeTypeFor(filePath),
-        sizeBytes: file.size,
-      };
-    }),
-  );
-  if (generation !== attachmentGeneration) return [];
-  return attachments.map((attachment) => {
-    const token = randomUUID();
-    pendingAttachments.set(token, attachment);
-    return {
-      token,
-      filename: attachment.filename,
-      mimeType: attachment.mimeType,
-      sizeBytes: attachment.sizeBytes,
-    };
-  });
-}
-
-async function resolveAttachment(attachment: ComposeAttachment): Promise<AttachmentInput> {
-  const pending = pendingAttachments.get(attachment.token);
-  if (!pending || pending.filename !== attachment.filename)
-    throw new Error("One of the attachments is no longer available.");
-  const content = pending.content ?? (pending.path ? await readFile(pending.path) : undefined);
-  if (!content) throw new Error("One of the attachments is no longer available.");
-  if (content.byteLength > requireRuntime().maxAttachmentBytes())
-    throw new Error("One of the attachments is now too large to send.");
-  return {
-    filename: pending.filename,
-    mimeType: pending.mimeType,
-    content: content.toString("base64"),
-    ...(pending.contentId ? { contentId: pending.contentId } : {}),
-    ...(pending.disposition ? { disposition: pending.disposition } : {}),
-  };
-}
-
-async function prepareAttachments(input: {
-  accountId: string;
-  messageId: string;
-  attachments: Array<{
-    id: string;
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    contentId?: string;
-    disposition?: "inline" | "attachment";
-  }>;
-}): Promise<ComposeAttachment[]> {
-  const generation = attachmentGeneration;
-  const downloaded = await Promise.all(
-    input.attachments.map(async (attachment) => {
-      const result = await requireRuntime().attachment(
-        input.accountId,
-        input.messageId,
-        attachment.id,
-      );
-      return {
-        content: result.content,
-        filename: result.meta.filename,
-        mimeType: result.meta.mimeType,
-        sizeBytes: result.content.byteLength,
-        ...(attachment.contentId ? { contentId: attachment.contentId } : {}),
-        ...(attachment.disposition ? { disposition: attachment.disposition } : {}),
-      };
-    }),
-  );
-  if (generation !== attachmentGeneration) return [];
-  return downloaded.map((pending) => {
-    const token = randomUUID();
-    pendingAttachments.set(token, pending);
-    return {
-      token,
-      filename: pending.filename,
-      mimeType: pending.mimeType,
-      sizeBytes: pending.sizeBytes,
-      ...(pending.contentId ? { contentId: pending.contentId } : {}),
-      ...(pending.disposition ? { disposition: pending.disposition } : {}),
-    };
-  });
-}
-
-function resetPendingAttachments(): void {
-  attachmentGeneration += 1;
-  pendingAttachments.clear();
+  return pendingAttachments.addFiles(result.filePaths, generation);
 }
 
 async function saveAttachment(input: {
@@ -1020,29 +914,6 @@ async function openTrustedExternal(rawUrl: string): Promise<void> {
   const url = parseExternalUrl(rawUrl);
   if (!url) throw new Error("Fluxmail only opens web and email links.");
   await shell.openExternal(url.toString());
-}
-
-function mimeTypeFor(filePath: string): string {
-  const extension = path.extname(filePath).toLowerCase();
-  const types: Record<string, string> = {
-    ".pdf": "application/pdf",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".txt": "text/plain",
-    ".csv": "text/csv",
-    ".html": "text/html",
-    ".zip": "application/zip",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  };
-  return types[extension] ?? "application/octet-stream";
-}
-
-function formatBytes(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${Math.floor(bytes / 1024 / 1024)} MB`
-    : `${Math.floor(bytes / 1024)} KB`;
 }
 
 function publicError(error: unknown): Error {

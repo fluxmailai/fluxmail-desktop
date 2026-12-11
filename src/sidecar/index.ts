@@ -16,6 +16,9 @@ import { z } from "zod";
 import * as fluxmail from "fluxmail";
 import {
   attachmentInlineInputSchema,
+  attachmentPrepareInputSchema,
+  attachmentReleaseInputSchema,
+  composeAttachmentSchema,
   accountSchema,
   addressSchema,
   appErrorSchema,
@@ -54,6 +57,7 @@ import {
   type SyncState,
   type ThreadListInput,
 } from "../shared/contracts";
+import { PendingAttachments } from "../main/pending-attachments";
 import { parseAddressField } from "../shared/addresses";
 import { parseExternalUrl } from "../shared/external-url";
 import { DesktopAnalytics } from "../main/analytics";
@@ -104,8 +108,17 @@ const syncQueue = createSyncQueue(runSync);
 /** Channels only the GPUI shell uses, beside the Electron app's `IPC`. */
 const NATIVE = {
   attachmentWrite: "fluxmail:native:attachment:write",
+  attachmentAdd: "fluxmail:native:attachment:add",
   addressesParse: "fluxmail:native:addresses:parse",
 } as const;
+
+/** Files the composer holds by token, as in the Electron app's main process. */
+const pendingAttachments = new PendingAttachments(requireRuntime);
+
+/** Files the user chose in the shell's open panel. */
+const attachmentAddInputSchema = z
+  .array(z.string().refine((value) => path.isAbsolute(value), "The path must be absolute."))
+  .max(20, "You can attach up to 20 files at a time.");
 
 const attachmentWriteInputSchema = z.object({
   accountId: z.string(),
@@ -199,9 +212,7 @@ async function createServices(): Promise<void> {
         cache,
         analytics,
         openExternal: openTrustedExternal,
-        resolveAttachment: async () => {
-          throw new Error("Attachments are not available in this version of Fluxmail yet.");
-        },
+        resolveAttachment: (attachment) => pendingAttachments.resolve(attachment),
         onNewMessages: (messages, account) => {
           if (!messages.length) return;
           // The shell decides whether to show it, from its window's focus and the idle time.
@@ -410,6 +421,23 @@ function registerHandlers(): void {
     );
     await writeFile(input.path, result.content, { mode: 0o600 });
   });
+  // The Electron app picks files with its own dialog. The GPUI shell shows the open panel itself
+  // and passes the chosen paths, so this channel is the shell's alone.
+  handle(
+    NATIVE.attachmentAdd,
+    attachmentAddInputSchema,
+    z.array(composeAttachmentSchema),
+    (paths) => pendingAttachments.addFiles(paths),
+  );
+  handle(
+    IPC.attachmentPrepare,
+    attachmentPrepareInputSchema,
+    z.array(composeAttachmentSchema),
+    (input) => pendingAttachments.prepare(input),
+  );
+  handle(IPC.attachmentRelease, attachmentReleaseInputSchema, z.void(), (tokens) =>
+    pendingAttachments.release(tokens),
+  );
   // The composer's To, Cc and Bcc fields, read with the Electron composer's rules, so the shell
   // validates addresses the way the mail service will.
   handle(
