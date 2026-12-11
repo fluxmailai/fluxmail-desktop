@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use anyhow::Context as _;
 use futures::{FutureExt, future::try_join_all};
 use gpui::Context;
 use serde_json::{Value, json};
@@ -169,9 +170,9 @@ impl MailWindow {
         let request = if view == "scheduled" && kind == "discardDraft" {
             // As in the Electron app, canceling a scheduled message deletes only its draft, not
             // other drafts in the same conversation.
-            let deletes: Vec<_> = rows
+            let deletes: Option<Vec<_>> = rows
                 .iter()
-                .filter_map(|&index| {
+                .map(|&index| {
                     let thread = &self.threads[index];
                     let draft_id = thread.draft_id.as_ref()?;
                     Some(self.bridge.request::<Value>(
@@ -181,6 +182,7 @@ impl MailWindow {
                 })
                 .collect();
             async move {
+                let deletes = deletes.context("This draft is no longer available.")?;
                 try_join_all(deletes).await?;
                 Ok(ModifyResult { undo_token: None })
             }
