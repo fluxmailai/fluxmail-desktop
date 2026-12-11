@@ -129,7 +129,7 @@ pub struct MailWindow {
     /// The open conversation's saved draft, under it in the reading pane.
     draft: Option<draft::OpenDraft>,
     /// Where the reading pane goes once the draft has saved.
-    after_draft: Option<draft::Navigation>,
+    after_draft: Option<draft::Then>,
     /// A reply or forward being written under the open conversation.
     reply: Option<reply::OpenReply>,
     /// What replies to the open conversation answer, once the sidecar has said.
@@ -484,11 +484,28 @@ impl MailWindow {
                     | Step::Send
                     | Step::CloseCompose
                     | Step::DiscardCompose
+                    | Step::DumpCompose
                     | Step::UndoSend) => this.demo_compose(step, window, cx),
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
                     Step::Quit => cx.quit(),
+                    Step::DumpThread => {
+                        let messages = this
+                            .open_thread
+                            .as_ref()
+                            .and_then(|thread| thread["messages"].as_array());
+                        for message in messages.into_iter().flatten() {
+                            log::info!(
+                                "message {}: {:?} from {}, to {}, draft {}",
+                                message["id"],
+                                message["subject"].as_str().unwrap_or_default(),
+                                message["from"]["email"],
+                                message["to"],
+                                message["flags"]["draft"],
+                            );
+                        }
+                    }
                 });
                 if ran.is_err() {
                     return;
@@ -813,6 +830,10 @@ impl MailWindow {
     }
 
     fn show_new_list(&mut self, search: bool, cx: &mut Context<Self>) {
+        // The open draft saves, or the unsent reply is dropped, before the list changes.
+        if self.wait_to_leave(move |this, cx| this.show_new_list(search, cx), cx) {
+            return;
+        }
         self.threads.clear();
         self.list_context += 1;
         self.checked.clear();
@@ -994,9 +1015,7 @@ impl MailWindow {
     }
 
     fn close_thread(&mut self, cx: &mut Context<Self>) {
-        if self.defer_to_draft(draft::Navigation::Close, cx)
-            || self.defer_to_reply(draft::Navigation::Close, cx)
-        {
+        if self.wait_to_leave(|this, cx| this.close_thread(cx), cx) {
             return;
         }
         self.reply_context = None;
@@ -1012,10 +1031,11 @@ impl MailWindow {
             return;
         };
         let switching = self.selected.as_ref() != Some(&summary.id);
-        if self.defer_to_draft(draft::Navigation::Open(summary.id.clone()), cx)
-            || (switching && self.defer_to_reply(draft::Navigation::Open(summary.id.clone()), cx))
-        {
-            return;
+        if switching {
+            let thread_id = summary.id.clone();
+            if self.wait_to_leave(move |this, cx| this.open_thread_by_id(&thread_id, cx), cx) {
+                return;
+            }
         }
         if switching {
             self.reply_context = None;
@@ -1031,11 +1051,12 @@ impl MailWindow {
             self.finished_draft = None;
         }
         // Opening a scheduled message cancels its schedule, so it opens as a draft to edit, as
-        // in the Electron app. A message waiting out its undo delay opens as it is.
+        // in the Electron app. A message waiting out its undo delay opens as it is, and loading
+        // the open conversation again never cancels anything.
         let cancel = summary
             .schedule_id
             .as_ref()
-            .filter(|_| !summary.pending_send)
+            .filter(|_| switching && !summary.pending_send)
             .map(|schedule_id| {
                 self.bridge.request::<Value>(
                     "fluxmail:draft:cancel-scheduled",
@@ -1800,22 +1821,7 @@ impl MailWindow {
         let context = self.reply_context.as_ref()?;
         let theme = self.theme;
         let button = |id: &'static str, icon: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .h(px(35.))
-                .px(px(13.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .rounded(px(9.))
-                .border_1()
-                .border_color(theme.hairline)
-                .bg(theme.paper)
-                .text_size(px(11.))
-                .font_weight(FontWeight(560.))
-                .text_color(theme.ink_soft)
-                .cursor_pointer()
-                .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
+            secondary_button(id, theme)
                 .child(svg().path(icon).size(px(16.)).text_color(theme.ink_soft))
                 .child(label)
         };
@@ -1967,6 +1973,26 @@ fn nav_item(
                 .text_color(theme.ink_soft)
                 .child(count.to_string())
         }))
+}
+
+/// A bordered text button, the Electron app's `.text-button` and reply buttons.
+fn secondary_button(id: &'static str, theme: Theme) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(35.))
+        .px(px(13.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(theme.hairline)
+        .bg(theme.paper)
+        .text_size(px(11.))
+        .font_weight(FontWeight(560.))
+        .text_color(theme.ink_soft)
+        .cursor_pointer()
+        .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
 }
 
 fn icon_button(

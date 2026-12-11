@@ -425,6 +425,21 @@ impl Composer {
         self.changed(cx);
     }
 
+    /// The fields, for a demo step to log on fake mail.
+    pub fn demo_summary(&self, cx: &App) -> String {
+        let fields = self.fields(cx);
+        format!(
+            "to {:?}, cc {:?}, bcc {:?}, subject {:?}, text {:?}, bold {}, attachments {}",
+            fields.to,
+            fields.cc,
+            fields.bcc,
+            fields.subject,
+            fields.text,
+            fields.html.contains("<strong>"),
+            fields.attachments.len()
+        )
+    }
+
     /// Types into the message, for demo steps.
     pub fn demo_type(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_editor(window, cx);
@@ -1322,21 +1337,7 @@ impl Composer {
                 .child(tools)
                 .child(div().flex_1())
                 .child(
-                    div()
-                        .id("cancel-reply")
-                        .h(px(35.))
-                        .px(px(13.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(9.))
-                        .border_1()
-                        .border_color(theme.hairline)
-                        .bg(theme.paper)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight(560.))
-                        .text_color(theme.ink_soft)
-                        .cursor_pointer()
-                        .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
+                    super::secondary_button("cancel-reply", theme)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx)))
                         .child("Cancel"),
                 )
@@ -1847,6 +1848,7 @@ impl super::MailWindow {
             Step::Send => composer.send(&SendMessage, window, cx),
             Step::CloseCompose => composer.close(&CloseComposer, window, cx),
             Step::DiscardCompose => composer.discard(cx),
+            Step::DumpCompose => log::info!("composer: {}", composer.demo_summary(cx)),
             _ => {}
         });
     }

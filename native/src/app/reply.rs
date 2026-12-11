@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{
     MailWindow,
-    compose::{Composer, ComposerEvent, Delivery, ReplyKind, ReplySeed, Seed},
-    draft::Navigation,
+    compose::{Composer, ComposerEvent, Delivery, ReplyKind, ReplySeed, Seed, release_attachments},
+    draft::Then,
 };
 
 pub(super) struct OpenReply {
@@ -192,8 +192,8 @@ impl MailWindow {
                     ),
                 }
                 if generation != this.thread_generation || this.reply.is_some() {
-                    // The composer's Drop releases tokens, so make one only to keep them.
-                    super::compose::release_attachments(&this.bridge, &seed.attachments);
+                    // No composer will hold these tokens.
+                    release_attachments(&this.bridge, &seed.attachments);
                     return;
                 }
                 this.show_reply(seed, window, cx);
@@ -268,7 +268,7 @@ impl MailWindow {
 
     /// Drops the open reply before the reading pane moves on, asking first when something is
     /// written in it. Returns true when the move waits for the answer.
-    pub(super) fn defer_to_reply(&mut self, next: Navigation, cx: &mut Context<Self>) -> bool {
+    pub(super) fn defer_to_reply(&mut self, then: Then, cx: &mut Context<Self>) -> bool {
         let Some(reply) = &self.reply else {
             return false;
         };
@@ -281,18 +281,7 @@ impl MailWindow {
         cx.spawn(async move |this, cx| {
             cx.update_window(window, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    this.confirm_discard_reply(window, cx, move |this, _, cx| match next {
-                        Navigation::Open(thread_id) => {
-                            if let Some(index) = this
-                                .threads
-                                .iter()
-                                .position(|thread| thread.id == thread_id)
-                            {
-                                this.select_index(index, cx);
-                            }
-                        }
-                        Navigation::Close => this.close_thread(cx),
-                    })
+                    this.confirm_discard_reply(window, cx, move |this, _, cx| then(this, cx))
                 })
             })
             .ok();

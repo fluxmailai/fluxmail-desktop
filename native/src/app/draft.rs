@@ -19,11 +19,9 @@ pub(super) struct OpenDraft {
     _events: Subscription,
 }
 
-/// Where the reading pane goes once the open draft has saved.
-pub(super) enum Navigation {
-    Open(String),
-    Close,
-}
+/// What the reading pane does once the open draft has saved or the unsent reply is dropped,
+/// such as opening another conversation or running an action on this one.
+pub(super) type Then = Box<dyn FnOnce(&mut MailWindow, &mut Context<MailWindow>)>;
 
 /// The conversation as the reader shows it: without drafts, except `keep_draft`, a message
 /// waiting out its undo delay.
@@ -61,21 +59,35 @@ impl MailWindow {
             .flatten()
     }
 
-    /// Saves the open draft before the reading pane moves on, and goes on to `next` once it has.
-    /// Returns false when there is nothing to wait for.
-    pub(super) fn defer_to_draft(&mut self, next: Navigation, cx: &mut Context<Self>) -> bool {
-        let Some(draft) = &self.draft else {
-            return false;
-        };
-        if let Navigation::Open(thread_id) = &next
-            && *thread_id == draft.thread_id
-        {
-            return false;
+    /// Checks before the reading pane leaves the open conversation, as the Electron app's
+    /// `prepareReadingNavigation` does: an open draft saves first, and an unsent reply with
+    /// something written in it asks first. Returns true when `then` waits for that, and false
+    /// when the caller can go ahead now. A failed save or a Cancel drops `then`.
+    pub(super) fn wait_to_leave(
+        &mut self,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(draft) = &self.draft {
+            let composer = draft.composer.clone();
+            self.after_draft = Some(Box::new(then));
+            composer.update(cx, |composer, cx| composer.finish(cx));
+            return true;
         }
-        let composer = draft.composer.clone();
-        self.after_draft = Some(next);
-        composer.update(cx, |composer, cx| composer.finish(cx));
-        true
+        self.defer_to_reply(Box::new(then), cx)
+    }
+
+    /// Opens the conversation `thread_id` if it is still in the list, and closes the open one
+    /// otherwise.
+    pub(super) fn open_thread_by_id(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        match self
+            .threads
+            .iter()
+            .position(|thread| thread.id == thread_id)
+        {
+            Some(index) => self.select_index(index, cx),
+            None => self.close_thread(cx),
+        }
     }
 
     /// Opens the loaded conversation's saved draft under it, after preparing its attachments and
@@ -260,17 +272,7 @@ impl MailWindow {
         self.load_bootstrap(false, cx);
         self.reload_threads(cx);
         match self.after_draft.take() {
-            Some(Navigation::Open(thread_id)) => {
-                match self
-                    .threads
-                    .iter()
-                    .position(|thread| thread.id == thread_id)
-                {
-                    Some(index) => self.select_index(index, cx),
-                    None => self.close_thread(cx),
-                }
-            }
-            Some(Navigation::Close) => self.close_thread(cx),
+            Some(then) => then(self, cx),
             // A sent draft shows as a message once the conversation loads again.
             None if delivered => {
                 if let Some(index) = self.selected_index() {

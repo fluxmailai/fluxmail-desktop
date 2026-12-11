@@ -55,6 +55,10 @@ pub enum Step {
     Check(usize),
     CheckAll,
     Compose,
+    /// Logs the open composer's fields, to check a draft round trip on fake mail.
+    DumpCompose,
+    /// Logs the open conversation's messages, to check where a reply landed on fake mail.
+    DumpThread,
     Reply(crate::app::ReplyKind),
     /// Sets a compose field: `to`, `cc`, `bcc` or `subject`.
     ComposeField(String, String),
@@ -176,6 +180,8 @@ fn parse(line: &str) -> Result<Step> {
         "check" => Step::Check(argument.parse()?),
         "check-all" => Step::CheckAll,
         "quit" => Step::Quit,
+        "dump-compose" => Step::DumpCompose,
+        "dump-thread" => Step::DumpThread,
         _ => bail!("unknown demo step: {line}"),
     })
 }

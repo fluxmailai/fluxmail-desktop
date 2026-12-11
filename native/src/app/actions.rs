@@ -152,6 +152,25 @@ impl MailWindow {
             .collect();
         let count = rows.len();
         let open = self.selected.clone().filter(|id| ids.contains(id));
+        // An action that closes the open conversation waits for its draft to save, or for the
+        // user to drop an unsent reply, as the Electron app's `modify` does. The rows are found
+        // again afterwards, since the list may have changed.
+        if open.is_some() && closes_open_thread(view, &kind) {
+            let (ids, action) = (ids.clone(), action.clone());
+            let act = move |this: &mut Self, cx: &mut Context<Self>| {
+                let rows = this
+                    .threads
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, thread)| ids.contains(&thread.id))
+                    .map(|(index, _)| index)
+                    .collect();
+                this.act_on(rows, action, cx);
+            };
+            if self.wait_to_leave(act, cx) {
+                return;
+            }
+        }
         let removes = removes_from_view(view, &kind);
         let open_next = self
             .bootstrap
