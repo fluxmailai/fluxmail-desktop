@@ -5,7 +5,7 @@
 
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
-use crate::reader::ns_string;
+use crate::web_view::ns_string;
 
 const LEFT_MOUSE_DOWN: usize = 1;
 const LEFT_MOUSE_UP: usize = 2;

@@ -513,7 +513,7 @@ impl MailWindow {
                 }
             }
             ReaderMessage::Proxy { request_id, urls } => {
-                let Some(page) = self.reader.as_ref().map(ReaderView::page) else {
+                let Some(page) = self.reader.as_ref().map(|reader| reader.page()) else {
                     return;
                 };
                 // The service signs at most MAX_RELAY_URLS per request, as the Electron app

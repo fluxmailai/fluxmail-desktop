@@ -11,6 +11,7 @@ mod search_suggestions;
 mod system;
 mod text_field;
 mod theme;
+mod web_view;
 
 use std::{
     borrow::Cow,
@@ -34,7 +35,7 @@ use crate::{
         SelectNext, SelectPrevious, ToggleRead, ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
-    reader::ns_string,
+    web_view::ns_string,
 };
 
 actions!(fluxmail, [Quit]);

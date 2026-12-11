@@ -17,7 +17,7 @@ use objc2::{
     sel,
 };
 
-use crate::reader::ns_string;
+use crate::web_view::ns_string;
 
 /// `NEW_MAIL_IDLE_SECONDS` in `src/main/new-mail-notifications.ts`: how long without input before
 /// a focused window no longer counts as one the user is reading.
