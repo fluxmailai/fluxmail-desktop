@@ -2,6 +2,7 @@
 //! the right, as in the Electron renderer's `App.tsx`.
 
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -16,10 +17,15 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod menu;
 mod search;
+mod selection;
 mod settings;
 
+use menu::Menu;
+pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
 use search::Suggestions;
+use selection::CheckState;
 use settings::Settings;
 pub use settings::{CloseSettings, Control, OpenSettings};
 
@@ -87,6 +93,9 @@ pub struct MailWindow {
     loading_list: bool,
     list_generation: u64,
     selected: Option<String>,
+    /// Conversations checked in the list, by id, apart from the open one.
+    checked: HashSet<String>,
+    menu: Option<Menu>,
     open_thread: Option<Value>,
     /// The open conversation's `cid:` images, loaded after it opens.
     inline_images: InlineImages,
@@ -201,6 +210,8 @@ impl MailWindow {
             loading_list: false,
             list_generation: 0,
             selected: None,
+            checked: HashSet::new(),
+            menu: None,
             open_thread: None,
             inline_images: InlineImages::new(),
             thread_generation: 0,
@@ -406,6 +417,8 @@ impl MailWindow {
                         this.appearance_override = Some(appearance);
                         this.apply_theme(window, cx);
                     }
+                    Step::Check(index) => this.toggle_checked(index, cx),
+                    Step::CheckAll => this.toggle_check_all(cx),
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
@@ -643,6 +656,8 @@ impl MailWindow {
                 match result {
                     Ok((next_cursor, total_count)) => {
                         this.threads = threads;
+                        log::debug!("list loaded: {} conversations", this.threads.len());
+                        this.prune_checked();
                         this.next_cursor = next_cursor;
                         this.total_count = total_count;
                         if this.selected.is_some() && this.selected_index().is_none() {
@@ -719,6 +734,7 @@ impl MailWindow {
 
     fn show_new_list(&mut self, search: bool, cx: &mut Context<Self>) {
         self.threads.clear();
+        self.checked.clear();
         self.next_cursor = None;
         self.total_count = 0;
         self.close_thread(cx);
@@ -908,6 +924,7 @@ impl MailWindow {
             thread_id: thread.id.clone(),
         };
         let unread = thread.unread;
+        log::debug!("opening row {index}");
         self.selected = Some(thread.id.clone());
         self.list_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
@@ -953,13 +970,7 @@ impl MailWindow {
                             {
                                 row.unread = false;
                             }
-                            this.modify(
-                                vec![target],
-                                json!({ "type": "markRead" }),
-                                false,
-                                None,
-                                cx,
-                            );
+                            this.modify(vec![target], json!({ "type": "markRead" }), false, cx);
                         }
                     }
                     Err(error) => {
@@ -1013,7 +1024,7 @@ impl MailWindow {
     }
 
     /// Removes the selected thread from the list, then opens the next one if Settings ask for it.
-    fn remove_selected(&mut self, action: Value, done: &'static str, cx: &mut Context<Self>) {
+    fn remove_selected(&mut self, action: Value, cx: &mut Context<Self>) {
         let Some((index, target)) = self.selected_target() else {
             return;
         };
@@ -1027,46 +1038,48 @@ impl MailWindow {
         } else {
             self.close_thread(cx);
         }
-        self.modify(vec![target], action, true, Some(done), cx);
+        self.modify(vec![target], action, true, cx);
     }
 
     /// Archives from the inbox, which removes the row, or from search results, where the
     /// conversation still matches and stays, as in the Electron app.
     fn archive(&mut self, _: &Archive, _: &mut Window, cx: &mut Context<Self>) {
+        if self.has_checked() {
+            if selection::can_move(self.view()) {
+                self.act_on_checked(selection::move_action(self.view()), cx);
+            }
+            return;
+        }
         let action = json!({ "type": "archive" });
         if self.query.is_some() {
             if let Some((_, target)) = self.selected_target() {
-                self.modify(
-                    vec![target],
-                    action,
-                    true,
-                    Some("Conversation archived"),
-                    cx,
-                );
+                self.modify(vec![target], action, true, cx);
             }
         } else if self.mailbox == Mailbox::Inbox {
-            self.remove_selected(action, "Conversation archived", cx);
+            self.remove_selected(action, cx);
         }
     }
 
     /// Deletes the way the Electron app does in each mailbox: drafts and scheduled messages are
     /// discarded, which also cancels the scheduled send, and other conversations go to Trash.
     fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
+        if self.has_checked() {
+            if let Some(action) = selection::delete_action(self.view()) {
+                self.act_on_checked(action, cx);
+            }
+            return;
+        }
         let mailbox = if self.query.is_some() {
             None
         } else {
             Some(self.mailbox)
         };
-        let (action, done) = match mailbox {
+        let action = match mailbox {
             Some(Mailbox::Trash) => return,
-            Some(Mailbox::Drafts) => (json!({ "type": "discardDraft" }), "Draft discarded"),
-            Some(Mailbox::Scheduled) => (
-                json!({ "type": "discardDraft" }),
-                "Scheduled message canceled",
-            ),
-            _ => (json!({ "type": "trash" }), "Conversation moved to Trash"),
+            Some(Mailbox::Drafts | Mailbox::Scheduled) => json!({ "type": "discardDraft" }),
+            _ => json!({ "type": "trash" }),
         };
-        self.remove_selected(action, done, cx);
+        self.remove_selected(action, cx);
     }
 
     fn toggle_star(&mut self, _: &ToggleStar, _: &mut Window, cx: &mut Context<Self>) {
@@ -1076,11 +1089,20 @@ impl MailWindow {
         let thread = &mut self.threads[index];
         thread.starred = !thread.starred;
         let action = if thread.starred { "star" } else { "unstar" };
-        self.modify(vec![target], json!({ "type": action }), false, None, cx);
+        self.modify(vec![target], json!({ "type": action }), true, cx);
         cx.notify();
     }
 
     fn toggle_read(&mut self, _: &ToggleRead, _: &mut Window, cx: &mut Context<Self>) {
+        if self.has_checked() {
+            let unread = self
+                .threads
+                .iter()
+                .any(|thread| thread.unread && self.checked.contains(&thread.id));
+            let action = if unread { "markRead" } else { "markUnread" };
+            self.act_on_checked(json!({ "type": action }), cx);
+            return;
+        }
         let Some((index, target)) = self.selected_target() else {
             return;
         };
@@ -1091,7 +1113,7 @@ impl MailWindow {
         } else {
             "markRead"
         };
-        self.modify(vec![target], json!({ "type": action }), false, None, cx);
+        self.modify(vec![target], json!({ "type": action }), true, cx);
         cx.notify();
     }
 
@@ -1132,14 +1154,17 @@ impl MailWindow {
         cx.notify();
     }
 
+    /// Sends an action for conversations the caller has already updated on screen. One that can
+    /// be undone shows a toast with Undo, worded as the Electron app words it.
     fn modify(
         &mut self,
         targets: Vec<ThreadTarget>,
         action: Value,
         undoable: bool,
-        done: Option<&'static str>,
         cx: &mut Context<Self>,
     ) {
+        let count = targets.len();
+        let kind = action["type"].as_str().unwrap_or_default().to_string();
         let request = self.bridge.request::<ModifyResult>(
             "fluxmail:mail:modify",
             json!({ "targets": targets, "action": action, "undoable": undoable }),
@@ -1148,8 +1173,12 @@ impl MailWindow {
             let result = request.await;
             this.update(cx, |this, cx| match result {
                 Ok(result) => {
-                    if let Some(done) = done {
-                        this.show_toast(done.to_string(), result.undo_token, cx);
+                    if let Some(token) = result.undo_token {
+                        this.show_toast(
+                            selection::action_success_message(&kind, count),
+                            Some(token),
+                            cx,
+                        );
                     }
                 }
                 Err(error) => {
@@ -1163,6 +1192,7 @@ impl MailWindow {
     }
 
     fn show_toast(&mut self, text: String, undo_token: Option<String>, cx: &mut Context<Self>) {
+        log::debug!("toast {text:?}, undo {}", undo_token.is_some());
         let dismiss = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TOAST_DURATION).await;
             this.update(cx, |this, cx| {
@@ -1344,14 +1374,20 @@ impl MailWindow {
                 window.focus(&this.focus, cx);
                 this.select_index(index, cx);
             }))
-            .child(
-                div().w(px(8.)).pt(px(6.)).flex_none().child(
-                    div()
-                        .size(px(7.))
-                        .rounded_full()
-                        .when(thread.unread, |dot| dot.bg(theme.accent)),
-                ),
-            )
+            .child(selection::checkbox(
+                ("check", index),
+                if self.checked.contains(&thread.id) {
+                    CheckState::Checked
+                } else {
+                    CheckState::Unchecked
+                },
+                20.,
+                theme,
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    this.toggle_checked(index, cx);
+                }),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -1365,6 +1401,16 @@ impl MailWindow {
                             .items_center()
                             .gap(px(8.))
                             .text_size(px(13.))
+                            .when(thread.unread, |line| {
+                                // The Electron app's unread dot is this blue in both appearances.
+                                line.child(
+                                    div()
+                                        .size(px(8.))
+                                        .flex_none()
+                                        .rounded_full()
+                                        .bg(gpui::rgb(0x3b82f6)),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_1()
@@ -1476,36 +1522,7 @@ impl MailWindow {
                             .children(self.render_search_suggestions(window, cx)),
                     ),
             )
-            .child(
-                div()
-                    .px(px(16.))
-                    .pb(px(10.))
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.hairline_soft)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(20.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.ink)
-                            .child(if self.query.is_some() {
-                                "Search"
-                            } else {
-                                self.mailbox.title()
-                            }),
-                    )
-                    .child(icon_button(
-                        "refresh",
-                        "icons/refresh-cw.svg",
-                        theme.ink_soft,
-                        theme,
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.refresh(&Refresh, window, cx)
-                        }),
-                    )),
-            )
+            .child(self.render_title_row(cx))
             .child(if count == 0 {
                 div()
                     .flex_1()
@@ -1786,8 +1803,13 @@ impl Render for MailWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let root = div()
-            .key_context("MailWindow")
+            .key_context(if self.menu_open() {
+                "MailWindow Menu"
+            } else {
+                "MailWindow"
+            })
             .track_focus(&self.focus)
+            .on_action(cx.listener(Self::close_menu))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::archive))
@@ -1832,7 +1854,8 @@ impl Render for MailWindow {
                 .child(self.render_list(window, cx))
                 .child(self.render_reading_pane(cx))
                 .children(self.render_settings(window, cx))
-                .children(self.render_toast(cx)),
+                .children(self.render_toast(cx))
+                .children(self.render_menu(cx)),
         }
     }
 }

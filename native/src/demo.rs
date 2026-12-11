@@ -14,7 +14,8 @@
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
 //! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
 //! Enter), `scroll-settings <points>` (scrolls Settings that far from the top), `appearance <light|dark|system>`, `notify <title> | <body>` (handles new mail as a
-//! notification from the mail service would) and `quit`. Blank lines and lines starting with `#` are
+//! notification from the mail service would), `check <row>` and `check-all` (as the row's or the
+//! header's checkbox would) and `quit`. Blank lines and lines starting with `#` are
 //! skipped.
 
 use std::time::Duration;
@@ -50,6 +51,8 @@ pub enum Step {
     ScrollSettings(f32),
     Appearance(String),
     Notify(String, String),
+    Check(usize),
+    CheckAll,
     Quit,
 }
 
@@ -144,6 +147,8 @@ fn parse(line: &str) -> Result<Step> {
                 .context("notify takes a title and a body separated by |")?;
             Step::Notify(title.trim().to_string(), body.trim().to_string())
         }
+        "check" => Step::Check(argument.parse()?),
+        "check-all" => Step::CheckAll,
         "quit" => Step::Quit,
         _ => bail!("unknown demo step: {line}"),
     })

@@ -30,8 +30,8 @@ use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
 use crate::{
     app::{
-        Archive, CloseSettings, FocusSearch, MailWindow, OpenSettings, Refresh, SelectNext,
-        SelectPrevious, ToggleRead, ToggleStar, Trash, Undo,
+        Archive, CloseMenu, CloseSettings, FocusSearch, MailWindow, OpenSettings, Refresh,
+        SelectNext, SelectPrevious, ToggleRead, ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
     reader::ns_string,
@@ -57,12 +57,15 @@ impl AssetSource for Assets {
         let bytes: &'static [u8] = icons!(
             "archive",
             "check",
+            "chevron-down",
             "clock-3",
+            "ellipsis",
             "external-link",
             "file-text",
             "inbox",
             "mail",
             "mail-open",
+            "minus",
             "monitor",
             "moon",
             "paperclip",
@@ -73,7 +76,9 @@ impl AssetSource for Assets {
             "shield-exclamation-point",
             "star",
             "sun",
+            "tag",
             "trash",
+            "undo-2",
             "x",
         );
         Ok(Some(Cow::Borrowed(bytes)))
@@ -246,7 +251,7 @@ fn main() -> Result<()> {
                 KeyBinding::new("e", Archive, list),
                 KeyBinding::new("#", Trash, list),
                 KeyBinding::new("s", ToggleStar, list),
-                KeyBinding::new("shift-u", ToggleRead, list),
+                KeyBinding::new("u", ToggleRead, list),
                 KeyBinding::new("z", Undo, list),
                 KeyBinding::new("cmd-z", Undo, list),
                 KeyBinding::new("/", FocusSearch, list),
@@ -254,6 +259,7 @@ fn main() -> Result<()> {
                 KeyBinding::new("cmd-r", Refresh, mail),
                 KeyBinding::new("cmd-,", OpenSettings, Some("MailWindow")),
                 KeyBinding::new("escape", CloseSettings, Some("Settings")),
+                KeyBinding::new("escape", CloseMenu, Some(app::MENU_KEY_CONTEXT)),
                 KeyBinding::new("cmd-q", Quit, None),
             ]);
             text_field::bind_keys(cx);
