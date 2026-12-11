@@ -3,12 +3,15 @@
 //! `native/scripts/capture.sh` uses this to drive the app without a mouse or keyboard.
 //!
 //! Steps: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`,
-//! `undo`, `mailbox <view>`, `appearance <light|dark|system>` and `quit`. Blank lines and lines
+//! `undo`, `mailbox <view>`, `search <text>` (types the text and presses Enter; no text leaves
+//! search), `keys <keystrokes>` (presses each, such as `keys cmd-k a enter`, through the keymap
+//! as typing does), `appearance <light|dark|system>` and `quit`. Blank lines and lines
 //! starting with `#` are skipped.
 
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, anyhow, bail};
+use gpui::Keystroke;
 
 use crate::model::Mailbox;
 
@@ -24,6 +27,8 @@ pub enum Step {
     Read,
     Undo,
     Mailbox(Mailbox),
+    Search(String),
+    Keys(Vec<Keystroke>),
     Appearance(String),
     Quit,
 }
@@ -63,6 +68,17 @@ fn parse(line: &str) -> Result<Step> {
                 .into_iter()
                 .find(|mailbox| mailbox.view() == argument)
                 .with_context(|| format!("unknown mailbox {argument}"))?,
+        ),
+        "search" => Step::Search(argument.to_string()),
+        "keys" => Step::Keys(
+            argument
+                .split_whitespace()
+                .map(|key| {
+                    // `Keystroke::parse` takes a static string. A demo is read once, in development.
+                    let key: &'static str = Box::leak(key.to_string().into_boxed_str());
+                    Keystroke::parse(key).map_err(|_| anyhow!("unknown key {key}"))
+                })
+                .collect::<Result<_>>()?,
         ),
         "appearance" if matches!(argument, "light" | "dark" | "system") => {
             Step::Appearance(argument.to_string())

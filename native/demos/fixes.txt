@@ -1,0 +1,23 @@
+# Checks the review fixes on fake mail. Record with a saved Dark appearance:
+# FLUXMAIL_CAPTURE_PREFERENCES=<prefs with "appearance":"dark"> pnpm native:capture native/demos/fixes.txt <out.mp4>
+# The window should open dark, discarding the draft should leave Trash empty, and archive/undo should work.
+wait 1500
+open 0
+wait 2000
+mailbox drafts
+wait 1500
+open 0
+wait 2000
+trash
+wait 2500
+mailbox trash
+wait 2000
+mailbox inbox
+wait 1500
+open 1
+wait 2000
+archive
+wait 2000
+undo
+wait 2000
+quit

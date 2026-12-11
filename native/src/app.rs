@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use chrono::{DateTime, Local};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, FontWeight, IntoElement,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
     MouseButton, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
     Window, WindowAppearance, WindowControlArea, actions, div, prelude::*, px, svg, uniform_list,
 };
@@ -17,6 +17,7 @@ use crate::{
     demo::Step,
     model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{ReaderMessage, ReaderOptions, ReaderView},
+    search::{SearchEvent, SearchField},
     theme::Theme,
 };
 
@@ -30,7 +31,8 @@ actions!(
         ToggleStar,
         ToggleRead,
         Refresh,
-        Undo
+        Undo,
+        FocusSearch
     ]
 );
 
@@ -59,10 +61,15 @@ pub struct MailWindow {
     status: Status,
     bootstrap: Option<Bootstrap>,
     mailbox: Mailbox,
+    /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
+    query: Option<String>,
+    search: Entity<SearchField>,
     threads: Vec<ThreadSummary>,
     next_cursor: Option<String>,
     total_count: u32,
     loading_more: bool,
+    /// A first page is on its way, so an empty list isn't known to be empty yet.
+    loading_list: bool,
     list_generation: u64,
     selected: Option<String>,
     open_thread: Option<Value>,
@@ -77,6 +84,7 @@ pub struct MailWindow {
     /// Set by a scripted demo to show an appearance without changing the saved preference.
     appearance_override: Option<String>,
     _appearance: Subscription,
+    _search: Subscription,
     _tasks: Vec<Task<()>>,
 }
 
@@ -128,6 +136,12 @@ impl MailWindow {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
+        let search = cx.new(|cx| SearchField::new(theme, cx));
+        let search_events =
+            cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
+                SearchEvent::Submit(text) => this.submit_search(text, cx),
+                SearchEvent::Cancel => window.focus(&this.focus, cx),
+            });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
@@ -136,10 +150,13 @@ impl MailWindow {
             status: Status::Starting,
             bootstrap: None,
             mailbox: Mailbox::Inbox,
+            query: None,
+            search,
             threads: Vec::new(),
             next_cursor: None,
             total_count: 0,
             loading_more: false,
+            loading_list: false,
             list_generation: 0,
             selected: None,
             open_thread: None,
@@ -153,6 +170,7 @@ impl MailWindow {
             window_appearance: window.appearance(),
             appearance_override: None,
             _appearance: appearance,
+            _search: search_events,
             _tasks: tasks,
         }
     }
@@ -194,6 +212,8 @@ impl MailWindow {
             reader.set_dark_mode(theme.dark);
         }
         self.theme = theme;
+        self.search
+            .update(cx, |search, cx| search.set_theme(theme, cx));
         cx.notify();
     }
 
@@ -225,8 +245,25 @@ impl MailWindow {
                     cx.background_executor().timer(duration).await;
                     continue;
                 }
+                // One key per frame, so a field that a key focuses can take the next one.
+                if let Step::Keys(keys) = step {
+                    for key in keys {
+                        // From the window, not inside `this.update`: the key's handler updates
+                        // this view itself.
+                        let pressed = cx.update(|window, cx| {
+                            window.dispatch_keystroke(key, cx);
+                        });
+                        if pressed.is_err() {
+                            return;
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(120))
+                            .await;
+                    }
+                    continue;
+                }
                 let ran = this.update_in(cx, |this, window, cx| match step {
-                    Step::Wait(_) => {}
+                    Step::Wait(_) | Step::Keys(_) => {}
                     Step::Open(index) => this.select_index(index, cx),
                     Step::Next => this.select_next(&SelectNext, window, cx),
                     Step::Previous => this.select_previous(&SelectPrevious, window, cx),
@@ -236,6 +273,11 @@ impl MailWindow {
                     Step::Read => this.toggle_read(&ToggleRead, window, cx),
                     Step::Undo => this.undo(&Undo, window, cx),
                     Step::Mailbox(mailbox) => this.open_mailbox(mailbox, cx),
+                    Step::Search(text) => this.search.update(cx, |search, cx| {
+                        search.focus_all(window, cx);
+                        search.set_text(&text, window, cx);
+                        search.submit(&crate::search::Submit, window, cx);
+                    }),
                     Step::Appearance(appearance) => {
                         this.appearance_override = Some(appearance);
                         this.apply_theme(window, cx);
@@ -370,8 +412,20 @@ impl MailWindow {
         .detach();
     }
 
+    /// The view the list shows: the mailbox, or `search` while a search is open.
+    fn view(&self) -> &'static str {
+        if self.query.is_some() {
+            "search"
+        } else {
+            self.mailbox.view()
+        }
+    }
+
     fn list_params(&self, cursor: Option<&str>) -> Value {
-        let mut params = json!({ "view": self.mailbox.view(), "pageSize": PAGE_SIZE });
+        let mut params = json!({ "view": self.view(), "pageSize": PAGE_SIZE });
+        if let Some(query) = &self.query {
+            params["query"] = json!(query);
+        }
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
         }
@@ -381,7 +435,14 @@ impl MailWindow {
     /// Loads the open mailbox again from the top, as many rows as are shown now, so a background
     /// reload doesn't shrink a scrolled list. Closes the open conversation if it left the list.
     fn reload_threads(&mut self, cx: &mut Context<Self>) {
+        self.load_threads(false, cx);
+    }
+
+    /// `search` asks the mail provider for the first page, as submitting a search does in the
+    /// Electron app. Later pages and reloads read the results the service keeps.
+    fn load_threads(&mut self, search: bool, cx: &mut Context<Self>) {
         self.list_generation += 1;
+        self.loading_list = true;
         let generation = self.list_generation;
         let wanted = self.threads.len().max(PAGE_SIZE as usize);
         let first = self.list_params(None);
@@ -390,12 +451,14 @@ impl MailWindow {
             let mut params = first;
             let mut threads: Vec<ThreadSummary> = Vec::new();
             let mut known = std::collections::HashSet::new();
+            let mut channel = if search {
+                "fluxmail:mail:search"
+            } else {
+                "fluxmail:mail:list"
+            };
             let result = loop {
                 params["pageSize"] = json!((wanted - threads.len()).clamp(1, MAX_PAGE_SIZE));
-                let page = match bridge
-                    .request::<ThreadPage>("fluxmail:mail:list", params.clone())
-                    .await
-                {
+                let page = match bridge.request::<ThreadPage>(channel, params.clone()).await {
                     Ok(page) => page,
                     Err(error) => break Err(error),
                 };
@@ -404,6 +467,7 @@ impl MailWindow {
                         .into_iter()
                         .filter(|thread| known.insert(thread.id.clone())),
                 );
+                channel = "fluxmail:mail:list";
                 match page.next_cursor {
                     Some(cursor) if threads.len() < wanted => params["cursor"] = json!(cursor),
                     next_cursor => break Ok((next_cursor, page.total_count)),
@@ -413,6 +477,7 @@ impl MailWindow {
                 if generation != this.list_generation {
                     return;
                 }
+                this.loading_list = false;
                 match result {
                     Ok((next_cursor, total_count)) => {
                         this.threads = threads;
@@ -471,15 +536,37 @@ impl MailWindow {
     }
 
     fn open_mailbox(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
-        if self.mailbox == mailbox {
+        if self.mailbox == mailbox && self.query.is_none() {
             return;
         }
         self.mailbox = mailbox;
+        self.query = None;
+        self.search.update(cx, |search, cx| search.clear(cx));
+        self.show_new_list(false, cx);
+    }
+
+    /// Runs the search in the field, or goes back to the mailbox when the field is empty.
+    fn submit_search(&mut self, text: &str, cx: &mut Context<Self>) {
+        let query = Some(text.trim()).filter(|query| !query.is_empty());
+        if query.map(str::to_string) == self.query {
+            return;
+        }
+        self.query = query.map(str::to_string);
+        self.show_new_list(self.query.is_some(), cx);
+    }
+
+    fn show_new_list(&mut self, search: bool, cx: &mut Context<Self>) {
         self.threads.clear();
         self.next_cursor = None;
+        self.total_count = 0;
         self.close_thread(cx);
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.reload_threads(cx);
+        self.load_threads(search, cx);
+    }
+
+    fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.focus_all(window, cx));
     }
 
     fn selected_index(&self) -> Option<usize> {
@@ -591,20 +678,37 @@ impl MailWindow {
         self.modify(vec![target], action, true, Some(done), cx);
     }
 
+    /// Archives from the inbox, which removes the row, or from search results, where the
+    /// conversation still matches and stays, as in the Electron app.
     fn archive(&mut self, _: &Archive, _: &mut Window, cx: &mut Context<Self>) {
-        if self.mailbox != Mailbox::Inbox {
-            return;
+        let action = json!({ "type": "archive" });
+        if self.query.is_some() {
+            if let Some((_, target)) = self.selected_target() {
+                self.modify(
+                    vec![target],
+                    action,
+                    true,
+                    Some("Conversation archived"),
+                    cx,
+                );
+            }
+        } else if self.mailbox == Mailbox::Inbox {
+            self.remove_selected(action, "Conversation archived", cx);
         }
-        self.remove_selected(json!({ "type": "archive" }), "Conversation archived", cx);
     }
 
     /// Deletes the way the Electron app does in each mailbox: drafts and scheduled messages are
     /// discarded, which also cancels the scheduled send, and other conversations go to Trash.
     fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
-        let (action, done) = match self.mailbox {
-            Mailbox::Trash => return,
-            Mailbox::Drafts => (json!({ "type": "discardDraft" }), "Draft discarded"),
-            Mailbox::Scheduled => (
+        let mailbox = if self.query.is_some() {
+            None
+        } else {
+            Some(self.mailbox)
+        };
+        let (action, done) = match mailbox {
+            Some(Mailbox::Trash) => return,
+            Some(Mailbox::Drafts) => (json!({ "type": "discardDraft" }), "Draft discarded"),
+            Some(Mailbox::Scheduled) => (
                 json!({ "type": "discardDraft" }),
                 "Scheduled message canceled",
             ),
@@ -777,7 +881,7 @@ impl MailWindow {
             }))
             .child(div().px(px(8.)).flex().flex_col().gap(px(2.)).children(
                 Mailbox::ALL.into_iter().map(|mailbox| {
-                    let selected = mailbox == self.mailbox;
+                    let selected = self.query.is_none() && mailbox == self.mailbox;
                     div()
                         .id(mailbox.view())
                         .h(px(37.))
@@ -992,7 +1096,10 @@ impl MailWindow {
                     .id("list-titlebar")
                     .h(px(TITLEBAR_HEIGHT))
                     .flex_none()
-                    .window_control_area(WindowControlArea::Drag),
+                    .px(px(12.))
+                    .pt(px(8.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(self.search.clone()),
             )
             .child(
                 div()
@@ -1008,7 +1115,11 @@ impl MailWindow {
                             .text_size(px(20.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.ink)
-                            .child(self.mailbox.title()),
+                            .child(if self.query.is_some() {
+                                "Search"
+                            } else {
+                                self.mailbox.title()
+                            }),
                     )
                     .child(icon_button(
                         "refresh",
@@ -1028,11 +1139,21 @@ impl MailWindow {
                     .justify_center()
                     .text_size(px(13.))
                     .text_color(theme.muted)
-                    .child(if matches!(self.status, Status::Starting) || self.syncing {
-                        "Loading…"
-                    } else {
-                        "No conversations"
-                    })
+                    .child(
+                        if matches!(self.status, Status::Starting) || self.loading_list {
+                            if self.query.is_some() {
+                                "Searching…"
+                            } else {
+                                "Loading…"
+                            }
+                        } else if self.syncing && self.query.is_none() {
+                            "Loading…"
+                        } else if self.query.is_some() {
+                            "No matches"
+                        } else {
+                            "No conversations"
+                        },
+                    )
                     .into_any_element()
             } else {
                 uniform_list(
@@ -1280,6 +1401,7 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::toggle_read))
             .on_action(cx.listener(Self::refresh))
             .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::focus_search))
             .size_full()
             .relative()
             .flex()

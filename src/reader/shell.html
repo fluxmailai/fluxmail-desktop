@@ -13,6 +13,8 @@
         --ink: #232323;
         --muted: #777777;
         --hairline: #ececec;
+        --accent-deep: #24469f;
+        --accent-faint: #f0f3fc;
         font:
           14px/1.5 -apple-system,
           BlinkMacSystemFont,
@@ -51,8 +53,8 @@
         border-radius: 50%;
         display: grid;
         place-items: center;
-        background: #e7edff;
-        color: #315ece;
+        background: var(--accent-faint);
+        color: var(--accent-deep);
         font-weight: 600;
         text-transform: uppercase;
       }
@@ -84,8 +86,8 @@
         padding: 8px 12px;
         border: 0;
         border-radius: 7px;
-        background: #f0f3fc;
-        color: #315ece;
+        background: var(--accent-faint);
+        color: var(--accent-deep);
         font: inherit;
         font-weight: 500;
         text-align: left;

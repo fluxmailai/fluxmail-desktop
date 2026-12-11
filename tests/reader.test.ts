@@ -174,3 +174,14 @@ describe("reader scrolling", () => {
     expect(window.scrollTo).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("reader theme", () => {
+  it("gives the avatar and the image button dark colors in dark mode", async () => {
+    const reader = await loadReader();
+    const accent = () => document.documentElement.style.getPropertyValue("--accent-faint");
+    reader.render(payload({ darkMode: true }));
+    expect(accent()).toBe("#2b3246");
+    reader.setDarkMode(false);
+    expect(accent()).toBe("#f0f3fc");
+  });
+});

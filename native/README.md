@@ -1,6 +1,6 @@
 # Fluxmail native shell (GPUI)
 
-This crate is an early macOS shell for Fluxmail built with [GPUI](https://github.com/zed-industries/gpui). The Electron app in `src/` is still the app we ship. The shell covers reading and triaging mail. It can't compose, search or set up accounts yet.
+This crate is an early macOS shell for Fluxmail built with [GPUI](https://github.com/zed-industries/gpui). The Electron app in `src/` is still the app we ship. The shell covers reading, searching and triaging mail. It can't compose or set up accounts yet.
 
 ## How it fits together
 
@@ -12,13 +12,14 @@ The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, 
 
 - The window, the mailbox sidebar with unread, draft and scheduled counts, and the account name
 - A virtualized conversation list that loads more pages as you scroll
+- Search from the field above the list. Enter runs the search, an empty search goes back to the mailbox, and opening a mailbox leaves search. Archive keeps a result in the list, as in the Electron app.
 - The reading pane, with attachment names and remote images that load through the image relay when that setting is on, as in the Electron app
 - Mark read on open, archive, trash, star, mark unread, and undo from a toast
 - Refresh, a 60 second background sync, and reloads when the cache changes
 - Light and dark appearance, following the system or the saved preference
-- Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `cmd-r` and `cmd-q`
+- Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r` and `cmd-q`. The single-key shortcuts are off while the search field has focus, and Escape leaves it.
 
-Search, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH`.
+Search suggestions for filters like `from:`, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH`.
 
 ## Run it
 
@@ -46,6 +47,6 @@ Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's prof
 pnpm native:capture native/demos/inbox.txt .context/verification/gpui/inbox.mp4
 ```
 
-A demo file lists steps, one per line, that a debug build runs once the inbox loads: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`, `undo`, `mailbox <name>`, `appearance <light|dark|system>` and `quit`. See `native/src/demo.rs`. Every capture uses fake mail and a new profile, and it fails if the demo hasn't quit after 180 seconds (`FLUXMAIL_CAPTURE_LIMIT`).
+A demo file lists steps, one per line, that a debug build runs once the inbox loads: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`, `undo`, `mailbox <name>`, `search <text>`, `keys <keystrokes>`, `appearance <light|dark|system>` and `quit`. `keys` presses each key through the keymap, as typing does, for example `keys / r e c e i p t enter`. See `native/src/demo.rs`. `FLUXMAIL_CAPTURE_PREFERENCES` names a `desktop-preferences.json` to start with, such as one with `"appearance":"dark"`. Every capture uses fake mail and a new profile, and it fails if the demo hasn't quit after 180 seconds (`FLUXMAIL_CAPTURE_LIMIT`).
 
 The helper uses `CGVirtualDisplay`, a private macOS API. It is only for recordings and is never part of a build of the app.

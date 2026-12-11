@@ -50,8 +50,22 @@ declare global {
 }
 
 const PALETTE = {
-  light: { background: "#ffffff", ink: "#232323", muted: "#777777", hairline: "#ececec" },
-  dark: { background: "#28292c", ink: "#eeeeee", muted: "#a0a0a0", hairline: "#3a3b3e" },
+  light: {
+    background: "#ffffff",
+    ink: "#232323",
+    muted: "#777777",
+    hairline: "#ececec",
+    accentDeep: "#24469f",
+    accentFaint: "#f0f3fc",
+  },
+  dark: {
+    background: "#28292c",
+    ink: "#eeeeee",
+    muted: "#a0a0a0",
+    hairline: "#3a3b3e",
+    accentDeep: "#aec0f5",
+    accentFaint: "#2b3246",
+  },
 };
 
 let current: RenderPayload | undefined;
@@ -100,6 +114,8 @@ function applyTheme(dark: boolean): void {
   root.setProperty("--ink", palette.ink);
   root.setProperty("--muted", palette.muted);
   root.setProperty("--hairline", palette.hairline);
+  root.setProperty("--accent-deep", palette.accentDeep);
+  root.setProperty("--accent-faint", palette.accentFaint);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
 }
 

@@ -6,6 +6,7 @@ mod bridge;
 mod demo;
 mod model;
 mod reader;
+mod search;
 mod theme;
 
 use std::{
@@ -23,8 +24,8 @@ use gpui::{
 
 use crate::{
     app::{
-        Archive, MailWindow, Refresh, SelectNext, SelectPrevious, ToggleRead, ToggleStar, Trash,
-        Undo,
+        Archive, FocusSearch, MailWindow, Refresh, SelectNext, SelectPrevious, ToggleRead,
+        ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
 };
@@ -140,20 +141,25 @@ fn main() -> Result<()> {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
+            // Shortcuts that would type into the search field are off while it has focus.
+            let list = Some("MailWindow && !SearchInput");
             cx.bind_keys([
-                KeyBinding::new("j", SelectNext, Some("MailWindow")),
-                KeyBinding::new("down", SelectNext, Some("MailWindow")),
-                KeyBinding::new("k", SelectPrevious, Some("MailWindow")),
-                KeyBinding::new("up", SelectPrevious, Some("MailWindow")),
-                KeyBinding::new("e", Archive, Some("MailWindow")),
-                KeyBinding::new("#", Trash, Some("MailWindow")),
-                KeyBinding::new("s", ToggleStar, Some("MailWindow")),
-                KeyBinding::new("shift-u", ToggleRead, Some("MailWindow")),
-                KeyBinding::new("z", Undo, Some("MailWindow")),
-                KeyBinding::new("cmd-z", Undo, Some("MailWindow")),
+                KeyBinding::new("j", SelectNext, list),
+                KeyBinding::new("down", SelectNext, list),
+                KeyBinding::new("k", SelectPrevious, list),
+                KeyBinding::new("up", SelectPrevious, list),
+                KeyBinding::new("e", Archive, list),
+                KeyBinding::new("#", Trash, list),
+                KeyBinding::new("s", ToggleStar, list),
+                KeyBinding::new("shift-u", ToggleRead, list),
+                KeyBinding::new("z", Undo, list),
+                KeyBinding::new("cmd-z", Undo, list),
+                KeyBinding::new("/", FocusSearch, list),
+                KeyBinding::new("cmd-k", FocusSearch, Some("MailWindow")),
                 KeyBinding::new("cmd-r", Refresh, Some("MailWindow")),
                 KeyBinding::new("cmd-q", Quit, None),
             ]);
+            search::bind_keys(cx);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_menus([Menu::new("Fluxmail").items([MenuItem::action("Quit Fluxmail", Quit)])]);
 
