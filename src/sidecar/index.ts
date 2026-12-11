@@ -158,6 +158,7 @@ async function createServices(): Promise<void> {
     dataDir: process.env.FLUXMAIL_DATA_DIR!,
     packaged,
     appVersion,
+    shell: "gpui",
   });
   prepareFluxmailConfiguration(
     fluxmail,

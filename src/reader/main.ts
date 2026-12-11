@@ -36,7 +36,64 @@ type ShellMessage =
   | { type: "open"; url: string }
   | { type: "proxy"; requestId: number; urls: string[] }
   | { type: "ready"; threadId: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
+  | ShellKey;
+
+/** A key press for the shell's shortcuts. `code` names the physical key, as in `KeyboardEvent`. */
+export interface ShellKey {
+  type: "key";
+  key: string;
+  code: string;
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+/** Keys a message keeps for itself: scrolling, moving between links, and selecting or copying. */
+const MESSAGE_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+  "Tab",
+  "Shift",
+  "Meta",
+  "Control",
+  "Alt",
+  "CapsLock",
+]);
+
+/**
+ * The key to hand to the shell, as the Electron reader forwards keys out of the email frame. Once
+ * the reading pane has keyboard input, the shell sees no keys but these.
+ */
+export function forwardedKey(event: KeyboardEvent): ShellKey | undefined {
+  if (event.isComposing || MESSAGE_KEYS.has(event.key)) return undefined;
+  const command = event.metaKey || event.ctrlKey;
+  if (command && ["a", "c"].includes(event.key.toLowerCase())) return undefined;
+  return {
+    type: "key",
+    key: event.key,
+    code: event.code,
+    meta: event.metaKey,
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    shift: event.shiftKey,
+  };
+}
+
+function forwardKey(event: KeyboardEvent): void {
+  const key = forwardedKey(event);
+  if (!key) return;
+  event.preventDefault();
+  post(key);
+}
 
 declare global {
   interface Window {
@@ -249,9 +306,11 @@ function attachFrame(frame: HTMLIFrameElement): void {
     if (href) post({ type: "open", url: href });
   };
   frameDocument.addEventListener("click", openLink);
+  frameDocument.addEventListener("keydown", forwardKey);
   cleanups.push(() => {
     observer.disconnect();
     frameDocument.removeEventListener("click", openLink);
+    frameDocument.removeEventListener("keydown", forwardKey);
   });
 }
 
@@ -276,6 +335,9 @@ function render(payload: RenderPayload): void {
 window.addEventListener("error", (event) =>
   post({ type: "error", message: String(event.message) }),
 );
+
+// Keys pressed outside a message, such as on its header, go to the shell too.
+document.addEventListener("keydown", forwardKey);
 
 window.fluxmailReader = {
   render(payload) {

@@ -185,3 +185,41 @@ describe("reader theme", () => {
     expect(accent()).toBe("#f0f3fc");
   });
 });
+
+describe("reader keyboard", () => {
+  it("passes shortcut keys to the shell and keeps scrolling and copying in the message", async () => {
+    await loadReader();
+    const { forwardedKey } = await import("../src/reader/main");
+    const key = (init: KeyboardEventInit) => forwardedKey(new KeyboardEvent("keydown", init));
+    expect(key({ key: "j", code: "KeyJ" })).toEqual({
+      type: "key",
+      key: "j",
+      code: "KeyJ",
+      meta: false,
+      ctrl: false,
+      alt: false,
+      shift: false,
+    });
+    expect(key({ key: "#", code: "Digit3", shiftKey: true })).toMatchObject({ shift: true });
+    expect(key({ key: "k", code: "KeyK", metaKey: true })).toMatchObject({ meta: true });
+    for (const kept of [
+      { key: "ArrowDown" },
+      { key: " " },
+      { key: "PageDown" },
+      { key: "Shift", shiftKey: true },
+      { key: "c", metaKey: true },
+      { key: "a", metaKey: true },
+      { key: "j", isComposing: true },
+    ]) {
+      expect(key(kept)).toBeUndefined();
+    }
+  });
+
+  it("posts a forwarded key and keeps the page from handling it", async () => {
+    await loadReader();
+    const event = new KeyboardEvent("keydown", { key: "e", code: "KeyE", cancelable: true });
+    document.dispatchEvent(event);
+    expect(posted).toContainEqual(expect.objectContaining({ type: "key", key: "e" }));
+    expect(event.defaultPrevented).toBe(true);
+  });
+});

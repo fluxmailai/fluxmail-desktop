@@ -6,7 +6,7 @@ This crate is an early macOS shell for Fluxmail built with [GPUI](https://github
 
 The Rust binary draws the window, the sidebar and the conversation list with GPUI. Mail comes from a Node process, the sidecar in `src/sidecar/`, which runs the same main-process code as the Electron app: the mail runtime, the SQLite cache, preferences and analytics. The two talk over newline-delimited JSON on the sidecar's stdin and stdout. Each request names an IPC channel from `src/shared/`, and the sidecar answers with its result or an `AppError`. It also pushes app events such as `cache-changed` and `new-mail`.
 
-The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, which renders each message through `buildEmailDocument`, so the shell sanitizes HTML, blocks remote images and applies dark mode the same way as the Electron renderer. Each message body is a sandboxed iframe with scripts disabled. The web view can only navigate to `about:` pages, and links open in the default browser through the sidecar's `systemOpenExternal` handler.
+The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, which renders each message through `buildEmailDocument`, so the shell sanitizes HTML, blocks remote images and applies dark mode the same way as the Electron renderer. Each message body is a sandboxed iframe with scripts disabled. The web view can only navigate to `about:` pages, and links open in the default browser through the sidecar's `systemOpenExternal` handler. If WebKit's content process crashes, the pane reloads and shows the open conversation again.
 
 ## What works
 
@@ -17,7 +17,7 @@ The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, 
 - Mark read on open, archive, trash, star, mark unread, and undo from a toast
 - Refresh, a 60 second background sync, and reloads when the cache changes
 - Light and dark appearance, following the system or the saved preference
-- Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r` and `cmd-q`. The single-key shortcuts are off while the search field has focus, and Escape leaves it.
+- Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r` and `cmd-q`. The single-key shortcuts are off while the search field has focus, and Escape leaves it. They also work after you click into a message: the reading pane passes them to the window, but keeps arrow keys, Space and Page Up/Down for scrolling, and `cmd-a` and `cmd-c` for selecting and copying text.
 
 Search suggestions for filters like `from:`, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH`.
 
@@ -35,7 +35,7 @@ This builds the sidecar and the reader with Vite, compiles the crate and wraps t
 profile="$(mktemp -d)" && FLUXMAIL_DESKTOP_FAKE_MAIL=1 FLUXMAIL_DESKTOP_TEST_DATA_DIR="$profile" FLUXMAIL_DATA_DIR="$profile/.fluxmail" native/target/debug/fluxmail
 ```
 
-Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's profile in `~/Library/Application Support/Fluxmail`, and without `FLUXMAIL_DATA_DIR` it uses `~/.fluxmail`. The shell and the Electron app each refuse to start while the other has the profile open. Release builds ignore `FLUXMAIL_DESKTOP_FAKE_MAIL` and `FLUXMAIL_DESKTOP_TEST_DATA_DIR`, as the packaged Electron app does.
+Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's profile in `~/Library/Application Support/Fluxmail`, and without `FLUXMAIL_DATA_DIR` it uses `~/.fluxmail`. The shell and the Electron app each refuse to start while the other has the profile open, and the packaged Electron app says why in a dialog. The mail service holds the shell's lock too, so a shell that crashes can't let Electron in while the service is still writing. Release builds ignore `FLUXMAIL_DESKTOP_FAKE_MAIL` and `FLUXMAIL_DESKTOP_TEST_DATA_DIR`, as the packaged Electron app does.
 
 `FLUXMAIL_NODE` picks the Node binary and `FLUXMAIL_NATIVE_ROOT` picks the checkout that holds `.vite/sidecar/sidecar.cjs`. Run `pnpm native:icons` after changing the icon list in `scripts/native-icons.mjs`.
 
@@ -47,6 +47,6 @@ Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's prof
 pnpm native:capture native/demos/inbox.txt .context/verification/gpui/inbox.mp4
 ```
 
-A demo file lists steps, one per line, that a debug build runs once the inbox loads: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`, `undo`, `mailbox <name>`, `search <text>`, `keys <keystrokes>`, `appearance <light|dark|system>` and `quit`. `keys` presses each key through the keymap, as typing does, for example `keys / r e c e i p t enter`. See `native/src/demo.rs`. `FLUXMAIL_CAPTURE_PREFERENCES` names a `desktop-preferences.json` to start with, such as one with `"appearance":"dark"`. Every capture uses fake mail and a new profile, and it fails if the demo hasn't quit after 180 seconds (`FLUXMAIL_CAPTURE_LIMIT`).
+A demo file lists steps, one per line, that a debug build runs once the inbox loads: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`, `undo`, `mailbox <name>`, `search <text>`, `keys <keystrokes>`, `focus-reader`, `press <letters>`, `kill-reader`, `appearance <light|dark|system>` and `quit`. `keys` presses each key through the keymap, as typing does, for example `keys / r e c e i p t enter`. `focus-reader` gives the reading pane keyboard input, as clicking in a message does, and `press` then sends AppKit key events through it. `kill-reader` ends WebKit's content process to check that the pane reloads (`native/demos/reader.txt`). See `native/src/demo.rs`. `FLUXMAIL_CAPTURE_PREFERENCES` names a `desktop-preferences.json` to start with, such as one with `"appearance":"dark"`. Every capture uses fake mail and a new profile, and it fails if the demo hasn't quit after 180 seconds (`FLUXMAIL_CAPTURE_LIMIT`).
 
 The helper uses `CGVirtualDisplay`, a private macOS API. It is only for recordings and is never part of a build of the app.

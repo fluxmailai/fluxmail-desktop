@@ -37,11 +37,15 @@ actions!(
 );
 
 const PAGE_SIZE: u32 = 100;
+/// `MAX_IMAGE_RELAY_URLS_PER_REQUEST` in `src/shared/contracts.ts`.
+const MAX_RELAY_URLS: usize = 200;
 /// The largest page `threadListInputSchema` accepts.
 const MAX_PAGE_SIZE: usize = 200;
 const ROW_HEIGHT: f32 = 88.;
 const TITLEBAR_HEIGHT: f32 = 46.;
 const TOAST_DURATION: Duration = Duration::from_secs(6);
+/// How long the previous conversation stays up while the next one loads.
+const LOADING_DELAY: Duration = Duration::from_millis(150);
 
 enum Status {
     Starting,
@@ -119,12 +123,24 @@ impl MailWindow {
             }
         })];
         if let Some(mut messages) = reader_messages {
-            tasks.push(cx.spawn(async move |this, cx| {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
                 while let Some(message) = messages.next().await {
-                    if this
-                        .update(cx, |this, cx| this.handle_reader_message(message, cx))
-                        .is_err()
-                    {
+                    let handled = match message {
+                        // Dispatched from the window, not inside `this.update`, because the
+                        // shortcut's handler updates this view.
+                        ReaderMessage::Key(key) => match key.keystroke() {
+                            Some(keystroke) => cx
+                                .update(|window, cx| {
+                                    window.dispatch_keystroke(keystroke, cx);
+                                })
+                                .is_ok(),
+                            None => true,
+                        },
+                        message => this
+                            .update(cx, |this, cx| this.handle_reader_message(message, cx))
+                            .is_ok(),
+                    };
+                    if !handled {
                         break;
                     }
                 }
@@ -245,6 +261,26 @@ impl MailWindow {
                     cx.background_executor().timer(duration).await;
                     continue;
                 }
+                if let Step::Press(letters) = &step {
+                    let Ok(Some(window)) = this.update(cx, |this, _| {
+                        let reader = this.reader.as_ref()?;
+                        reader.log_first_responder();
+                        reader.ns_window()
+                    }) else {
+                        return;
+                    };
+                    // Sent outside `this.update`, since GPUI handles the events on this view.
+                    for letter in letters.chars() {
+                        // SAFETY: `window` is the live window this view is in, on the main thread.
+                        if !unsafe { crate::native_events::press(&window, letter) } {
+                            log::warn!("the demo can't press {letter:?}");
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(120))
+                            .await;
+                    }
+                    continue;
+                }
                 // One key per frame, so a field that a key focuses can take the next one.
                 if let Step::Keys(keys) = step {
                     for key in keys {
@@ -263,7 +299,18 @@ impl MailWindow {
                     continue;
                 }
                 let ran = this.update_in(cx, |this, window, cx| match step {
-                    Step::Wait(_) | Step::Keys(_) => {}
+                    Step::Wait(_) | Step::Keys(_) | Step::Press(_) => {}
+                    Step::KillReader => {
+                        if let Some(reader) = &this.reader {
+                            reader.kill_content_process();
+                        }
+                    }
+                    Step::FocusReader => {
+                        if let Some(reader) = &this.reader {
+                            let focus = reader.view.focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
+                    }
                     Step::Open(index) => this.select_index(index, cx),
                     Step::Next => this.select_next(&SelectNext, window, cx),
                     Step::Previous => this.select_previous(&SelectPrevious, window, cx),
@@ -339,12 +386,33 @@ impl MailWindow {
             }
             ReaderMessage::Ready => log::info!("the reader showed a conversation"),
             ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
+            ReaderMessage::Key(_) => {}
+            ReaderMessage::Ended => {
+                let options = self.reader_options();
+                if let Some(reader) = &mut self.reader {
+                    reader.content_process_ended();
+                    // Queued until the reloaded page posts `Loaded`.
+                    if let Some(thread) = &self.open_thread {
+                        reader.show(thread, options);
+                    }
+                }
+            }
             ReaderMessage::Proxy { request_id, urls } => {
-                let request = self
-                    .bridge
-                    .request::<Value>("fluxmail:images:proxy", json!(urls));
+                // The service signs at most MAX_RELAY_URLS per request, as the Electron app
+                // splits them in `EmailHtml.tsx`.
+                let requests = urls
+                    .chunks(MAX_RELAY_URLS)
+                    .map(|chunk| {
+                        self.bridge.request::<serde_json::Map<String, Value>>(
+                            "fluxmail:images:proxy",
+                            json!(chunk),
+                        )
+                    })
+                    .collect::<Vec<_>>();
                 cx.spawn(async move |this, cx| {
-                    let result = request.await;
+                    let result = futures::future::try_join_all(requests)
+                        .await
+                        .map(|maps| Value::Object(maps.into_iter().flatten().collect()));
                     this.update(cx, |this, cx| {
                         let relay_urls = match &result {
                             Ok(relay_urls) => Some(relay_urls),
@@ -600,6 +668,22 @@ impl MailWindow {
         let request = self
             .bridge
             .request::<Value>("fluxmail:mail:thread", json!(target));
+        // A conversation from the cache opens at once. One that takes longer replaces the previous
+        // conversation with "Loading…", so the pane never shows one conversation under another's
+        // highlight for long.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LOADING_DELAY).await;
+            this.update(cx, |this, cx| {
+                if generation == this.thread_generation
+                    && this.open_thread_id() != this.selected.as_deref()
+                {
+                    this.open_thread = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| {
@@ -623,7 +707,10 @@ impl MailWindow {
                             );
                         }
                     }
-                    Err(error) => this.show_toast(error.to_string(), None, cx),
+                    Err(error) => {
+                        this.close_thread(cx);
+                        this.show_toast(error.to_string(), None, cx);
+                    }
                 }
                 cx.notify();
             })
@@ -648,8 +735,18 @@ impl MailWindow {
         self.select_index(previous, cx);
     }
 
+    /// The conversation the pane shows, if it has finished loading.
+    fn open_thread_id(&self) -> Option<&str> {
+        self.open_thread.as_ref()?.get("id")?.as_str()
+    }
+
+    /// The highlighted conversation, once the pane shows it. While another one is still loading,
+    /// actions wait, so a key never acts on a conversation other than the one on screen.
     fn selected_target(&self) -> Option<(usize, ThreadTarget)> {
         let index = self.selected_index()?;
+        if self.open_thread_id() != Some(self.threads[index].id.as_str()) {
+            return None;
+        }
         let thread = &self.threads[index];
         Some((
             index,
@@ -1202,28 +1299,36 @@ impl MailWindow {
                     .window_control_area(WindowControlArea::Drag)
                     .when(open.is_some(), |toolbar| {
                         toolbar
-                            .when(self.mailbox == Mailbox::Inbox, |toolbar| {
-                                toolbar.child(icon_button(
-                                    "archive",
-                                    "icons/archive.svg",
-                                    theme.ink_soft,
-                                    theme,
-                                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.archive(&Archive, window, cx)
-                                    }),
-                                ))
-                            })
-                            .when(self.mailbox != Mailbox::Trash, |toolbar| {
-                                toolbar.child(icon_button(
-                                    "trash",
-                                    "icons/trash.svg",
-                                    theme.ink_soft,
-                                    theme,
-                                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.trash(&Trash, window, cx)
-                                    }),
-                                ))
-                            })
+                            // The same rules as `archive` and `trash`: search results can be
+                            // archived and trashed from any mailbox.
+                            .when(
+                                self.query.is_some() || self.mailbox == Mailbox::Inbox,
+                                |toolbar| {
+                                    toolbar.child(icon_button(
+                                        "archive",
+                                        "icons/archive.svg",
+                                        theme.ink_soft,
+                                        theme,
+                                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                                            this.archive(&Archive, window, cx)
+                                        }),
+                                    ))
+                                },
+                            )
+                            .when(
+                                self.query.is_some() || self.mailbox != Mailbox::Trash,
+                                |toolbar| {
+                                    toolbar.child(icon_button(
+                                        "trash",
+                                        "icons/trash.svg",
+                                        theme.ink_soft,
+                                        theme,
+                                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                                            this.trash(&Trash, window, cx)
+                                        }),
+                                    ))
+                                },
+                            )
                             .child(icon_button(
                                 "mark-unread",
                                 "icons/mail-open.svg",

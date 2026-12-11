@@ -5,6 +5,7 @@ mod app;
 mod bridge;
 mod demo;
 mod model;
+mod native_events;
 mod reader;
 mod search;
 mod theme;
@@ -14,6 +15,7 @@ use std::{
     fs::{self, File},
     os::fd::AsRawFd as _,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -76,8 +78,9 @@ fn user_data_dir() -> Result<PathBuf> {
     Ok(Path::new(&home).join("Library/Application Support/Fluxmail"))
 }
 
-/// Holds the profile for this process, so two copies of Fluxmail never write the same cache.
-/// The lock lasts as long as the returned file stays open.
+/// Holds the profile, so two copies of Fluxmail never write the same cache. The lock lasts while
+/// the returned file stays open here or in the mail service, which inherits it: the service
+/// writes the cache, and can still be finishing after this process has ended.
 fn lock_profile(directory: &Path) -> Result<File> {
     fs::create_dir_all(directory)?;
     // Take this lock before checking Electron's: Electron checks this one after taking its own
@@ -90,6 +93,14 @@ fn lock_profile(directory: &Path) -> Result<File> {
             "Another copy of Fluxmail is using the profile in {}.",
             directory.display()
         );
+    }
+    // SAFETY: `file` is open. Clearing close-on-exec lets the mail service inherit the lock.
+    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) };
+    // When both apps start at once, Electron may already hold its lock and be about to quit on
+    // seeing this one, so give it a moment rather than leave neither running.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while electron_is_running(directory) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
     }
     if electron_is_running(directory) {
         bail!(
@@ -189,4 +200,77 @@ fn main() -> Result<()> {
             cx.activate(true);
         });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{os::unix::fs::symlink, process::Command};
+
+    use super::*;
+
+    fn profile(name: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!(
+            "fluxmail-native-lock-{name}-{}",
+            std::process::id()
+        ));
+        fs::remove_dir_all(&directory).ok();
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    }
+
+    /// Whether `src/main/native-shell-lock.ts` would see the profile as held.
+    fn electron_sees_lock(directory: &Path) -> bool {
+        let status = Command::new("/usr/bin/lockf")
+            .args(["-k", "-s", "-t", "0"])
+            .arg(directory.join("fluxmail-native.lock"))
+            .arg("/usr/bin/true")
+            .status()
+            .unwrap();
+        status.code() == Some(75)
+    }
+
+    #[test]
+    fn a_child_process_keeps_the_profile_locked() {
+        let directory = profile("child");
+        let lock = lock_profile(&directory).unwrap();
+        let mut child = Command::new("/bin/sleep").arg("2").spawn().unwrap();
+        drop(lock);
+        assert!(electron_sees_lock(&directory), "the child holds the lock");
+        child.wait().unwrap();
+        assert!(
+            !electron_sees_lock(&directory),
+            "the lock ends with the child"
+        );
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn waits_for_an_electron_app_that_is_quitting() {
+        let directory = profile("quitting");
+        let mut electron = Command::new("/bin/sleep").arg("0.5").spawn().unwrap();
+        symlink(
+            format!("host-{}", electron.id()),
+            directory.join("SingletonLock"),
+        )
+        .unwrap();
+        let reaper = std::thread::spawn(move || electron.wait());
+        assert!(lock_profile(&directory).is_ok());
+        reaper.join().unwrap().unwrap();
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn refuses_a_running_electron_app() {
+        let directory = profile("running");
+        let mut electron = Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        symlink(
+            format!("host-{}", electron.id()),
+            directory.join("SingletonLock"),
+        )
+        .unwrap();
+        assert!(lock_profile(&directory).is_err());
+        electron.kill().ok();
+        electron.wait().ok();
+        fs::remove_dir_all(&directory).ok();
+    }
 }

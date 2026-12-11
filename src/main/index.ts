@@ -163,7 +163,17 @@ const headless = process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1";
 if (headless) app.dock?.hide();
 
 // Take Electron's lock before checking the GPUI shell's, which checks in the opposite order.
-if (!app.requestSingleInstanceLock() || nativeShellHoldsProfile(app.getPath("userData"))) {
+const singleInstance = app.requestSingleInstanceLock();
+const nativeShellOpen = singleInstance && nativeShellHoldsProfile(app.getPath("userData"));
+if (!singleInstance || nativeShellOpen) {
+  // Another copy of this app shows its own window, but the GPUI shell can't be asked to, so say why
+  // nothing opened.
+  if (nativeShellOpen && !headless) {
+    dialog.showErrorBox(
+      "Fluxmail is already open",
+      "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
+    );
+  }
   if (!app.isPackaged) {
     console.error(
       `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,

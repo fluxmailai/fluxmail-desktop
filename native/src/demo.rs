@@ -5,8 +5,11 @@
 //! Steps: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`,
 //! `undo`, `mailbox <view>`, `search <text>` (types the text and presses Enter; no text leaves
 //! search), `keys <keystrokes>` (presses each, such as `keys cmd-k a enter`, through the keymap
-//! as typing does), `appearance <light|dark|system>` and `quit`. Blank lines and lines
-//! starting with `#` are skipped.
+//! as typing does), `focus-reader` (gives the reading pane's web view keyboard input, as a click
+//! in a message does), `press <letters>` (AppKit key events sent to the window, so they reach the
+//! web view when it has keyboard input), `kill-reader` (ends WebKit's content process, as a crash
+//! would), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#`
+//! are skipped.
 
 use std::time::Duration;
 
@@ -29,6 +32,9 @@ pub enum Step {
     Mailbox(Mailbox),
     Search(String),
     Keys(Vec<Keystroke>),
+    FocusReader,
+    KillReader,
+    Press(String),
     Appearance(String),
     Quit,
 }
@@ -70,6 +76,9 @@ fn parse(line: &str) -> Result<Step> {
                 .with_context(|| format!("unknown mailbox {argument}"))?,
         ),
         "search" => Step::Search(argument.to_string()),
+        "press" => Step::Press(argument.to_string()),
+        "focus-reader" => Step::FocusReader,
+        "kill-reader" => Step::KillReader,
         "keys" => Step::Keys(
             argument
                 .split_whitespace()

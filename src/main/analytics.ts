@@ -31,6 +31,8 @@ interface AnalyticsOptions {
   dataDir: string;
   packaged: boolean;
   appVersion: string;
+  /** Which desktop app sends the events: the Electron app, or the GPUI shell's mail service. */
+  shell?: "electron" | "gpui";
   createClient?: typeof createTelemetry;
   testClient?: boolean;
 }
@@ -139,6 +141,7 @@ export class DesktopAnalytics {
         client_platform: "desktop",
         deployment_environment: "production",
         desktop_app_version: this.options.appVersion,
+        desktop_shell: this.options.shell ?? "electron",
         mcp_version: VERSION,
         electron_version: process.versions.electron,
         operating_system: process.platform,

@@ -1,0 +1,79 @@
+//! AppKit key events for scripted demos. They go to the window with `sendEvent:`, as if the user
+//! typed, so a recording covers the path through the responder chain, such as keys typed while
+//! the reading pane has keyboard input.
+
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+
+use crate::reader::ns_string;
+
+const KEY_DOWN: usize = 10;
+const KEY_UP: usize = 11;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+// SAFETY: Matches CoreGraphics' `CGPoint`, two doubles on 64-bit macOS.
+unsafe impl objc2::Encode for CGPoint {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+
+/// The ANSI key code for a lowercase letter, which AppKit and WebKit read alongside its text.
+fn key_code(character: char) -> Option<u16> {
+    const LETTERS: &str = "asdfhgzxcv_bqweryt";
+    if let Some(index) = LETTERS.find(character) {
+        return (character != '_').then_some(index as u16);
+    }
+    Some(match character {
+        'o' => 31,
+        'u' => 32,
+        'i' => 34,
+        'p' => 35,
+        'l' => 37,
+        'j' => 38,
+        'k' => 40,
+        'n' => 45,
+        'm' => 46,
+        _ => return None,
+    })
+}
+
+/// Types lowercase letters, one key down and up each. Returns false for a key it can't type.
+///
+/// # Safety
+/// `window` must be a live `NSWindow`, used on the main thread.
+pub unsafe fn press(window: &AnyObject, character: char) -> bool {
+    let Some(code) = key_code(character) else {
+        return false;
+    };
+    let text = ns_string(&character.to_string());
+    unsafe {
+        for kind in [KEY_DOWN, KEY_UP] {
+            let event: Option<Retained<AnyObject>> = msg_send![
+                class!(NSEvent),
+                keyEventWithType: kind,
+                location: CGPoint { x: 0., y: 0. },
+                modifierFlags: 0usize,
+                timestamp: 0f64,
+                windowNumber: window_number(window),
+                context: std::ptr::null::<AnyObject>(),
+                characters: &*text,
+                charactersIgnoringModifiers: &*text,
+                isARepeat: false,
+                keyCode: code
+            ];
+            if let Some(event) = event {
+                let _: () = msg_send![window, sendEvent: &*event];
+            }
+        }
+    }
+    true
+}
+
+unsafe fn window_number(window: &AnyObject) -> isize {
+    unsafe { msg_send![window, windowNumber] }
+}

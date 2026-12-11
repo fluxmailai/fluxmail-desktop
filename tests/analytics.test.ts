@@ -40,6 +40,7 @@ describe("DesktopAnalytics", () => {
         client_platform: "desktop",
         deployment_environment: "production",
         desktop_app_version: "0.1.0",
+        desktop_shell: "electron",
         mcp_version: dependencies.fluxmail,
         feature: "search",
         action: "submitted",
@@ -57,6 +58,14 @@ describe("DesktopAnalytics", () => {
     ]) {
       expect(payload).not.toContain(prohibited);
     }
+    await analytics.shutdown();
+  });
+
+  it("marks events from the GPUI shell", async () => {
+    const captures: Array<{ event: string; properties?: Record<string, unknown> }> = [];
+    const analytics = createDesktopAnalytics(captures, false, "gpui");
+    analytics.captureFeature({ feature: "search", action: "submitted", source: "toolbar" });
+    expect(captures[0]?.properties).toMatchObject({ desktop_shell: "gpui" });
     await analytics.shutdown();
   });
 
@@ -227,6 +236,7 @@ describe("DesktopAnalytics", () => {
 function createDesktopAnalytics(
   captures: Array<{ event: string; properties?: Record<string, unknown> }>,
   fail = false,
+  shell?: "electron" | "gpui",
 ): DesktopAnalytics {
   const client: Telemetry = {
     capture(event, properties) {
@@ -239,6 +249,7 @@ function createDesktopAnalytics(
     dataDir: temporaryDirectory(),
     packaged: true,
     appVersion: "0.1.0",
+    shell,
     testClient: true,
     createClient: (() => client) as typeof createTelemetry,
   });
