@@ -1,0 +1,145 @@
+//! The parts of `src/shared/contracts.ts` that the shell reads. Fields the shell doesn't use are
+//! left out, and serde ignores them.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub email: String,
+    pub display_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    pub appearance: String,
+    pub open_next_after_archive: bool,
+    pub block_remote_images: bool,
+    pub image_relay: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct License {
+    pub can_use_private_image_relay: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    pub accounts: Vec<Account>,
+    pub unread_count: u32,
+    pub draft_count: u32,
+    pub scheduled_count: u32,
+    pub preferences: Preferences,
+    pub license: License,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSummary {
+    pub id: String,
+    pub account_id: String,
+    pub subject: String,
+    pub sender_name: String,
+    pub participants: Option<Vec<Participant>>,
+    pub snippet: String,
+    pub date: String,
+    pub unread: bool,
+    pub starred: bool,
+    pub draft: bool,
+    pub has_attachments: bool,
+    pub message_count: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPage {
+    pub items: Vec<ThreadSummary>,
+    pub next_cursor: Option<String>,
+    pub total_count: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModifyResult {
+    pub undo_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadTarget {
+    pub account_id: String,
+    pub thread_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mailbox {
+    Inbox,
+    Starred,
+    Sent,
+    Drafts,
+    Scheduled,
+    All,
+    Spam,
+    Trash,
+}
+
+impl Mailbox {
+    pub const ALL: [Mailbox; 8] = [
+        Mailbox::Inbox,
+        Mailbox::Starred,
+        Mailbox::Sent,
+        Mailbox::Drafts,
+        Mailbox::Scheduled,
+        Mailbox::All,
+        Mailbox::Spam,
+        Mailbox::Trash,
+    ];
+
+    pub fn view(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "inbox",
+            Mailbox::Starred => "starred",
+            Mailbox::Sent => "sent",
+            Mailbox::Drafts => "drafts",
+            Mailbox::Scheduled => "scheduled",
+            Mailbox::All => "all",
+            Mailbox::Spam => "spam",
+            Mailbox::Trash => "trash",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "Inbox",
+            Mailbox::Starred => "Starred",
+            Mailbox::Sent => "Sent",
+            Mailbox::Drafts => "Drafts",
+            Mailbox::Scheduled => "Scheduled",
+            Mailbox::All => "All mail",
+            Mailbox::Spam => "Spam",
+            Mailbox::Trash => "Trash",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "icons/inbox.svg",
+            Mailbox::Starred => "icons/star.svg",
+            Mailbox::Sent => "icons/send.svg",
+            Mailbox::Drafts => "icons/file-text.svg",
+            Mailbox::Scheduled => "icons/clock-3.svg",
+            Mailbox::All => "icons/mail.svg",
+            Mailbox::Spam => "icons/shield-exclamation-point.svg",
+            Mailbox::Trash => "icons/trash.svg",
+        }
+    }
+}

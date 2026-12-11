@@ -4,10 +4,6 @@ import path from "node:path";
 import { dependencies } from "../package.json";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("electron", () => ({
-  app: { isPackaged: true, getVersion: () => "0.1.0" },
-}));
-
 import { createTelemetry, type Telemetry } from "fluxmail";
 import { DesktopAnalytics, environmentForcesOptOut } from "../src/main/analytics";
 
@@ -128,6 +124,7 @@ describe("DesktopAnalytics", () => {
     const analytics = new DesktopAnalytics({
       dataDir: temporaryDirectory(),
       packaged: true,
+      appVersion: "0.1.0",
       testClient: true,
       createClient: createClient as typeof createTelemetry,
     });
@@ -150,6 +147,7 @@ describe("DesktopAnalytics", () => {
     const analytics = new DesktopAnalytics({
       dataDir,
       packaged: true,
+      appVersion: "0.1.0",
       testClient: true,
       createClient: (() => client) as typeof createTelemetry,
     });
@@ -172,6 +170,7 @@ describe("DesktopAnalytics", () => {
     const analytics = new DesktopAnalytics({
       dataDir: temporaryDirectory(),
       packaged: false,
+      appVersion: "0.1.0",
       createClient: (() => client) as typeof createTelemetry,
     });
 
@@ -239,6 +238,7 @@ function createDesktopAnalytics(
   return new DesktopAnalytics({
     dataDir: temporaryDirectory(),
     packaged: true,
+    appVersion: "0.1.0",
     testClient: true,
     createClient: (() => client) as typeof createTelemetry,
   });

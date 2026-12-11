@@ -1,0 +1,176 @@
+/** @vitest-environment jsdom */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MailThread } from "../src/shared/contracts";
+
+const IMAGE = "https://images.invalid/welcome.png";
+const RELAYED = "https://relay.fluxmail.test/i/welcome";
+
+interface Payload {
+  thread: MailThread;
+  darkMode: boolean;
+  blockRemoteImages: boolean;
+  imageRelay: boolean;
+  imageRelayAvailable: boolean;
+}
+
+let posted: Array<Record<string, unknown>>;
+
+function thread(id = "thread-1"): MailThread {
+  return {
+    id,
+    accountId: "account-1",
+    subject: "Welcome",
+    messages: [
+      {
+        id: `${id}-message`,
+        threadId: id,
+        accountId: "account-1",
+        subject: "Welcome",
+        from: { name: "Fluxmail Team", email: "team@fluxmail.test" },
+        to: [{ email: "john@acme.example.com" }],
+        date: "2026-12-11T23:00:00.000Z",
+        snippet: "Your desktop inbox is ready.",
+        body: {
+          html: `<p>Your desktop inbox is ready.</p><img src="https://tracker.invalid/pixel" width="1"><img src="${IMAGE}" width="320" height="180">`,
+        },
+      },
+    ],
+  } as unknown as MailThread;
+}
+
+function payload(overrides: Partial<Payload> = {}): Payload {
+  return {
+    thread: thread(),
+    darkMode: false,
+    blockRemoteImages: true,
+    imageRelay: true,
+    imageRelayAvailable: true,
+    ...overrides,
+  };
+}
+
+async function loadReader() {
+  vi.resetModules();
+  await import("../src/reader/main");
+  return window.fluxmailReader;
+}
+
+function frameDocument(): string {
+  return document.querySelector<HTMLIFrameElement>("iframe.body")?.srcdoc ?? "";
+}
+
+/** Whether the frame would fetch the image from the sender: a real `src`, not `data-remote-src`. */
+function loadsFromSender(): boolean {
+  return frameDocument().includes(` src="${IMAGE}"`);
+}
+
+/** Whether the frame's CSP lets it fetch any https image. */
+function allowsRemoteImages(): boolean {
+  return /img-src[^;"]*https/.test(frameDocument());
+}
+
+function imageButton(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>("button.remote-images");
+}
+
+function proxyRequests() {
+  return posted.filter((message) => message.type === "proxy");
+}
+
+beforeEach(() => {
+  posted = [];
+  document.body.innerHTML = "";
+  window.webkit = {
+    messageHandlers: {
+      fluxmail: { postMessage: (message: string) => posted.push(JSON.parse(message)) },
+    },
+  };
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  window.scrollTo = vi.fn();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("reader remote images", () => {
+  it("loads blocked images through relay URLs after the button is pressed", async () => {
+    const reader = await loadReader();
+    reader.render(payload());
+    expect(proxyRequests()).toEqual([]);
+    expect(loadsFromSender()).toBe(false);
+    expect(allowsRemoteImages()).toBe(false);
+
+    imageButton()!.click();
+    const [request] = proxyRequests();
+    expect(request).toMatchObject({ type: "proxy", urls: [IMAGE] });
+    expect(imageButton()).toMatchObject({ disabled: true, textContent: "Loading images…" });
+    expect(loadsFromSender()).toBe(false);
+
+    reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+    expect(imageButton()).toBeNull();
+    expect(frameDocument()).toContain(` src="${RELAYED}"`);
+    expect(loadsFromSender()).toBe(false);
+    expect(frameDocument()).toContain("img-src data: blob: https://relay.fluxmail.test");
+  });
+
+  it("keeps images blocked when the relay fails", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false }));
+    const [request] = proxyRequests();
+    expect(request).toMatchObject({ urls: [IMAGE] });
+
+    reader.relayed(request.requestId as number, null);
+    expect(imageButton()).toMatchObject({ disabled: false, textContent: "Load remote images" });
+    expect(loadsFromSender()).toBe(false);
+    expect(frameDocument()).not.toContain(RELAYED);
+  });
+
+  it("never loads images from the sender when the relay is on but unavailable", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false, imageRelayAvailable: false }));
+    expect(proxyRequests()).toEqual([]);
+    expect(imageButton()).toMatchObject({
+      disabled: true,
+      textContent: "Image relay unavailable",
+    });
+    expect(loadsFromSender()).toBe(false);
+    expect(allowsRemoteImages()).toBe(false);
+  });
+
+  it("loads images directly only when the relay is off", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false, imageRelay: false }));
+    expect(proxyRequests()).toEqual([]);
+    expect(imageButton()).toBeNull();
+    expect(loadsFromSender()).toBe(true);
+  });
+
+  it("ignores relay answers for a conversation that is no longer open", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false }));
+    const [request] = proxyRequests();
+    reader.render(payload({ thread: thread("thread-2"), imageRelayAvailable: false }));
+    reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+    expect(frameDocument()).not.toContain(RELAYED);
+  });
+});
+
+describe("reader scrolling", () => {
+  it("scrolls to the top only when another conversation opens", async () => {
+    const reader = await loadReader();
+    reader.render(payload());
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    reader.setDarkMode(true);
+    imageButton()!.click();
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
+    reader.render(payload({ thread: thread("thread-2") }));
+    expect(window.scrollTo).toHaveBeenCalledTimes(2);
+  });
+});

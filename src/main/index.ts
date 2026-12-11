@@ -22,7 +22,7 @@ import {
   type MenuItemConstructorOptions,
 } from "electron";
 import { z } from "zod";
-import { isEmailError, type AttachmentInput } from "@fluxmail/core";
+import type { AttachmentInput } from "@fluxmail/core";
 import * as fluxmail from "fluxmail";
 import {
   accountSchema,
@@ -91,6 +91,9 @@ import { FakeUpdateClient } from "./fake-updater";
 import { isAllowedFrameUrl } from "./ipc-security";
 import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
+import { mailboxRefreshInput } from "./mailbox-input";
+import { nativeShellHoldsProfile } from "./native-shell-lock";
+import { publicErrorPayload } from "./public-error";
 import { DesktopPreferences } from "./preferences";
 import { shouldSyncOnFocus } from "./focus-sync";
 import { NEW_MAIL_IDLE_SECONDS, shouldNotifyNewMail } from "./new-mail-notifications";
@@ -159,7 +162,8 @@ if (!app.isPackaged && process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR) {
 const headless = process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1";
 if (headless) app.dock?.hide();
 
-if (!app.requestSingleInstanceLock()) {
+// Take Electron's lock before checking the GPUI shell's, which checks in the opposite order.
+if (!app.requestSingleInstanceLock() || nativeShellHoldsProfile(app.getPath("userData"))) {
   if (!app.isPackaged) {
     console.error(
       `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
@@ -261,7 +265,11 @@ function startUpdater(): void {
 
 async function createServices(): Promise<void> {
   const fluxmailDataDir = process.env.FLUXMAIL_DATA_DIR!;
-  analytics = new DesktopAnalytics({ dataDir: fluxmailDataDir });
+  analytics = new DesktopAnalytics({
+    dataDir: fluxmailDataDir,
+    packaged: app.isPackaged,
+    appVersion: app.getVersion(),
+  });
   prepareFluxmailConfiguration(
     fluxmail,
     __FLUXMAIL_GOOGLE_CLIENT_ID__,
@@ -854,16 +862,6 @@ function updateDockBadge(): void {
   app.dock.setBadge(count > 0 ? String(count) : "");
 }
 
-function mailboxRefreshInput(input: ThreadListInput): ThreadListInput {
-  return {
-    view: input.view,
-    ...(input.accountIds?.length ? { accountIds: input.accountIds } : {}),
-    ...(input.label ? { label: input.label } : {}),
-    ...(input.query?.trim() ? { query: input.query.trim() } : {}),
-    pageSize: input.pageSize ?? 100,
-  };
-}
-
 function windowBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#28292c" : "#f8f7f3";
 }
@@ -1039,79 +1037,9 @@ function publicError(error: unknown): Error {
   return new Error(`FLUXMAIL_APP_ERROR:${JSON.stringify(payload)}`);
 }
 
-function publicErrorPayload(error: unknown): z.infer<typeof appErrorSchema> {
-  const providerMessage = isEmailError(error) ? emailErrorMessage(error.code) : undefined;
-  const compatibility = (error as { compatibility?: Record<string, unknown> } | null)
-    ?.compatibility;
-  const incompatibleMessage = compatibilityMessage(compatibility);
-  const rawMessage =
-    incompatibleMessage ??
-    providerMessage ??
-    (error instanceof Error ? error.message : "Fluxmail could not complete that request.");
-  const message = rawMessage
-    .replace(/(?:token|secret|password|key|code)\s*[=:]\s*\S+/gi, "credential=[hidden]")
-    .replace(/https?:\/\/\S+/gi, "the mail provider");
-  const rawCode = isEmailError(error) ? error.code : (error as { code?: unknown } | null)?.code;
-  const code =
-    typeof rawCode === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(rawCode)
-      ? rawCode.toLowerCase()
-      : "desktop_error";
-  const retryable = ![
-    "auth_expired",
-    "invalid_request",
-    "not_found",
-    "entitlement_exceeded",
-    "permission_denied",
-    "unsupported_capability",
-    "incompatible_store",
-  ].includes(code);
-  const details = compatibility
-    ? Object.fromEntries(
-        Object.entries(compatibility).filter(
-          (entry): entry is [string, string | number | boolean] =>
-            ["string", "number", "boolean"].includes(typeof entry[1]),
-        ),
-      )
-    : undefined;
-  const payload = appErrorSchema.parse({
-    code,
-    message,
-    retryable,
-    ...(details ? { details } : {}),
-  });
-  return payload;
-}
-
-function compatibilityMessage(compatibility?: Record<string, unknown>): string | undefined {
-  if (!compatibility) return undefined;
-  const storeFormat = compatibility.storeFormat;
-  const maximum = compatibility.maximumSupportedFormat;
-  const minimum = compatibility.minimumSupportedFormat;
-  if (typeof storeFormat !== "number" || typeof maximum !== "number" || typeof minimum !== "number")
-    return undefined;
-  if (storeFormat > maximum) {
-    return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports up to format ${maximum}. Update Fluxmail Desktop to continue. Your data was not changed.`;
-  }
-  return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports formats ${minimum} through ${maximum}. Use a compatible Fluxmail version to update the shared data, then reopen Desktop. Your data was not changed.`;
-}
-
 function showFatalError(error: unknown): void {
   dialog.showErrorBox("Fluxmail could not start", publicErrorPayload(error).message);
   app.quit();
-}
-
-function emailErrorMessage(code: string): string {
-  const messages: Record<string, string> = {
-    auth_expired: "Gmail access has expired. Reconnect the account in Settings.",
-    rate_limited: "Gmail is busy. Try again in a moment.",
-    not_found: "That item is no longer available. Refresh your mailbox.",
-    invalid_request: "Gmail could not use that request. Check the details and try again.",
-    provider_unavailable: "Gmail is unavailable right now. Try again in a moment.",
-    entitlement_exceeded: "Your Fluxmail plan has reached its current limit.",
-    permission_denied: "This account does not allow that action.",
-    unsupported_capability: "This account does not support that action.",
-  };
-  return messages[code] ?? "Fluxmail could not complete that request.";
 }
 
 function requireRuntime(): FluxmailRuntime | FakeFluxmailRuntime {

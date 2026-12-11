@@ -875,7 +875,7 @@ function setQuotedHistoryVisibility(document: Document, visible: boolean): void 
 }
 
 /** Converts a plain-text body, wrapping its quoted history when `quotes` asks for it. */
-function textToHtml(value: string, quotes?: { reply: boolean }): string {
+export function textToHtml(value: string, quotes?: { reply: boolean }): string {
   const split = quotes && splitQuotedText(value, quotes);
   if (!split) return preformatted(value);
   // A line break between the parts keeps a blank line around the quote once it is open, without

@@ -1,0 +1,51 @@
+# Fluxmail native shell (GPUI)
+
+This crate is an early macOS shell for Fluxmail built with [GPUI](https://github.com/zed-industries/gpui). The Electron app in `src/` is still the app we ship. The shell covers reading and triaging mail. It can't compose, search or set up accounts yet.
+
+## How it fits together
+
+The Rust binary draws the window, the sidebar and the conversation list with GPUI. Mail comes from a Node process, the sidecar in `src/sidecar/`, which runs the same main-process code as the Electron app: the mail runtime, the SQLite cache, preferences and analytics. The two talk over newline-delimited JSON on the sidecar's stdin and stdout. Each request names an IPC channel from `src/shared/`, and the sidecar answers with its result or an `AppError`. It also pushes app events such as `cache-changed` and `new-mail`.
+
+The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, which renders each message through `buildEmailDocument`, so the shell sanitizes HTML, blocks remote images and applies dark mode the same way as the Electron renderer. Each message body is a sandboxed iframe with scripts disabled. The web view can only navigate to `about:` pages, and links open in the default browser through the sidecar's `systemOpenExternal` handler.
+
+## What works
+
+- The window, the mailbox sidebar with unread, draft and scheduled counts, and the account name
+- A virtualized conversation list that loads more pages as you scroll
+- The reading pane, with attachment names and remote images that load through the image relay when that setting is on, as in the Electron app
+- Mark read on open, archive, trash, star, mark unread, and undo from a toast
+- Refresh, a 60 second background sync, and reloads when the cache changes
+- Light and dark appearance, following the system or the saved preference
+- Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `cmd-r` and `cmd-q`
+
+Search, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH`.
+
+## Run it
+
+You need Rust 1.100 or later, since GPUI requires it.
+
+```bash
+pnpm native:build
+```
+
+This builds the sidecar and the reader with Vite, compiles the crate and wraps the binary in `native/target/debug/Fluxmail Native.app`. To try it on fake mail with a throwaway profile and data directory:
+
+```bash
+profile="$(mktemp -d)" && FLUXMAIL_DESKTOP_FAKE_MAIL=1 FLUXMAIL_DESKTOP_TEST_DATA_DIR="$profile" FLUXMAIL_DATA_DIR="$profile/.fluxmail" native/target/debug/fluxmail
+```
+
+Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's profile in `~/Library/Application Support/Fluxmail`, and without `FLUXMAIL_DATA_DIR` it uses `~/.fluxmail`. The shell and the Electron app each refuse to start while the other has the profile open. Release builds ignore `FLUXMAIL_DESKTOP_FAKE_MAIL` and `FLUXMAIL_DESKTOP_TEST_DATA_DIR`, as the packaged Electron app does.
+
+`FLUXMAIL_NODE` picks the Node binary and `FLUXMAIL_NATIVE_ROOT` picks the checkout that holds `.vite/sidecar/sidecar.cjs`. Run `pnpm native:icons` after changing the icon list in `scripts/native-icons.mjs`.
+
+## Record it
+
+`native/scripts/capture.sh` records the shell without taking over your screen. It loads a helper into the app that creates a temporary virtual display, keeps the app's windows on it and stops the app from taking focus. Then it records that display with ffmpeg.
+
+```bash
+pnpm native:capture native/demos/inbox.txt .context/verification/gpui/inbox.mp4
+```
+
+A demo file lists steps, one per line, that a debug build runs once the inbox loads: `wait <ms>`, `open <row>`, `next`, `previous`, `archive`, `trash`, `star`, `read`, `undo`, `mailbox <name>`, `appearance <light|dark|system>` and `quit`. See `native/src/demo.rs`. Every capture uses fake mail and a new profile, and it fails if the demo hasn't quit after 180 seconds (`FLUXMAIL_CAPTURE_LIMIT`).
+
+The helper uses `CGVirtualDisplay`, a private macOS API. It is only for recordings and is never part of a build of the app.

@@ -1,0 +1,1319 @@
+//! The main window: mailboxes on the left, the thread list in the middle and the reading pane on
+//! the right, as in the Electron renderer's `App.tsx`.
+
+use std::{sync::Arc, time::Duration};
+
+use chrono::{DateTime, Local};
+use futures::{StreamExt as _, channel::mpsc};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, FocusHandle, Focusable, FontWeight, IntoElement,
+    MouseButton, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window, WindowAppearance, WindowControlArea, actions, div, prelude::*, px, svg, uniform_list,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    bridge::{Bridge, Notice},
+    demo::Step,
+    model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
+    reader::{ReaderMessage, ReaderOptions, ReaderView},
+    theme::Theme,
+};
+
+actions!(
+    fluxmail,
+    [
+        SelectNext,
+        SelectPrevious,
+        Archive,
+        Trash,
+        ToggleStar,
+        ToggleRead,
+        Refresh,
+        Undo
+    ]
+);
+
+const PAGE_SIZE: u32 = 100;
+/// The largest page `threadListInputSchema` accepts.
+const MAX_PAGE_SIZE: usize = 200;
+const ROW_HEIGHT: f32 = 88.;
+const TITLEBAR_HEIGHT: f32 = 46.;
+const TOAST_DURATION: Duration = Duration::from_secs(6);
+
+enum Status {
+    Starting,
+    Ready,
+    Failed(SharedString),
+}
+
+struct Toast {
+    text: SharedString,
+    undo_token: Option<String>,
+    _dismiss: Task<()>,
+}
+
+pub struct MailWindow {
+    bridge: Arc<Bridge>,
+    focus: FocusHandle,
+    status: Status,
+    bootstrap: Option<Bootstrap>,
+    mailbox: Mailbox,
+    threads: Vec<ThreadSummary>,
+    next_cursor: Option<String>,
+    total_count: u32,
+    loading_more: bool,
+    list_generation: u64,
+    selected: Option<String>,
+    open_thread: Option<Value>,
+    thread_generation: u64,
+    syncing: bool,
+    sync_error: Option<SharedString>,
+    toast: Option<Toast>,
+    reader: Option<ReaderView>,
+    list_scroll: UniformListScrollHandle,
+    theme: Theme,
+    window_appearance: WindowAppearance,
+    /// Set by a scripted demo to show an appearance without changing the saved preference.
+    appearance_override: Option<String>,
+    _appearance: Subscription,
+    _tasks: Vec<Task<()>>,
+}
+
+impl MailWindow {
+    pub fn new(
+        bridge: Arc<Bridge>,
+        notices: mpsc::UnboundedReceiver<Notice>,
+        demo: Option<Vec<Step>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let theme = Theme::resolve("system", window.appearance());
+        let (reader, reader_messages) = match ReaderView::new(window, cx) {
+            Ok((reader, messages)) => {
+                reader.view.set_background(theme.reader_background(), cx);
+                (Some(reader), Some(messages))
+            }
+            Err(error) => {
+                log::error!("{error:#}");
+                (None, None)
+            }
+        };
+        let mut tasks = vec![cx.spawn(async move |this, cx| {
+            let mut notices = notices;
+            while let Some(notice) = notices.next().await {
+                if this
+                    .update(cx, |this, cx| this.handle_notice(notice, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })];
+        if let Some(mut messages) = reader_messages {
+            tasks.push(cx.spawn(async move |this, cx| {
+                while let Some(message) = messages.next().await {
+                    if this
+                        .update(cx, |this, cx| this.handle_reader_message(message, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(steps) = demo {
+            tasks.push(Self::run_demo(steps, window, cx));
+        }
+        let appearance = cx.observe_window_appearance(window, |this, window, cx| {
+            this.apply_theme(window, cx);
+        });
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        Self {
+            bridge,
+            focus,
+            status: Status::Starting,
+            bootstrap: None,
+            mailbox: Mailbox::Inbox,
+            threads: Vec::new(),
+            next_cursor: None,
+            total_count: 0,
+            loading_more: false,
+            list_generation: 0,
+            selected: None,
+            open_thread: None,
+            thread_generation: 0,
+            syncing: false,
+            sync_error: None,
+            toast: None,
+            reader,
+            list_scroll: UniformListScrollHandle::new(),
+            theme,
+            window_appearance: window.appearance(),
+            appearance_override: None,
+            _appearance: appearance,
+            _tasks: tasks,
+        }
+    }
+
+    fn appearance_preference(&self) -> &str {
+        if let Some(appearance) = &self.appearance_override {
+            return appearance;
+        }
+        self.bootstrap
+            .as_ref()
+            .map(|bootstrap| bootstrap.preferences.appearance.as_str())
+            .unwrap_or("system")
+    }
+
+    /// What the reader needs from the theme and settings. Before the bootstrap arrives, remote
+    /// images stay blocked.
+    fn reader_options(&self) -> ReaderOptions {
+        let bootstrap = self.bootstrap.as_ref();
+        ReaderOptions {
+            dark_mode: self.theme.dark,
+            block_remote_images: bootstrap.is_none_or(|b| b.preferences.block_remote_images),
+            image_relay: bootstrap.is_none_or(|b| b.preferences.image_relay),
+            image_relay_available: bootstrap.is_some_and(|b| b.license.can_use_private_image_relay),
+        }
+    }
+
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window_appearance = window.appearance();
+        self.update_theme(cx);
+    }
+
+    /// Resolves the theme from the saved preference and the window's last known appearance.
+    fn update_theme(&mut self, cx: &mut Context<Self>) {
+        let theme = Theme::resolve(self.appearance_preference(), self.window_appearance);
+        if theme.dark != self.theme.dark
+            && let Some(reader) = &mut self.reader
+        {
+            reader.view.set_background(theme.reader_background(), cx);
+            reader.set_dark_mode(theme.dark);
+        }
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// Runs a scripted demo once the first page of threads is in. See `demo.rs`.
+    fn run_demo(steps: Vec<Step>, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                // A demo that cannot run quits, so a recording never waits on a broken start.
+                match this.update(cx, |this, _| {
+                    (
+                        !this.threads.is_empty(),
+                        matches!(this.status, Status::Failed(_)),
+                    )
+                }) {
+                    Ok((true, _)) => break,
+                    Ok((false, false)) => continue,
+                    Ok((false, true)) => {
+                        cx.update(|_, cx| cx.quit()).ok();
+                        return;
+                    }
+                    Err(_) => return,
+                }
+            }
+            for step in steps {
+                if let Step::Wait(duration) = step {
+                    cx.background_executor().timer(duration).await;
+                    continue;
+                }
+                let ran = this.update_in(cx, |this, window, cx| match step {
+                    Step::Wait(_) => {}
+                    Step::Open(index) => this.select_index(index, cx),
+                    Step::Next => this.select_next(&SelectNext, window, cx),
+                    Step::Previous => this.select_previous(&SelectPrevious, window, cx),
+                    Step::Archive => this.archive(&Archive, window, cx),
+                    Step::Trash => this.trash(&Trash, window, cx),
+                    Step::Star => this.toggle_star(&ToggleStar, window, cx),
+                    Step::Read => this.toggle_read(&ToggleRead, window, cx),
+                    Step::Undo => this.undo(&Undo, window, cx),
+                    Step::Mailbox(mailbox) => this.open_mailbox(mailbox, cx),
+                    Step::Appearance(appearance) => {
+                        this.appearance_override = Some(appearance);
+                        this.apply_theme(window, cx);
+                    }
+                    Step::Quit => cx.quit(),
+                });
+                if ran.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    fn handle_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        match notice {
+            Notice::Ready => self.load_bootstrap(true, cx),
+            Notice::Event(event) => match event.get("type").and_then(Value::as_str) {
+                Some("cache-changed") => {
+                    self.load_bootstrap(false, cx);
+                    self.reload_threads(cx);
+                }
+                Some("accounts-changed") | Some("license-changed") => {
+                    self.load_bootstrap(false, cx)
+                }
+                Some("sync-status") => {
+                    let state = event.get("state");
+                    let status = state.and_then(|state| state.get("status")?.as_str());
+                    self.syncing = status == Some("syncing");
+                    self.sync_error = match status {
+                        Some("error") | Some("offline") => state
+                            .and_then(|state| state.get("error")?.as_str())
+                            .map(|message| message.to_string().into()),
+                        _ => None,
+                    };
+                    cx.notify();
+                }
+                _ => {}
+            },
+            Notice::Fatal(message) => {
+                self.status = Status::Failed(message.into());
+                cx.notify();
+            }
+            Notice::Exited => {
+                if !matches!(self.status, Status::Failed(_)) {
+                    self.status = Status::Failed("Fluxmail's mail service stopped.".into());
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    fn handle_reader_message(&mut self, message: ReaderMessage, cx: &mut Context<Self>) {
+        match message {
+            ReaderMessage::Loaded => {
+                log::info!("the reader page loaded");
+                if let Some(reader) = &mut self.reader {
+                    reader.set_loaded();
+                }
+            }
+            ReaderMessage::Ready => log::info!("the reader showed a conversation"),
+            ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
+            ReaderMessage::Proxy { request_id, urls } => {
+                let request = self
+                    .bridge
+                    .request::<Value>("fluxmail:images:proxy", json!(urls));
+                cx.spawn(async move |this, cx| {
+                    let result = request.await;
+                    this.update(cx, |this, cx| {
+                        let relay_urls = match &result {
+                            Ok(relay_urls) => Some(relay_urls),
+                            Err(error) => {
+                                this.show_toast(error.to_string(), None, cx);
+                                None
+                            }
+                        };
+                        if let Some(reader) = &mut this.reader {
+                            reader.relayed(request_id, relay_urls);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+            // The service checks that the link is a web or email address before opening it.
+            ReaderMessage::Open { url } => {
+                let request = self
+                    .bridge
+                    .request::<Value>("fluxmail:system:open-external", json!(url));
+                cx.spawn(async move |this, cx| {
+                    if let Err(error) = request.await {
+                        this.update(cx, |this, cx| this.show_toast(error.to_string(), None, cx))
+                            .ok();
+                    }
+                })
+                .detach();
+            }
+        }
+    }
+
+    fn load_bootstrap(&mut self, first: bool, cx: &mut Context<Self>) {
+        let request = self
+            .bridge
+            .request::<Bootstrap>("fluxmail:bootstrap", Value::Null);
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| match result {
+                Ok(bootstrap) => {
+                    let before = this.reader_options();
+                    this.bootstrap = Some(bootstrap);
+                    this.status = Status::Ready;
+                    // The saved appearance and image settings arrive with the bootstrap.
+                    this.update_theme(cx);
+                    let options = this.reader_options();
+                    if options != before
+                        && let (Some(reader), Some(thread)) = (&mut this.reader, &this.open_thread)
+                    {
+                        reader.show(thread, options);
+                    }
+                    if first {
+                        this.reload_threads(cx);
+                    }
+                    cx.notify();
+                }
+                Err(error) if first => {
+                    this.status = Status::Failed(error.to_string().into());
+                    cx.notify();
+                }
+                Err(error) => log::warn!("could not refresh the mailbox counts: {error:#}"),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn list_params(&self, cursor: Option<&str>) -> Value {
+        let mut params = json!({ "view": self.mailbox.view(), "pageSize": PAGE_SIZE });
+        if let Some(cursor) = cursor {
+            params["cursor"] = json!(cursor);
+        }
+        params
+    }
+
+    /// Loads the open mailbox again from the top, as many rows as are shown now, so a background
+    /// reload doesn't shrink a scrolled list. Closes the open conversation if it left the list.
+    fn reload_threads(&mut self, cx: &mut Context<Self>) {
+        self.list_generation += 1;
+        let generation = self.list_generation;
+        let wanted = self.threads.len().max(PAGE_SIZE as usize);
+        let first = self.list_params(None);
+        let bridge = self.bridge.clone();
+        cx.spawn(async move |this, cx| {
+            let mut params = first;
+            let mut threads: Vec<ThreadSummary> = Vec::new();
+            let mut known = std::collections::HashSet::new();
+            let result = loop {
+                params["pageSize"] = json!((wanted - threads.len()).clamp(1, MAX_PAGE_SIZE));
+                let page = match bridge
+                    .request::<ThreadPage>("fluxmail:mail:list", params.clone())
+                    .await
+                {
+                    Ok(page) => page,
+                    Err(error) => break Err(error),
+                };
+                threads.extend(
+                    page.items
+                        .into_iter()
+                        .filter(|thread| known.insert(thread.id.clone())),
+                );
+                match page.next_cursor {
+                    Some(cursor) if threads.len() < wanted => params["cursor"] = json!(cursor),
+                    next_cursor => break Ok((next_cursor, page.total_count)),
+                }
+            };
+            this.update(cx, |this, cx| {
+                if generation != this.list_generation {
+                    return;
+                }
+                match result {
+                    Ok((next_cursor, total_count)) => {
+                        this.threads = threads;
+                        this.next_cursor = next_cursor;
+                        this.total_count = total_count;
+                        if this.selected.is_some() && this.selected_index().is_none() {
+                            this.close_thread(cx);
+                        }
+                    }
+                    Err(error) => this.show_toast(error.to_string(), None, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some(cursor) = self.next_cursor.clone() else {
+            return;
+        };
+        if self.loading_more {
+            return;
+        }
+        self.loading_more = true;
+        let generation = self.list_generation;
+        let request = self
+            .bridge
+            .request::<ThreadPage>("fluxmail:mail:list", self.list_params(Some(&cursor)));
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                this.loading_more = false;
+                if generation != this.list_generation {
+                    return;
+                }
+                if let Ok(page) = result {
+                    let known: std::collections::HashSet<_> = this
+                        .threads
+                        .iter()
+                        .map(|thread| thread.id.clone())
+                        .collect();
+                    this.threads.extend(
+                        page.items
+                            .into_iter()
+                            .filter(|thread| !known.contains(&thread.id)),
+                    );
+                    this.next_cursor = page.next_cursor;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_mailbox(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
+        if self.mailbox == mailbox {
+            return;
+        }
+        self.mailbox = mailbox;
+        self.threads.clear();
+        self.next_cursor = None;
+        self.close_thread(cx);
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.reload_threads(cx);
+    }
+
+    fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.threads
+            .iter()
+            .position(|thread| &thread.id == selected)
+    }
+
+    fn close_thread(&mut self, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.open_thread = None;
+        self.thread_generation += 1;
+        cx.notify();
+    }
+
+    fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(thread) = self.threads.get(index) else {
+            return;
+        };
+        let target = ThreadTarget {
+            account_id: thread.account_id.clone(),
+            thread_id: thread.id.clone(),
+        };
+        let unread = thread.unread;
+        self.selected = Some(thread.id.clone());
+        self.list_scroll
+            .scroll_to_item(index, ScrollStrategy::Nearest);
+        self.thread_generation += 1;
+        let generation = self.thread_generation;
+        let request = self
+            .bridge
+            .request::<Value>("fluxmail:mail:thread", json!(target));
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                if generation != this.thread_generation {
+                    return;
+                }
+                match result {
+                    Ok(thread) => {
+                        let options = this.reader_options();
+                        if let Some(reader) = &mut this.reader {
+                            reader.show(&thread, options);
+                        }
+                        this.open_thread = Some(thread);
+                        if unread {
+                            this.modify(
+                                vec![target],
+                                json!({ "type": "markRead" }),
+                                false,
+                                None,
+                                cx,
+                            );
+                        }
+                    }
+                    Err(error) => this.show_toast(error.to_string(), None, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        let next = self.selected_index().map_or(0, |index| index + 1);
+        if next + 10 >= self.threads.len() {
+            self.load_more(cx);
+        }
+        self.select_index(next.min(self.threads.len().saturating_sub(1)), cx);
+    }
+
+    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        let previous = self
+            .selected_index()
+            .map_or(0, |index| index.saturating_sub(1));
+        self.select_index(previous, cx);
+    }
+
+    fn selected_target(&self) -> Option<(usize, ThreadTarget)> {
+        let index = self.selected_index()?;
+        let thread = &self.threads[index];
+        Some((
+            index,
+            ThreadTarget {
+                account_id: thread.account_id.clone(),
+                thread_id: thread.id.clone(),
+            },
+        ))
+    }
+
+    /// Removes the selected thread from the list, then opens the next one if Settings ask for it.
+    fn remove_selected(&mut self, action: Value, done: &'static str, cx: &mut Context<Self>) {
+        let Some((index, target)) = self.selected_target() else {
+            return;
+        };
+        self.threads.remove(index);
+        let open_next = self
+            .bootstrap
+            .as_ref()
+            .is_some_and(|bootstrap| bootstrap.preferences.open_next_after_archive);
+        if open_next && index < self.threads.len() {
+            self.select_index(index, cx);
+        } else {
+            self.close_thread(cx);
+        }
+        self.modify(vec![target], action, true, Some(done), cx);
+    }
+
+    fn archive(&mut self, _: &Archive, _: &mut Window, cx: &mut Context<Self>) {
+        if self.mailbox != Mailbox::Inbox {
+            return;
+        }
+        self.remove_selected(json!({ "type": "archive" }), "Conversation archived", cx);
+    }
+
+    /// Deletes the way the Electron app does in each mailbox: drafts and scheduled messages are
+    /// discarded, which also cancels the scheduled send, and other conversations go to Trash.
+    fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
+        let (action, done) = match self.mailbox {
+            Mailbox::Trash => return,
+            Mailbox::Drafts => (json!({ "type": "discardDraft" }), "Draft discarded"),
+            Mailbox::Scheduled => (
+                json!({ "type": "discardDraft" }),
+                "Scheduled message canceled",
+            ),
+            _ => (json!({ "type": "trash" }), "Conversation moved to Trash"),
+        };
+        self.remove_selected(action, done, cx);
+    }
+
+    fn toggle_star(&mut self, _: &ToggleStar, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, target)) = self.selected_target() else {
+            return;
+        };
+        let thread = &mut self.threads[index];
+        thread.starred = !thread.starred;
+        let action = if thread.starred { "star" } else { "unstar" };
+        self.modify(vec![target], json!({ "type": action }), false, None, cx);
+        cx.notify();
+    }
+
+    fn toggle_read(&mut self, _: &ToggleRead, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((index, target)) = self.selected_target() else {
+            return;
+        };
+        let thread = &mut self.threads[index];
+        thread.unread = !thread.unread;
+        let action = if thread.unread {
+            "markUnread"
+        } else {
+            "markRead"
+        };
+        self.modify(vec![target], json!({ "type": action }), false, None, cx);
+        cx.notify();
+    }
+
+    fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        let request = self
+            .bridge
+            .request::<Value>("fluxmail:sync:refresh", self.list_params(None));
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = request.await {
+                this.update(cx, |this, cx| this.show_toast(error.to_string(), None, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(token) = self
+            .toast
+            .as_mut()
+            .and_then(|toast| toast.undo_token.take())
+        else {
+            return;
+        };
+        self.toast = None;
+        let request = self
+            .bridge
+            .request::<Value>("fluxmail:mail:undo", json!({ "token": token }));
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| match result {
+                Ok(_) => this.reload_threads(cx),
+                Err(error) => this.show_toast(error.to_string(), None, cx),
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn modify(
+        &mut self,
+        targets: Vec<ThreadTarget>,
+        action: Value,
+        undoable: bool,
+        done: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.bridge.request::<ModifyResult>(
+            "fluxmail:mail:modify",
+            json!({ "targets": targets, "action": action, "undoable": undoable }),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| match result {
+                Ok(result) => {
+                    if let Some(done) = done {
+                        this.show_toast(done.to_string(), result.undo_token, cx);
+                    }
+                }
+                Err(error) => {
+                    this.show_toast(error.to_string(), None, cx);
+                    this.reload_threads(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn show_toast(&mut self, text: String, undo_token: Option<String>, cx: &mut Context<Self>) {
+        let dismiss = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TOAST_DURATION).await;
+            this.update(cx, |this, cx| {
+                this.toast = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.toast = Some(Toast {
+            text: text.into(),
+            undo_token,
+            _dismiss: dismiss,
+        });
+        cx.notify();
+    }
+
+    fn count_for(&self, mailbox: Mailbox) -> Option<u32> {
+        let bootstrap = self.bootstrap.as_ref()?;
+        let count = match mailbox {
+            Mailbox::Inbox => bootstrap.unread_count,
+            Mailbox::Drafts => bootstrap.draft_count,
+            Mailbox::Scheduled => bootstrap.scheduled_count,
+            _ => 0,
+        };
+        (count > 0).then_some(count)
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let account =
+            self.bootstrap
+                .as_ref()
+                .and_then(|bootstrap| match bootstrap.accounts.as_slice() {
+                    [] => None,
+                    [account] => Some(
+                        account
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| account.email.clone()),
+                    ),
+                    _ => Some("All accounts".to_string()),
+                });
+        div()
+            .flex_none()
+            .w(px(228.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.hairline)
+            .child(
+                div()
+                    .id("sidebar-titlebar")
+                    .h(px(TITLEBAR_HEIGHT))
+                    .flex_none()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .children(account.map(|account| {
+                div()
+                    .px(px(18.))
+                    .pb(px(10.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.ink_soft)
+                    .truncate()
+                    .child(account)
+            }))
+            .child(div().px(px(8.)).flex().flex_col().gap(px(2.)).children(
+                Mailbox::ALL.into_iter().map(|mailbox| {
+                    let selected = mailbox == self.mailbox;
+                    div()
+                        .id(mailbox.view())
+                        .h(px(37.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .text_size(px(13.))
+                        .text_color(theme.ink)
+                        .when(selected, |row| {
+                            row.bg(theme.row_selected).font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_mailbox(mailbox, cx)
+                        }))
+                        .child(
+                            svg()
+                                .path(mailbox.icon())
+                                .size(px(16.))
+                                .flex_none()
+                                .text_color(theme.ink_soft),
+                        )
+                        .child(div().flex_1().child(mailbox.title()))
+                        .children(self.count_for(mailbox).map(|count| {
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.ink_soft)
+                                .child(count.to_string())
+                        }))
+                }),
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px(px(18.))
+                    .pb(px(14.))
+                    .text_size(px(11.))
+                    .text_color(theme.muted)
+                    .child(match (&self.sync_error, self.syncing) {
+                        (Some(error), _) => error.clone(),
+                        (None, true) => "Syncing…".into(),
+                        (None, false) => SharedString::default(),
+                    }),
+            )
+    }
+
+    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.theme;
+        let thread = &self.threads[index];
+        let selected = self.selected.as_deref() == Some(thread.id.as_str());
+        let senders: String = thread
+            .participants
+            .as_ref()
+            .filter(|participants| !participants.is_empty())
+            .map(|participants| {
+                participants
+                    .iter()
+                    .map(|participant| participant.label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_else(|| thread.sender_name.clone());
+        let weight = if thread.unread {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::NORMAL
+        };
+        div()
+            .id(("thread", index))
+            .h(px(ROW_HEIGHT))
+            .w_full()
+            .px(px(14.))
+            .pt(px(13.))
+            .flex()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(theme.hairline_soft)
+            .cursor_pointer()
+            .bg(if selected {
+                theme.row_selected
+            } else {
+                theme.panel
+            })
+            .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus, cx);
+                this.select_index(index, cx);
+            }))
+            .child(
+                div().w(px(8.)).pt(px(6.)).flex_none().child(
+                    div()
+                        .size(px(7.))
+                        .rounded_full()
+                        .when(thread.unread, |dot| dot.bg(theme.accent)),
+                ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(13.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(weight)
+                                    .text_color(theme.ink)
+                                    .when(thread.draft, |name| {
+                                        name.child(div().text_color(theme.danger).child("Draft"))
+                                    })
+                                    .when(!thread.draft, |name| name.child(senders)),
+                            )
+                            .when(thread.starred, |line| {
+                                line.child(
+                                    svg()
+                                        .path("icons/star.svg")
+                                        .size(px(13.))
+                                        .text_color(theme.gold),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .text_color(theme.muted)
+                                    .child(format_date(&thread.date)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .text_size(px(13.))
+                            .text_color(theme.ink)
+                            .font_weight(weight)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(if thread.subject.is_empty() {
+                                        "(no subject)".to_string()
+                                    } else {
+                                        thread.subject.clone()
+                                    }),
+                            )
+                            .when(thread.message_count > 1, |line| {
+                                line.child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(theme.muted)
+                                        .child(thread.message_count.to_string()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .items_center()
+                            .text_size(px(12.))
+                            .text_color(theme.muted)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(thread.snippet.clone()),
+                            )
+                            .when(thread.has_attachments, |line| {
+                                line.child(
+                                    svg()
+                                        .path("icons/paperclip.svg")
+                                        .size(px(12.))
+                                        .flex_none()
+                                        .text_color(theme.muted),
+                                )
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let count = self.threads.len();
+        div()
+            .flex_none()
+            .w(px(410.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme.panel)
+            .border_r_1()
+            .border_color(theme.hairline)
+            .child(
+                div()
+                    .id("list-titlebar")
+                    .h(px(TITLEBAR_HEIGHT))
+                    .flex_none()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(
+                div()
+                    .px(px(16.))
+                    .pb(px(10.))
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(theme.hairline_soft)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.ink)
+                            .child(self.mailbox.title()),
+                    )
+                    .child(icon_button(
+                        "refresh",
+                        "icons/refresh-cw.svg",
+                        theme.ink_soft,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.refresh(&Refresh, window, cx)
+                        }),
+                    )),
+            )
+            .child(if count == 0 {
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(theme.muted)
+                    .child(if matches!(self.status, Status::Starting) || self.syncing {
+                        "Loading…"
+                    } else {
+                        "No conversations"
+                    })
+                    .into_any_element()
+            } else {
+                uniform_list(
+                    "threads",
+                    count,
+                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                        if range.end + 10 >= this.threads.len() {
+                            this.load_more(cx);
+                        }
+                        range
+                            .filter(|index| *index < this.threads.len())
+                            .map(|index| this.render_row(index, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.list_scroll)
+                .flex_1()
+                .into_any_element()
+            })
+    }
+
+    fn render_reading_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let open = self.open_thread.as_ref();
+        let starred = self
+            .selected_index()
+            .is_some_and(|index| self.threads[index].starred);
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(theme.paper)
+            .child(
+                div()
+                    .id("reader-titlebar")
+                    .h(px(TITLEBAR_HEIGHT))
+                    .flex_none()
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .border_b_1()
+                    .border_color(theme.hairline_soft)
+                    .window_control_area(WindowControlArea::Drag)
+                    .when(open.is_some(), |toolbar| {
+                        toolbar
+                            .when(self.mailbox == Mailbox::Inbox, |toolbar| {
+                                toolbar.child(icon_button(
+                                    "archive",
+                                    "icons/archive.svg",
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.archive(&Archive, window, cx)
+                                    }),
+                                ))
+                            })
+                            .when(self.mailbox != Mailbox::Trash, |toolbar| {
+                                toolbar.child(icon_button(
+                                    "trash",
+                                    "icons/trash.svg",
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.trash(&Trash, window, cx)
+                                    }),
+                                ))
+                            })
+                            .child(icon_button(
+                                "mark-unread",
+                                "icons/mail-open.svg",
+                                theme.ink_soft,
+                                theme,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.toggle_read(&ToggleRead, window, cx)
+                                }),
+                            ))
+                            .child(div().flex_1())
+                            .child(icon_button(
+                                "star",
+                                "icons/star.svg",
+                                if starred { theme.gold } else { theme.ink_soft },
+                                theme,
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.toggle_star(&ToggleStar, window, cx)
+                                }),
+                            ))
+                    }),
+            )
+            .child(match open {
+                Some(thread) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .pt(px(14.))
+                            .pb(px(6.))
+                            .text_size(px(22.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.ink)
+                            .child(
+                                thread
+                                    .get("subject")
+                                    .and_then(Value::as_str)
+                                    .filter(|subject| !subject.is_empty())
+                                    .unwrap_or("(no subject)")
+                                    .to_string(),
+                            ),
+                    )
+                    // The web view sizes itself to its parent, so the parent needs a definite
+                    // size rather than one that flex layout works out.
+                    .child(
+                        div().flex_1().min_h_0().relative().child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .children(self.reader.as_ref().map(|reader| reader.view.clone())),
+                        ),
+                    )
+                    .into_any_element(),
+                None => div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(13.))
+                    .text_color(theme.muted)
+                    .child(if self.selected.is_some() {
+                        "Loading…"
+                    } else {
+                        "No conversation selected"
+                    })
+                    .into_any_element(),
+            })
+    }
+
+    fn render_toast(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let toast = self.toast.as_ref()?;
+        let theme = self.theme;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(24.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("toast")
+                        .occlude()
+                        .px(px(16.))
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(16.))
+                        .rounded(px(10.))
+                        .shadow_lg()
+                        .bg(if theme.dark {
+                            theme.field
+                        } else {
+                            gpui::rgb(0x232323)
+                        })
+                        .text_color(gpui::rgb(0xf5f5f5))
+                        .text_size(px(13.))
+                        .child(toast.text.clone())
+                        .when(toast.undo_token.is_some(), |toast| {
+                            toast.child(
+                                div()
+                                    .id("toast-undo")
+                                    .cursor_pointer()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(gpui::rgb(0x9eb7ff))
+                                    .child("Undo")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.undo(&Undo, window, cx)
+                                    })),
+                            )
+                        }),
+                ),
+        )
+    }
+}
+
+fn icon_button(
+    id: &'static str,
+    icon: &'static str,
+    color: gpui::Rgba,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(30.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .cursor_pointer()
+        .hover(|button| button.bg(theme.field))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(on_click)
+        .child(svg().path(icon).size(px(17.)).text_color(color))
+}
+
+/// Formats a thread date the way the list does: a time for today, a day for this year, and a
+/// full date before that.
+fn format_date(value: &str) -> String {
+    let Ok(date) = DateTime::parse_from_rfc3339(value) else {
+        return String::new();
+    };
+    let date = date.with_timezone(&Local);
+    let now = Local::now();
+    if date.date_naive() == now.date_naive() {
+        date.format("%-I:%M %p").to_string()
+    } else if date.format("%Y").to_string() == now.format("%Y").to_string() {
+        date.format("%b %-d").to_string()
+    } else {
+        date.format("%b %-d, %Y").to_string()
+    }
+}
+
+impl Focusable for MailWindow {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for MailWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let root = div()
+            .key_context("MailWindow")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::archive))
+            .on_action(cx.listener(Self::trash))
+            .on_action(cx.listener(Self::toggle_star))
+            .on_action(cx.listener(Self::toggle_read))
+            .on_action(cx.listener(Self::refresh))
+            .on_action(cx.listener(Self::undo))
+            .size_full()
+            .relative()
+            .flex()
+            .bg(theme.sidebar)
+            .text_color(theme.ink)
+            .font_family(".SystemUIFont");
+        match &self.status {
+            Status::Failed(message) => root.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Fluxmail could not start"),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(480.))
+                            .text_size(px(13.))
+                            .text_color(theme.muted)
+                            .child(message.clone()),
+                    ),
+            ),
+            _ => root
+                .child(self.render_sidebar(cx))
+                .child(self.render_list(cx))
+                .child(self.render_reading_pane(cx))
+                .children(self.render_toast(cx)),
+        }
+    }
+}

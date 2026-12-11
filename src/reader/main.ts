@@ -1,0 +1,283 @@
+/**
+ * Renders a conversation inside the GPUI shell's WKWebView. The shell injects this script into
+ * an empty page and calls `window.fluxmailReader.render(payload)` with the thread to show.
+ *
+ * Each message body goes through the Electron reading pane's `buildEmailDocument`, so it is
+ * sanitized, themed and stripped of tracking pixels the same way, and is shown in a sandboxed
+ * frame without scripts. Link clicks and other requests go back to the shell as messages.
+ */
+import type { MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
+import {
+  applyContentScaling,
+  buildEmailDocument,
+  hasRemoteImages,
+  textToHtml,
+} from "../renderer/components/EmailHtml";
+import { isReplySubject } from "../renderer/email/quoted-reply";
+import { collectRemoteImageUrls } from "../renderer/email/remote-images";
+
+interface RenderPayload {
+  thread: MailThread;
+  darkMode: boolean;
+  blockRemoteImages: boolean;
+  /** The saved "load images through the relay" preference. */
+  imageRelay: boolean;
+  /** Whether the license includes the relay. */
+  imageRelayAvailable: boolean;
+}
+
+/** Remote images for one message, as in the Electron reading pane's `EmailHtml`. */
+type RemoteImages =
+  | { status: "blocked" }
+  | { status: "loading"; requestId: number }
+  | { status: "loaded"; relayUrls?: Record<string, string> };
+
+type ShellMessage =
+  | { type: "open"; url: string }
+  | { type: "proxy"; requestId: number; urls: string[] }
+  | { type: "ready"; threadId: string }
+  | { type: "error"; message: string };
+
+declare global {
+  interface Window {
+    fluxmailReader: {
+      render(payload: RenderPayload): void;
+      setDarkMode(dark: boolean): void;
+      relayed(requestId: number, relayUrls: Record<string, string> | null): void;
+    };
+    webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
+  }
+}
+
+const PALETTE = {
+  light: { background: "#ffffff", ink: "#232323", muted: "#777777", hairline: "#ececec" },
+  dark: { background: "#28292c", ink: "#eeeeee", muted: "#a0a0a0", hairline: "#3a3b3e" },
+};
+
+let current: RenderPayload | undefined;
+/** Messages whose "Load remote images" button was pressed in the open conversation. */
+const requestedImages = new Set<string>();
+const remoteImages = new Map<string, { policy: string; state: RemoteImages }>();
+let nextRequestId = 1;
+let cleanups: Array<() => void> = [];
+
+/** The shell reads messages as JSON strings. */
+function post(message: ShellMessage): void {
+  window.webkit?.messageHandlers?.fluxmail?.postMessage(JSON.stringify(message));
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function addressLabel(address: ReceivedAddress): string {
+  return address.name ? address.name : address.email;
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function applyTheme(dark: boolean): void {
+  const palette = dark ? PALETTE.dark : PALETTE.light;
+  const root = document.documentElement.style;
+  root.setProperty("--background", palette.background);
+  root.setProperty("--ink", palette.ink);
+  root.setProperty("--muted", palette.muted);
+  root.setProperty("--hairline", palette.hairline);
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+}
+
+function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElement {
+  const section = element("section", "message");
+  const header = element("header", "message-header");
+  const sender = message.from;
+  const avatar = element("div", "avatar", (sender?.name || sender?.email || "?").slice(0, 1));
+  const meta = element("div", "meta");
+  const from = element("div", "from");
+  from.append(element("strong", undefined, sender ? addressLabel(sender) : "Unknown sender"));
+  if (sender?.name) from.append(element("span", "email", ` <${sender.email}>`));
+  meta.append(from);
+  if (message.to.length) {
+    meta.append(element("div", "to", `to ${message.to.map(addressLabel).join(", ")}`));
+  }
+  header.append(avatar, meta, element("time", "date", formatDate(message.date)));
+  section.append(header);
+
+  const rawHtml =
+    message.body?.html ||
+    textToHtml(message.body?.text || message.snippet || "", {
+      reply: isReplySubject(message.subject),
+    });
+  const images = remoteImageState(message.id, rawHtml, payload);
+  const loadImages = images.status === "loaded";
+  if (!loadImages && hasRemoteImages(rawHtml)) {
+    const unavailable = payload.imageRelay && !payload.imageRelayAvailable;
+    const label = unavailable
+      ? "Image relay unavailable"
+      : images.status === "loading"
+        ? "Loading images…"
+        : "Load remote images";
+    const banner = element("button", "remote-images", label);
+    banner.type = "button";
+    banner.disabled = unavailable || images.status === "loading";
+    banner.addEventListener("click", () => {
+      requestedImages.add(message.id);
+      remoteImages.delete(message.id);
+      if (current) render(current);
+    });
+    section.append(banner);
+  }
+
+  const frame = element("iframe", "body");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.title = message.subject || "Message";
+  frame.srcdoc = buildEmailDocument(
+    rawHtml,
+    {},
+    loadImages,
+    payload.darkMode,
+    images.status === "loaded" ? images.relayUrls : undefined,
+  );
+  frame.addEventListener("load", () => attachFrame(frame));
+  section.append(frame);
+
+  if (message.attachments?.length) {
+    const list = element("ul", "attachments");
+    for (const attachment of message.attachments) {
+      if (attachment.disposition === "inline" && attachment.contentId) continue;
+      list.append(element("li", undefined, attachment.filename));
+    }
+    if (list.childElementCount) section.append(list);
+  }
+  return section;
+}
+
+/**
+ * Decides whether a message's remote images load, and through what. With the relay on, images
+ * only load through relay URLs the shell asks the mail service to sign; if the relay is
+ * unavailable or signing fails, they stay blocked rather than loading from the sender.
+ */
+function remoteImageState(
+  messageId: string,
+  rawHtml: string,
+  payload: RenderPayload,
+): RemoteImages {
+  const policy = `${payload.blockRemoteImages}:${payload.imageRelay}:${payload.imageRelayAvailable}`;
+  const saved = remoteImages.get(messageId);
+  if (saved?.policy === policy) return saved.state;
+  let state: RemoteImages;
+  if (payload.blockRemoteImages && !requestedImages.has(messageId)) state = { status: "blocked" };
+  else if (!payload.imageRelay) state = { status: "loaded" };
+  else if (!payload.imageRelayAvailable) state = { status: "blocked" };
+  else {
+    const urls = collectRemoteImageUrls(rawHtml);
+    if (!urls.length) state = { status: "loaded", relayUrls: {} };
+    else {
+      const requestId = nextRequestId++;
+      state = { status: "loading", requestId };
+      post({ type: "proxy", requestId, urls });
+    }
+  }
+  remoteImages.set(messageId, { policy, state });
+  return state;
+}
+
+function relayed(requestId: number, relayUrls: Record<string, string> | null): void {
+  for (const [messageId, saved] of remoteImages) {
+    if (saved.state.status !== "loading" || saved.state.requestId !== requestId) continue;
+    saved.state = relayUrls ? { status: "loaded", relayUrls } : { status: "blocked" };
+    if (!relayUrls) requestedImages.delete(messageId);
+    if (current) render(current);
+    return;
+  }
+}
+
+function attachFrame(frame: HTMLIFrameElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) return;
+  const resize = () => {
+    const scale = applyContentScaling(frameDocument, frame.clientWidth);
+    const root = frameDocument.getElementById("email-root");
+    const height = root
+      ? Math.max(root.scrollHeight, root.offsetHeight) * scale
+      : frameDocument.documentElement.scrollHeight;
+    frame.style.height = `${Math.max(40, Math.ceil(height))}px`;
+  };
+  resize();
+  const observer = new ResizeObserver(() => requestAnimationFrame(resize));
+  observer.observe(frameDocument.documentElement);
+  observer.observe(frame);
+  frameDocument.addEventListener("load", resize, true);
+  const openLink = (event: MouseEvent) => {
+    const link = (event.target as Element | null)?.closest("a");
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute("href");
+    if (href) post({ type: "open", url: href });
+  };
+  frameDocument.addEventListener("click", openLink);
+  cleanups.push(() => {
+    observer.disconnect();
+    frameDocument.removeEventListener("click", openLink);
+  });
+}
+
+function render(payload: RenderPayload): void {
+  const opened = current?.thread.id !== payload.thread.id;
+  if (opened) {
+    requestedImages.clear();
+    remoteImages.clear();
+  }
+  current = payload;
+  for (const cleanup of cleanups) cleanup();
+  cleanups = [];
+  applyTheme(payload.darkMode);
+  const root = document.getElementById("conversation") ?? document.body;
+  const messages = payload.thread.messages.map((message) => renderMessage(message, payload));
+  root.replaceChildren(...messages);
+  // Loading images or switching themes renders again; only a new conversation starts at the top.
+  if (opened) window.scrollTo(0, 0);
+  post({ type: "ready", threadId: payload.thread.id });
+}
+
+window.addEventListener("error", (event) =>
+  post({ type: "error", message: String(event.message) }),
+);
+
+window.fluxmailReader = {
+  render(payload) {
+    try {
+      render(payload);
+    } catch (error) {
+      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  },
+  relayed(requestId, relayUrls) {
+    try {
+      relayed(requestId, relayUrls);
+    } catch (error) {
+      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  },
+  setDarkMode(dark) {
+    if (current && current.darkMode !== dark) render({ ...current, darkMode: dark });
+    else applyTheme(dark);
+  },
+};

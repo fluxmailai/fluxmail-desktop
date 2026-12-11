@@ -1,0 +1,402 @@
+/**
+ * The mail service for the GPUI shell in `native/`. It runs the same runtime, cache, analytics and
+ * preferences as the Electron main process, and answers the same requests over stdin and stdout
+ * instead of Electron IPC.
+ *
+ * Each line on stdin is a request: `{"id": 1, "method": "fluxmail:mail:list", "params": {...}}`.
+ * Each line on stdout is a response, `{"id": 1, "result": ...}` or `{"id": 1, "error": AppError}`,
+ * or an event, `{"event": AppEvent}`. Logging goes to stderr, so stdout carries only protocol.
+ */
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { z } from "zod";
+import * as fluxmail from "fluxmail";
+import {
+  accountSchema,
+  appErrorSchema,
+  appEventSchema,
+  appearancePreferenceSchema,
+  bootstrapSchema,
+  composeInputSchema,
+  draftDeleteInputSchema,
+  draftRecipientFieldsInputSchema,
+  draftRecipientFieldsSchema,
+  draftResultSchema,
+  featureEventSchema,
+  imageRelayInputSchema,
+  imageRelayResultSchema,
+  IPC,
+  mailModifyInputSchema,
+  mailModifyResultSchema,
+  mailUndoInputSchema,
+  mailUndoResultSchema,
+  scheduledSendCancelInputSchema,
+  scheduledSendCancelResultSchema,
+  scheduledSendInputSchema,
+  scheduledSendResultSchema,
+  sendInputSchema,
+  sendResultSchema,
+  telemetryStatusSchema,
+  threadListInputSchema,
+  threadPageSchema,
+  threadPrefetchInputSchema,
+  threadSchema,
+  threadTargetSchema,
+  undoSendDelaySecondsSchema,
+  type AppEvent,
+  type SyncState,
+  type ThreadListInput,
+} from "../shared/contracts";
+import { parseExternalUrl } from "../shared/external-url";
+import { DesktopAnalytics } from "../main/analytics";
+import { MailCache } from "../main/cache";
+import { createCacheCipher } from "../main/cache-cipher";
+import { FakeFluxmailRuntime } from "../main/fake-runtime";
+import { FluxmailRuntime, prepareFluxmailConfiguration } from "../main/fluxmail-runtime";
+import { HostedImageRelay, HostedImageRelayAccess } from "../main/image-relay";
+import { mailboxRefreshInput } from "../main/mailbox-input";
+import { DesktopPreferences } from "../main/preferences";
+import { publicErrorPayload } from "../main/public-error";
+import { createSyncQueue, type SyncTrigger } from "../main/sync-queue";
+
+declare const __FLUXMAIL_GOOGLE_CLIENT_ID__: string;
+declare const __FLUXMAIL_GOOGLE_CLIENT_SECRET__: string;
+
+// stdout carries the protocol, so anything a library logs goes to stderr.
+console.log = console.error;
+console.info = console.error;
+console.debug = console.error;
+
+process.umask(0o077);
+process.env.FLUXMAIL_DATA_DIR ??= path.join(homedir(), ".fluxmail");
+
+const userDataDir = process.env.FLUXMAIL_DESKTOP_USER_DATA_DIR;
+const appVersion = process.env.FLUXMAIL_DESKTOP_VERSION ?? "0.0.0";
+const packaged = process.env.FLUXMAIL_DESKTOP_PACKAGED === "1";
+const fakeMail = !packaged && process.env.FLUXMAIL_DESKTOP_FAKE_MAIL === "1";
+
+type Runtime = FluxmailRuntime | FakeFluxmailRuntime;
+type Handler = (params: unknown) => Promise<unknown>;
+
+let runtime: Runtime | null = null;
+let imageRelay: HostedImageRelay | null = null;
+let analytics: DesktopAnalytics | null = null;
+let cache: MailCache | null = null;
+let preferences: DesktopPreferences | null = null;
+let startupError: unknown;
+let syncState: SyncState = { status: "idle" };
+let activeMailboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
+let activeViewSyncing = false;
+let pollTimer: NodeJS.Timeout | undefined;
+let shuttingDown = false;
+const syncQueue = createSyncQueue(runSync);
+const handlers = new Map<string, Handler>();
+
+function send(message: unknown): void {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function sendEvent(event: AppEvent): void {
+  send({ event: appEventSchema.parse(event) });
+}
+
+function handle<TSchema extends z.ZodType, TResultSchema extends z.ZodType>(
+  method: string,
+  schema: TSchema,
+  resultSchema: TResultSchema,
+  callback: (input: z.infer<TSchema>) => Promise<z.input<TResultSchema>> | z.input<TResultSchema>,
+): void {
+  handlers.set(method, async (params) => resultSchema.parse(await callback(schema.parse(params))));
+}
+
+async function dispatch(line: string): Promise<void> {
+  let id: unknown;
+  try {
+    const request = z
+      .object({ id: z.number().int(), method: z.string(), params: z.unknown().optional() })
+      .parse(JSON.parse(line));
+    id = request.id;
+    const handler = handlers.get(request.method);
+    if (!handler) throw new Error(`Fluxmail does not support ${request.method} here yet.`);
+    const result = await handler(request.params ?? undefined);
+    send({ id, result: result ?? null });
+  } catch (error) {
+    send({ id: typeof id === "number" ? id : null, error: publicErrorPayload(error) });
+  }
+}
+
+function requireRuntime(): Runtime {
+  if (!runtime) throw new Error("Fluxmail is still starting.");
+  return runtime;
+}
+
+function requireAnalytics(): DesktopAnalytics {
+  if (!analytics) throw new Error("Fluxmail analytics is not ready.");
+  return analytics;
+}
+
+function requirePreferences(): DesktopPreferences {
+  if (!preferences) throw new Error("Fluxmail preferences are not ready.");
+  return preferences;
+}
+
+async function openTrustedExternal(rawUrl: string): Promise<void> {
+  const url = parseExternalUrl(rawUrl);
+  if (!url) throw new Error("Fluxmail only opens web and email links.");
+  await new Promise<void>((resolve, reject) =>
+    execFile("/usr/bin/open", [url.toString()], (error) => (error ? reject(error) : resolve())),
+  );
+}
+
+async function createServices(): Promise<void> {
+  if (!userDataDir) throw new Error("FLUXMAIL_DESKTOP_USER_DATA_DIR is not set.");
+  preferences = new DesktopPreferences(userDataDir);
+  await preferences.load();
+  analytics = new DesktopAnalytics({
+    dataDir: process.env.FLUXMAIL_DATA_DIR!,
+    packaged,
+    appVersion,
+  });
+  prepareFluxmailConfiguration(
+    fluxmail,
+    __FLUXMAIL_GOOGLE_CLIENT_ID__,
+    __FLUXMAIL_GOOGLE_CLIENT_SECRET__,
+  );
+  cache = new MailCache(userDataDir, createCacheCipher(fluxmail.loadConfig().encryptionKey));
+  const onCacheChanged = () => sendEvent({ type: "cache-changed" });
+  const onLicenseChanged = () => {
+    void disableImageRelayIfUnavailable().finally(() => sendEvent({ type: "license-changed" }));
+  };
+  runtime = fakeMail
+    ? new FakeFluxmailRuntime({ analytics, onCacheChanged, onLicenseChanged })
+    : new FluxmailRuntime({
+        cache,
+        analytics,
+        openExternal: openTrustedExternal,
+        resolveAttachment: async () => {
+          throw new Error("Attachments are not available in this version of Fluxmail yet.");
+        },
+        onNewMessages: (messages) => {
+          if (messages.length) sendEvent({ type: "new-mail", count: messages.length });
+        },
+        onCacheChanged,
+        onViewSyncChanged: sendViewSyncStatus,
+        onLicenseChanged,
+      });
+  await runtime.initialize();
+  analytics.captureStarted({
+    cacheState: cache.hasCachedMail ? "hit" : "miss",
+    onboardingComplete: runtime.accounts().length > 0,
+  });
+}
+
+async function runSync(trigger: SyncTrigger, input = activeMailboxInput): Promise<void> {
+  if (!runtime) return;
+  setSyncState({ status: "syncing", lastSyncedAt: syncState.lastSyncedAt });
+  try {
+    await runtime.refresh(trigger, input);
+    setSyncState({ status: "idle", lastSyncedAt: new Date().toISOString() });
+  } catch (error) {
+    setSyncState({
+      status: "error",
+      error: publicErrorPayload(error).message,
+      lastSyncedAt: syncState.lastSyncedAt,
+    });
+  } finally {
+    schedulePolling();
+  }
+}
+
+function schedulePolling(): void {
+  clearTimeout(pollTimer);
+  if (!runtime || shuttingDown) return;
+  pollTimer = setTimeout(() => void syncQueue.request("poll"), 60_000);
+  pollTimer.unref();
+}
+
+function setSyncState(state: SyncState): void {
+  syncState = state;
+  sendEvent({ type: "sync-status", state });
+}
+
+function setActiveMailbox(input: ThreadListInput): void {
+  activeMailboxInput = mailboxRefreshInput(input);
+  sendViewSyncStatus();
+}
+
+function sendViewSyncStatus(): void {
+  const syncing = runtime?.isViewSyncing(activeMailboxInput) ?? false;
+  if (syncing === activeViewSyncing) return;
+  activeViewSyncing = syncing;
+  sendEvent({ type: "view-sync-status", syncing });
+}
+
+function registerHandlers(): void {
+  handle(IPC.startupError, z.undefined(), appErrorSchema.nullable(), () =>
+    startupError ? publicErrorPayload(startupError) : null,
+  );
+  handle(IPC.bootstrap, z.undefined(), bootstrapSchema, async () => {
+    if (startupError) throw startupError;
+    await disableImageRelayIfUnavailable();
+    const prefs = requirePreferences();
+    const bootstrap = await requireRuntime().bootstrap(syncState);
+    return {
+      ...bootstrap,
+      desktopVersion: appVersion,
+      preferences: {
+        appearance: prefs.appearance(),
+        dockBadge: prefs.dockBadge(),
+        openNextAfterArchive: prefs.openNextAfterArchive(),
+        blockRemoteImages: prefs.blockRemoteImages(),
+        imageRelay: prefs.imageRelay(),
+        undoSendDelaySeconds: prefs.undoSendDelaySeconds(),
+      },
+    };
+  });
+  handle(IPC.imagesProxy, imageRelayInputSchema, imageRelayResultSchema, (urls) =>
+    requireImageRelay().proxy(urls),
+  );
+  handle(IPC.accountsList, z.undefined(), z.array(accountSchema), () =>
+    requireRuntime().accounts(),
+  );
+  handle(IPC.mailList, threadListInputSchema, threadPageSchema, (input) => {
+    setActiveMailbox(input);
+    return requireRuntime().listThreads(input);
+  });
+  handle(IPC.mailSearch, threadListInputSchema, threadPageSchema, (input) => {
+    setActiveMailbox(input);
+    return requireRuntime().listThreads(input, true);
+  });
+  handle(IPC.mailThread, threadTargetSchema, threadSchema, (target) =>
+    requireRuntime().getThread(target.accountId, target.threadId),
+  );
+  handle(IPC.mailPrefetch, threadPrefetchInputSchema, z.undefined(), (targets) => {
+    requireRuntime().prefetchThreads(targets);
+    return undefined;
+  });
+  handle(IPC.mailModify, mailModifyInputSchema, mailModifyResultSchema, (input) =>
+    requireRuntime().modify(input.targets, input.action, input.undoable),
+  );
+  handle(IPC.mailUndo, mailUndoInputSchema, mailUndoResultSchema, ({ token }) =>
+    requireRuntime().undo(token),
+  );
+  handle(IPC.draftSave, composeInputSchema, draftResultSchema, (input) =>
+    requireRuntime().saveDraft(input),
+  );
+  handle(IPC.draftDelete, draftDeleteInputSchema, z.void(), (input) =>
+    requireRuntime().deleteDraft(input.accountId, input.draftId),
+  );
+  handle(
+    IPC.draftRecipientFields,
+    draftRecipientFieldsInputSchema,
+    draftRecipientFieldsSchema.optional(),
+    (input) => requireRuntime().draftRecipientFields(input.accountId, input.draftId),
+  );
+  handle(IPC.draftSend, sendInputSchema, sendResultSchema, (input) => requireRuntime().send(input));
+  handle(IPC.draftSchedule, scheduledSendInputSchema, scheduledSendResultSchema, (input) =>
+    requireRuntime().schedule(input),
+  );
+  handle(
+    IPC.draftCancelScheduled,
+    scheduledSendCancelInputSchema,
+    scheduledSendCancelResultSchema,
+    (input) => requireRuntime().cancelScheduled(input.scheduleId),
+  );
+  handle(IPC.syncRefresh, threadListInputSchema, z.void(), async (input) => {
+    activeMailboxInput = mailboxRefreshInput(input);
+    await syncQueue.request("manual", activeMailboxInput);
+  });
+  handle(IPC.telemetryStatus, z.undefined(), telemetryStatusSchema, () =>
+    requireAnalytics().status(),
+  );
+  handle(IPC.telemetrySet, z.boolean(), telemetryStatusSchema, (enabled) =>
+    requireAnalytics().setEnabled(enabled),
+  );
+  handle(
+    IPC.preferencesAppearanceSet,
+    appearancePreferenceSchema,
+    appearancePreferenceSchema,
+    (appearance) => requirePreferences().setAppearance(appearance),
+  );
+  handle(IPC.preferencesOpenNextAfterArchiveSet, z.boolean(), z.boolean(), (enabled) =>
+    requirePreferences().setOpenNextAfterArchive(enabled),
+  );
+  handle(IPC.preferencesBlockRemoteImagesSet, z.boolean(), z.boolean(), (enabled) =>
+    requirePreferences().setBlockRemoteImages(enabled),
+  );
+  handle(
+    IPC.preferencesUndoSendDelaySet,
+    undoSendDelaySecondsSchema,
+    undoSendDelaySecondsSchema,
+    (delay) => requirePreferences().setUndoSendDelaySeconds(delay),
+  );
+  handle(IPC.analyticsFeature, featureEventSchema, z.void(), (event) =>
+    requireAnalytics().captureFeature(event),
+  );
+  handle(IPC.systemOpenExternal, z.url(), z.void(), openTrustedExternal);
+}
+
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearTimeout(pollTimer);
+  await Promise.allSettled([runtime?.shutdown(), analytics?.shutdown()]);
+  cache?.close();
+  process.exit(0);
+}
+
+async function main(): Promise<void> {
+  try {
+    await createServices();
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code !== "incompatible_store") throw error;
+    startupError = error;
+    cache?.close();
+    runtime = null;
+  }
+  registerHandlers();
+  const lines = createInterface({ input: process.stdin });
+  lines.on("line", (line) => {
+    if (line.trim()) void dispatch(line);
+  });
+  // The shell closes stdin when it quits, so the sidecar never outlives it.
+  lines.on("close", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
+  send({ ready: true });
+  if (!startupError) void syncQueue.request("startup");
+}
+
+main().catch((error: unknown) => {
+  console.error("Fluxmail could not start:", error);
+  send({ fatal: publicErrorPayload(error) });
+  process.exit(1);
+});
+
+// The same checks as the Electron main process: images only go through the hosted relay, and the
+// relay preference turns off when the license no longer includes it.
+async function disableImageRelayIfUnavailable(): Promise<void> {
+  try {
+    if (!runtime || !preferences) return;
+    if (!runtime.license().canUsePrivateImageRelay && preferences.imageRelay()) {
+      await preferences.setImageRelay(false);
+    }
+  } catch {
+    // Leave the saved preference untouched when the license state is unknown.
+  }
+}
+
+function requireImageRelay(): HostedImageRelay {
+  if (imageRelay) return imageRelay;
+  const access = new HostedImageRelayAccess(
+    (forceRefresh) => requireRuntime().imageRelayLicenseLease(forceRefresh),
+    (input, init) => fetch(input, init),
+    () => requireRuntime().imageRelayAccessDenied(),
+  );
+  imageRelay = new HostedImageRelay(
+    (forceRefresh) => access.token(forceRefresh),
+    (input, init) => fetch(input, init),
+  );
+  return imageRelay;
+}

@@ -1,0 +1,186 @@
+//! Fluxmail Desktop on GPUI. The window is drawn here in Rust, and the mail service runs in a Node
+//! process that reuses the Electron app's main-process code (`src/sidecar/index.ts`).
+
+mod app;
+mod bridge;
+mod demo;
+mod model;
+mod reader;
+mod theme;
+
+use std::{
+    borrow::Cow,
+    fs::{self, File},
+    os::fd::AsRawFd as _,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context as _, Result, bail};
+use gpui::{
+    App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, SharedString, TaskExt as _,
+    TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+};
+
+use crate::{
+    app::{
+        Archive, MailWindow, Refresh, SelectNext, SelectPrevious, ToggleRead, ToggleStar, Trash,
+        Undo,
+    },
+    bridge::{Bridge, SidecarConfig},
+};
+
+actions!(fluxmail, [Quit]);
+
+/// The icons in `native/assets/icons`, built into the binary.
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let bytes: &'static [u8] = match path {
+            "icons/archive.svg" => include_bytes!("../assets/icons/archive.svg"),
+            "icons/clock-3.svg" => include_bytes!("../assets/icons/clock-3.svg"),
+            "icons/file-text.svg" => include_bytes!("../assets/icons/file-text.svg"),
+            "icons/inbox.svg" => include_bytes!("../assets/icons/inbox.svg"),
+            "icons/mail.svg" => include_bytes!("../assets/icons/mail.svg"),
+            "icons/mail-open.svg" => include_bytes!("../assets/icons/mail-open.svg"),
+            "icons/paperclip.svg" => include_bytes!("../assets/icons/paperclip.svg"),
+            "icons/refresh-cw.svg" => include_bytes!("../assets/icons/refresh-cw.svg"),
+            "icons/search.svg" => include_bytes!("../assets/icons/search.svg"),
+            "icons/send.svg" => include_bytes!("../assets/icons/send.svg"),
+            "icons/shield-exclamation-point.svg" => {
+                include_bytes!("../assets/icons/shield-exclamation-point.svg")
+            }
+            "icons/star.svg" => include_bytes!("../assets/icons/star.svg"),
+            "icons/trash.svg" => include_bytes!("../assets/icons/trash.svg"),
+            _ => return Ok(None),
+        };
+        Ok(Some(Cow::Borrowed(bytes)))
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+/// Where the Electron app keeps its profile, which this shell shares: the test directory in a
+/// debug build, as `AGENTS.md` describes, and Application Support otherwise. A release build
+/// ignores the test directory, as a packaged Electron app does.
+fn user_data_dir() -> Result<PathBuf> {
+    if cfg!(debug_assertions)
+        && let Some(directory) = std::env::var_os("FLUXMAIL_DESKTOP_TEST_DATA_DIR")
+    {
+        return Ok(PathBuf::from(directory));
+    }
+    let home = std::env::var_os("HOME").context("HOME is not set")?;
+    Ok(Path::new(&home).join("Library/Application Support/Fluxmail"))
+}
+
+/// Holds the profile for this process, so two copies of Fluxmail never write the same cache.
+/// The lock lasts as long as the returned file stays open.
+fn lock_profile(directory: &Path) -> Result<File> {
+    fs::create_dir_all(directory)?;
+    // Take this lock before checking Electron's: Electron checks this one after taking its own
+    // (`src/main/native-shell-lock.ts`), so at most one of the two runs.
+    let file = File::create(directory.join("fluxmail-native.lock"))?;
+    // SAFETY: `file` is open, and flock only reads its descriptor.
+    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if !locked {
+        bail!(
+            "Another copy of Fluxmail is using the profile in {}.",
+            directory.display()
+        );
+    }
+    if electron_is_running(directory) {
+        bail!(
+            "Fluxmail is already open with the profile in {}. Quit it first, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to use another profile.",
+            directory.display()
+        );
+    }
+    Ok(file)
+}
+
+/// Electron's single-instance lock is a `SingletonLock` link to `<host>-<pid>`.
+fn electron_is_running(directory: &Path) -> bool {
+    let Ok(target) = fs::read_link(directory.join("SingletonLock")) else {
+        return false;
+    };
+    let Some(pid) = target
+        .to_string_lossy()
+        .rsplit('-')
+        .next()
+        .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+    else {
+        return false;
+    };
+    // SAFETY: Signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+fn sidecar_config(user_data_dir: PathBuf) -> SidecarConfig {
+    let root = std::env::var_os("FLUXMAIL_NATIVE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    SidecarConfig {
+        node: std::env::var_os("FLUXMAIL_NODE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("node")),
+        script: root.join(".vite/sidecar/sidecar.cjs"),
+        user_data_dir,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+fn main() -> Result<()> {
+    env_logger::init();
+    let user_data_dir = user_data_dir()?;
+    let _lock = lock_profile(&user_data_dir)?;
+    let demo = demo::steps_from_env()?;
+    let (bridge, notices) = Bridge::start(sidecar_config(user_data_dir))?;
+
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            cx.bind_keys([
+                KeyBinding::new("j", SelectNext, Some("MailWindow")),
+                KeyBinding::new("down", SelectNext, Some("MailWindow")),
+                KeyBinding::new("k", SelectPrevious, Some("MailWindow")),
+                KeyBinding::new("up", SelectPrevious, Some("MailWindow")),
+                KeyBinding::new("e", Archive, Some("MailWindow")),
+                KeyBinding::new("#", Trash, Some("MailWindow")),
+                KeyBinding::new("s", ToggleStar, Some("MailWindow")),
+                KeyBinding::new("shift-u", ToggleRead, Some("MailWindow")),
+                KeyBinding::new("z", Undo, Some("MailWindow")),
+                KeyBinding::new("cmd-z", Undo, Some("MailWindow")),
+                KeyBinding::new("cmd-r", Refresh, Some("MailWindow")),
+                KeyBinding::new("cmd-q", Quit, None),
+            ]);
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.set_menus([Menu::new("Fluxmail").items([MenuItem::action("Quit Fluxmail", Quit)])]);
+
+            let shutdown_bridge = bridge.clone();
+            cx.on_app_quit(move |_| {
+                let bridge = shutdown_bridge.clone();
+                async move { bridge.shutdown() }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
+
+            let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Fluxmail".into()),
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(16.), px(16.))),
+                    }),
+                    window_min_size: Some(size(px(900.), px(560.))),
+                    ..Default::default()
+                },
+                move |window, cx| cx.new(|cx| MailWindow::new(bridge, notices, demo, window, cx)),
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+    Ok(())
+}

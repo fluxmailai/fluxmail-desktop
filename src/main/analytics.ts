@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { app } from "electron";
 import {
   createTelemetry,
   isTelemetryEnabled,
@@ -30,7 +29,8 @@ export type PerformanceMetric =
 
 interface AnalyticsOptions {
   dataDir: string;
-  packaged?: boolean;
+  packaged: boolean;
+  appVersion: string;
   createClient?: typeof createTelemetry;
   testClient?: boolean;
 }
@@ -42,7 +42,7 @@ export class DesktopAnalytics {
 
   constructor(private readonly options: AnalyticsOptions) {
     mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
-    this.packaged = options.packaged ?? app.isPackaged;
+    this.packaged = options.packaged;
     this.createClient = options.createClient ?? createTelemetry;
     this.client = this.createClient({
       dataDir: options.dataDir,
@@ -138,7 +138,7 @@ export class DesktopAnalytics {
         product_surface: "mail_app",
         client_platform: "desktop",
         deployment_environment: "production",
-        desktop_app_version: app.getVersion(),
+        desktop_app_version: this.options.appVersion,
         mcp_version: VERSION,
         electron_version: process.versions.electron,
         operating_system: process.platform,
