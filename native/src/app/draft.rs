@@ -222,8 +222,13 @@ impl MailWindow {
             .map_or(0, |bootstrap| bootstrap.preferences.undo_send_delay_seconds);
         let bridge = self.bridge.clone();
         let theme = self.theme;
+        let accounts = self
+            .bootstrap
+            .as_ref()
+            .map(|bootstrap| bootstrap.accounts.clone())
+            .unwrap_or_default();
         let composer = cx.new(|cx| {
-            Composer::new(
+            let mut composer = Composer::new(
                 bridge,
                 theme,
                 account_id,
@@ -231,7 +236,9 @@ impl MailWindow {
                 Seed::Draft(seed),
                 window,
                 cx,
-            )
+            );
+            composer.load_senders(accounts, None, cx);
+            composer
         });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.draft_event(event, window, cx)

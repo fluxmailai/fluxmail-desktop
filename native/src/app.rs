@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 mod actions;
 mod compose;
+mod delivery;
 mod draft;
 mod labels;
 mod menu;
@@ -122,9 +123,11 @@ pub struct MailWindow {
     syncing: bool,
     sync_error: Option<SharedString>,
     toast: Option<Toast>,
-    /// A sent message's notice, kept apart from `toast` like the Electron app's delivery notices,
-    /// so another toast doesn't take away its Undo.
-    delivery: Option<Toast>,
+    /// Sent messages' notices, kept apart from `toast` like the Electron app's delivery
+    /// notices, oldest first.
+    deliveries: Vec<delivery::DeliveryNotice>,
+    /// Numbers the notices for messages sent at once.
+    delivery_sequence: u64,
     composer: Option<(Entity<Composer>, Subscription)>,
     /// The open conversation's saved draft, under it in the reading pane.
     draft: Option<draft::OpenDraft>,
@@ -257,7 +260,8 @@ impl MailWindow {
             syncing: false,
             sync_error: None,
             toast: None,
-            delivery: None,
+            deliveries: Vec::new(),
+            delivery_sequence: 0,
             composer: None,
             draft: None,
             after_draft: None,
@@ -484,8 +488,12 @@ impl MailWindow {
                     | Step::Send
                     | Step::CloseCompose
                     | Step::DiscardCompose
+                    | Step::Attach(_)
                     | Step::DumpCompose
-                    | Step::UndoSend) => this.demo_compose(step, window, cx),
+                    | Step::UndoSend(_)
+                    | Step::DumpDeliveries
+                    | Step::ScheduleSend(_)
+                    | Step::Sender(_)) => this.demo_compose(step, window, cx),
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
@@ -520,7 +528,7 @@ impl MailWindow {
             Notice::Event(event) => match event.get("type").and_then(Value::as_str) {
                 Some("cache-changed") => {
                     self.load_bootstrap(false, cx);
-                    self.reload_threads(cx);
+                    self.refresh_threads(cx);
                 }
                 Some("accounts-changed") | Some("license-changed") => {
                     self.load_bootstrap(false, cx)
@@ -704,12 +712,20 @@ impl MailWindow {
     /// Loads the open mailbox again from the top, as many rows as are shown now, so a background
     /// reload doesn't shrink a scrolled list. Closes the open conversation if it left the list.
     fn reload_threads(&mut self, cx: &mut Context<Self>) {
-        self.load_threads(false, cx);
+        self.load_threads(false, false, cx);
+    }
+
+    /// Reloads the list as [`Self::reload_threads`] does but keeps the open conversation when it
+    /// leaves the list, as the Electron app's `preserveSelection` does after a change from
+    /// elsewhere, an undo, or a message leaving its undo delay. A scheduled message opened from
+    /// Scheduled stays open as a draft this way.
+    fn refresh_threads(&mut self, cx: &mut Context<Self>) {
+        self.load_threads(false, true, cx);
     }
 
     /// `search` asks the mail provider for the first page, as submitting a search does in the
     /// Electron app. Later pages and reloads read the results the service keeps.
-    fn load_threads(&mut self, search: bool, cx: &mut Context<Self>) {
+    fn load_threads(&mut self, search: bool, keep_open: bool, cx: &mut Context<Self>) {
         self.list_generation += 1;
         self.loading_list = true;
         let generation = self.list_generation;
@@ -756,7 +772,8 @@ impl MailWindow {
                         this.prune_checked();
                         this.next_cursor = next_cursor;
                         this.total_count = total_count;
-                        if this.selected.is_some() && this.selected_index().is_none() {
+                        if !keep_open && this.selected.is_some() && this.selected_index().is_none()
+                        {
                             this.close_thread(cx);
                         }
                     }
@@ -841,7 +858,7 @@ impl MailWindow {
         self.total_count = 0;
         self.close_thread(cx);
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.load_threads(search, cx);
+        self.load_threads(search, false, cx);
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
@@ -1223,7 +1240,7 @@ impl MailWindow {
         cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| match result {
-                Ok(_) => this.reload_threads(cx),
+                Ok(_) => this.refresh_threads(cx),
                 Err(error) => this.show_toast(error.to_string(), None, cx),
             })
             .ok();
@@ -1860,7 +1877,7 @@ impl MailWindow {
 
     /// The sent message's notice above the latest toast, at the bottom of the window.
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.toast.is_none() && self.delivery.is_none() {
+        if self.toast.is_none() && self.deliveries.is_empty() {
             return None;
         }
         Some(
@@ -1873,30 +1890,37 @@ impl MailWindow {
                 .flex_col()
                 .items_center()
                 .gap(px(8.))
-                .children(self.delivery.as_ref().map(|toast| {
-                    self.render_toast(
-                        "delivery",
-                        toast,
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.undo_send(cx)),
-                    )
-                }))
+                .children(self.render_deliveries(cx))
                 .children(self.toast.as_ref().map(|toast| {
                     self.render_toast(
-                        "toast",
-                        toast,
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.undo(&Undo, window, cx)
+                        "toast".into(),
+                        toast.text.clone(),
+                        toast.undo_token.is_some().then(|| {
+                            let undo = cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.undo(&Undo, window, cx)
+                            });
+                            ("Undo", undo)
+                        }),
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.toast = None;
+                            cx.notify();
                         }),
                     )
                 })),
         )
     }
 
+    /// A notice at the bottom of the window, with a button such as Undo when `action` is given
+    /// and one that dismisses it, as the Electron app's toasts have.
     fn render_toast(
         &self,
-        id: &'static str,
-        toast: &Toast,
-        on_undo: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        id: gpui::ElementId,
+        text: SharedString,
+        action: Option<(
+            &'static str,
+            impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        )>,
+        on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let theme = self.theme;
         div()
@@ -1916,18 +1940,25 @@ impl MailWindow {
             })
             .text_color(gpui::rgb(0xf5f5f5))
             .text_size(px(13.))
-            .child(toast.text.clone())
-            .when(toast.undo_token.is_some(), |toast| {
-                toast.child(
-                    div()
-                        .id("undo")
-                        .cursor_pointer()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(gpui::rgb(0x9eb7ff))
-                        .child("Undo")
-                        .on_click(on_undo),
-                )
-            })
+            .child(text)
+            .children(action.map(|(label, on_click)| {
+                div()
+                    .id("action")
+                    .cursor_pointer()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui::rgb(0x9eb7ff))
+                    .child(label)
+                    .on_click(on_click)
+            }))
+            .child(
+                div()
+                    .id("dismiss")
+                    .cursor_pointer()
+                    .text_color(gpui::rgb(0xb5b5b5))
+                    .hover(|button| button.text_color(gpui::rgb(0xf5f5f5)))
+                    .child("×")
+                    .on_click(on_dismiss),
+            )
     }
 }
 

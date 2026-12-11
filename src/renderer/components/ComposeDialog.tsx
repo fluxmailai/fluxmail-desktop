@@ -24,7 +24,8 @@ import { quotedReplyCitation } from "../../shared/quoted-reply";
 import { composerBody } from "../email/composer-body";
 import { parseAddressField, replyRecipient } from "../../shared/addresses";
 import { SendControls } from "./SendControls";
-import { defaultSender, SenderSelect, useSendAsIdentities } from "./SenderSelect";
+import { defaultSender } from "../../shared/senders";
+import { SenderSelect, useSendAsIdentities } from "./SenderSelect";
 
 export type ComposeDelivery =
   | { kind: "sent" }

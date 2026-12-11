@@ -73,7 +73,8 @@ import {
   shouldOfferReplyAll,
 } from "../../shared/reply-recipients";
 import { SendControls } from "./SendControls";
-import { defaultSender, SenderSelect, useSendAsIdentities } from "./SenderSelect";
+import { defaultSender } from "../../shared/senders";
+import { SenderSelect, useSendAsIdentities } from "./SenderSelect";
 import type { MailtoFields } from "../../shared/mailto";
 
 interface Props {

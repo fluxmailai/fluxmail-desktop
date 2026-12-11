@@ -68,7 +68,17 @@ pub enum Step {
     Send,
     CloseCompose,
     DiscardCompose,
-    UndoSend,
+    /// Chooses the nth address in the open composer's From menu.
+    Sender(usize),
+    /// Attaches files to the open composer, as if picked in the file panel.
+    Attach(Vec<String>),
+    /// Undo on the nth delivery notice, oldest first, or on the latest that has one.
+    UndoSend(Option<usize>),
+    /// Schedules the open composer's message for a local time, as the Send at field would, or
+    /// for the field's first time without one.
+    ScheduleSend(String),
+    /// Logs the delivery notices.
+    DumpDeliveries,
     Quit,
 }
 
@@ -121,7 +131,21 @@ fn parse(line: &str) -> Result<Step> {
         "send" => Step::Send,
         "close-compose" => Step::CloseCompose,
         "discard-compose" => Step::DiscardCompose,
-        "undo-send" => Step::UndoSend,
+        // Paths are relative to the working directory, as the file panel's are absolute.
+        "attach" => {
+            let directory = std::env::current_dir()?;
+            Step::Attach(
+                argument
+                    .split_whitespace()
+                    .map(|path| directory.join(path).to_string_lossy().into_owned())
+                    .collect(),
+            )
+        }
+        "undo-send" if argument.is_empty() => Step::UndoSend(None),
+        "undo-send" => Step::UndoSend(Some(argument.parse()?)),
+        "dump-deliveries" => Step::DumpDeliveries,
+        "sender" => Step::Sender(argument.parse()?),
+        "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),
         "press" => Step::Press(argument.to_string()),
         "focus-reader" => Step::FocusReader,

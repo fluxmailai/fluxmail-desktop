@@ -1,0 +1,26 @@
+# Attaches two files to a new message and sends it, then tries 21 files at once and 19 plus 2.
+wait 3000
+setting undo-send 0
+wait 800
+compose
+wait 1500
+compose-field to grace@example.com
+compose-field subject Files
+compose-body Two files attached.
+attach README.md native/assets/icons/paperclip.svg
+wait 1000
+dump-compose
+send
+wait 2500
+compose
+wait 1500
+attach README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md 
+wait 1000
+attach README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md README.md
+wait 1000
+attach README.md native/assets/icons/paperclip.svg
+wait 1000
+dump-compose
+discard-compose
+wait 1000
+quit

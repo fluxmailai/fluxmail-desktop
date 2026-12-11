@@ -40,6 +40,10 @@ pub enum EditorMessage {
         key: EditorKey,
     },
     Focus,
+    /// A link in the quoted message.
+    Open {
+        url: String,
+    },
     /// What `openDraft` worked out, once the draft's own text is in the editor.
     Draft(Box<OpenedDraft>),
     /// WebKit's content process ended. The page is reloading, and posts `Loaded` again.
@@ -123,6 +127,13 @@ impl EditorView {
             .run(format!("window.fluxmailEditor.openDraft({input});"));
     }
 
+    /// Shows `message` under the text behind a toggle, as the Electron composer quotes the
+    /// message a reply answers.
+    pub fn set_quoted(&mut self, message: &Value) {
+        self.web
+            .run(format!("window.fluxmailEditor.setQuoted({message});"));
+    }
+
     pub fn set_placeholder(&mut self, text: &str) {
         let text = json!(text);
         self.web
@@ -145,8 +156,12 @@ impl EditorView {
         let colors = json!({
             "background": css(theme.paper),
             "ink": css(theme.ink),
+            "muted": css(theme.muted),
             "mutedFaint": css(theme.muted_faint),
             "accent": css(theme.accent),
+            "hairline": css(theme.hairline),
+            "field": css(theme.field),
+            "dark": theme.dark,
         });
         self.web
             .run(format!("window.fluxmailEditor.setTheme({colors});"));

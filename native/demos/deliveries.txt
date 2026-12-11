@@ -1,0 +1,26 @@
+# Sends two messages inside the undo delay and takes back the first from its own notice, which
+# leaves the second's Undo in place.
+wait 3000
+compose
+wait 1200
+compose-field to grace@example.com
+compose-field subject First
+compose-body One.
+wait 400
+send
+wait 1500
+compose
+wait 1200
+compose-field to grace@example.com
+compose-field subject Second
+compose-body Two.
+wait 400
+send
+wait 1500
+dump-deliveries
+undo-send 0
+wait 1500
+dump-deliveries
+wait 9000
+dump-deliveries
+quit

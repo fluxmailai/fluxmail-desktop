@@ -1,0 +1,35 @@
+# Schedules a new message and a reply for the Send at field's first time, refuses a time in the
+# past, cancels the reply's schedule from its notice, then opens the scheduled message from the
+# Scheduled mailbox, which cancels its schedule so it opens as a draft to edit.
+wait 3000
+compose
+wait 1200
+compose-field to grace@example.com
+compose-field subject Later
+compose-body See you tomorrow.
+wait 400
+schedule-send 2020-01-01 09:00
+wait 800
+schedule-send
+wait 2500
+dump-deliveries
+open 0
+wait 2000
+reply
+wait 1500
+compose-body Replying later.
+wait 400
+schedule-send
+wait 2500
+dump-deliveries
+undo-send
+wait 2000
+dump-deliveries
+mailbox scheduled
+wait 2000
+open 0
+wait 3000
+dump-compose
+mailbox scheduled
+wait 2000
+quit

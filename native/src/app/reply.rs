@@ -161,6 +161,7 @@ impl MailWindow {
             cc: start.cc,
             subject: start.subject,
             attachments: Vec::new(),
+            message: context.message.clone(),
         };
         let attachments = context.message["attachments"]
             .as_array()
@@ -214,8 +215,18 @@ impl MailWindow {
         let (bridge, theme, account_id) =
             (self.bridge.clone(), self.theme, context.account_id.clone());
         let kind = seed.kind;
+        // A reply sends from its conversation's account. One goes out by default from the address
+        // the message was sent to, and a forward from the primary address.
+        let accounts: Vec<_> = self
+            .bootstrap
+            .iter()
+            .flat_map(|bootstrap| &bootstrap.accounts)
+            .filter(|account| account.id == account_id)
+            .cloned()
+            .collect();
+        let reply_to = (kind != ReplyKind::Forward).then_some(&context.message);
         let composer = cx.new(|cx| {
-            Composer::new(
+            let mut composer = Composer::new(
                 bridge,
                 theme,
                 account_id,
@@ -223,7 +234,9 @@ impl MailWindow {
                 Seed::Reply(seed),
                 window,
                 cx,
-            )
+            );
+            composer.load_senders(accounts, reply_to, cx);
+            composer
         });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.reply_event(event, window, cx)

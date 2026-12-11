@@ -10,9 +10,15 @@ import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 import type { ComposeAttachment, DraftRecipientFields, MailMessage } from "../shared/contracts";
 import { formatAddresses, replyRecipient } from "../shared/addresses";
+import {
+  applyContentScaling,
+  buildEmailDocument,
+  textToHtml,
+} from "../renderer/components/EmailHtml";
 import { composerBody } from "../renderer/email/composer-body";
 import { editorHtmlFromEmail, emailHtmlFromEditor } from "../renderer/email/editor-html";
-import { quotedReplyTarget } from "../renderer/email/quoted-reply";
+import { isReplySubject, quotedReplyTarget } from "../renderer/email/quoted-reply";
+import { quotedReplyCitation } from "../shared/quoted-reply";
 
 type Command =
   | "bold"
@@ -41,6 +47,8 @@ type ShellMessage =
   /** The text the shell set with `setContent`, as the editor reads it back. */
   | { type: "content"; html: string; text: string }
   | ({ type: "state" } & EditorState)
+  /** A link in the quoted message, which the shell opens in the browser. */
+  | { type: "open"; url: string }
   /** Command-Enter sends, and Escape closes the composer. */
   | { type: "key"; key: "send" | "escape" }
   | { type: "focus" }
@@ -59,8 +67,12 @@ type ShellMessage =
 interface Theme {
   background: string;
   ink: string;
+  muted: string;
   mutedFaint: string;
   accent: string;
+  hairline: string;
+  field: string;
+  dark: boolean;
 }
 
 declare global {
@@ -69,6 +81,8 @@ declare global {
       setContent(html: string, focus: boolean): void;
       /** The hint shown while the message is empty, such as "Write a reply". */
       setPlaceholder(text: string): void;
+      /** The message a reply answers, shown under the text behind a toggle. */
+      setQuoted(message: MailMessage | null): void;
       openDraft(input: {
         draft: MailMessage;
         /** The conversation's other messages, oldest first. */
@@ -95,7 +109,12 @@ function post(message: ShellMessage): void {
 
 const root = document.getElementById("editor")!;
 const placeholder = document.getElementById("placeholder")!;
+const quotedBlock = document.getElementById("quoted")!;
+const quotedToggle = document.getElementById("quoted-toggle")!;
+const quotedContent = document.getElementById("quoted-content")!;
 let lastState = "";
+let quotedMessage: MailMessage | null = null;
+let darkMode = false;
 
 const editor = new Editor({
   element: root,
@@ -173,12 +192,71 @@ function postState(): void {
 // A click below the text, in the empty part of the page, puts the caret at the end, as the
 // Electron composer's padding does.
 document.addEventListener("mousedown", (event) => {
-  if (event.target instanceof Element && event.target.closest(".tiptap")) return;
+  if (event.target instanceof Element && event.target.closest(".tiptap, #quoted")) return;
   event.preventDefault();
   editor.commands.focus("end");
 });
 
+quotedToggle.addEventListener("click", () => {
+  quotedContent.hidden = !quotedContent.hidden;
+  quotedToggle.title = quotedContent.hidden ? "Show quoted message" : "Hide quoted message";
+  renderQuoted();
+});
+
+/**
+ * Shows the quoted message as the reader shows a message, sanitized by the Electron app's
+ * `buildEmailDocument` in a frame without scripts. Remote images stay blocked, since the
+ * editor page loads only data URLs.
+ */
+function renderQuoted(): void {
+  quotedBlock.hidden = !quotedMessage;
+  document.body.classList.toggle("quoting", Boolean(quotedMessage));
+  const meta = document.getElementById("quoted-meta")!;
+  const body = document.getElementById("quoted-body")!;
+  body.replaceChildren();
+  if (!quotedMessage || quotedContent.hidden) return;
+  meta.textContent = quotedReplyCitation(quotedMessage);
+  const rawHtml =
+    quotedMessage.body?.html ||
+    textToHtml(quotedMessage.body?.text || quotedMessage.snippet || "", {
+      reply: isReplySubject(quotedMessage.subject),
+    });
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.title = quotedMessage.subject || "Quoted message";
+  frame.srcdoc = buildEmailDocument(rawHtml, {}, false, darkMode);
+  frame.addEventListener("load", () => {
+    const frameDocument = frame.contentDocument;
+    if (!frameDocument) return;
+    const resize = () => {
+      const scale = applyContentScaling(frameDocument, frame.clientWidth);
+      const emailRoot = frameDocument.getElementById("email-root");
+      const height = emailRoot
+        ? Math.max(emailRoot.scrollHeight, emailRoot.offsetHeight) * scale
+        : frameDocument.documentElement.scrollHeight;
+      frame.style.height = `${Math.max(40, Math.ceil(height))}px`;
+    };
+    resize();
+    new ResizeObserver(() => requestAnimationFrame(resize)).observe(frameDocument.documentElement);
+    frameDocument.addEventListener("click", (event) => {
+      const link = (event.target as Element | null)?.closest("a");
+      if (!link) return;
+      event.preventDefault();
+      const href = link.getAttribute("href");
+      if (href) post({ type: "open", url: href });
+    });
+  });
+  body.append(frame);
+}
+
 window.fluxmailEditor = {
+  setQuoted(message) {
+    quotedMessage = message;
+    quotedContent.hidden = true;
+    quotedToggle.title = "Show quoted message";
+    renderQuoted();
+  },
   setPlaceholder(text) {
     placeholder.textContent = text;
   },
@@ -203,6 +281,8 @@ window.fluxmailEditor = {
     });
     editor.commands.setContent(editorHtmlFromEmail(body.html), { emitUpdate: false });
     showPlaceholder();
+    // As the Electron composer does, the original shows under a draft that quotes it.
+    window.fluxmailEditor.setQuoted(quoted ?? null);
     // A reply saved with no recipients goes to the message it answers, as the Electron
     // composer fills it in.
     const to = recipientFields?.to ?? formatAddresses(draft.to);
@@ -244,8 +324,15 @@ window.fluxmailEditor = {
     const style = document.documentElement.style;
     style.setProperty("--background", theme.background);
     style.setProperty("--ink", theme.ink);
+    style.setProperty("--muted", theme.muted);
     style.setProperty("--muted-faint", theme.mutedFaint);
     style.setProperty("--accent", theme.accent);
+    style.setProperty("--hairline", theme.hairline);
+    style.setProperty("--field", theme.field);
+    if (darkMode !== theme.dark) {
+      darkMode = theme.dark;
+      renderQuoted();
+    }
   },
 };
 

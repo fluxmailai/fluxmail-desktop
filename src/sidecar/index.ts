@@ -46,6 +46,7 @@ import {
   scheduledSendCancelResultSchema,
   scheduledSendInputSchema,
   scheduledSendResultSchema,
+  sendAsIdentitySchema,
   sendInputSchema,
   sendResultSchema,
   telemetryStatusSchema,
@@ -68,6 +69,7 @@ import {
 } from "../shared/reply-recipients";
 import { forwardSubject, replySubject } from "../renderer/email/quoted-reply";
 import { parseExternalUrl } from "../shared/external-url";
+import { defaultSender } from "../shared/senders";
 import { DesktopAnalytics } from "../main/analytics";
 import { MailCache } from "../main/cache";
 import { createCacheCipher } from "../main/cache-cipher";
@@ -118,6 +120,7 @@ const NATIVE = {
   attachmentWrite: "fluxmail:native:attachment:write",
   attachmentAdd: "fluxmail:native:attachment:add",
   replyOptions: "fluxmail:native:reply:options",
+  senders: "fluxmail:native:senders",
   addressesParse: "fluxmail:native:addresses:parse",
 } as const;
 
@@ -494,6 +497,36 @@ function registerHandlers(): void {
         replyAll: reply(true),
         forwardSubject: forwardSubject(message.subject),
       };
+    },
+  );
+  // The addresses each account sends from, for the composer's From menu, with the one Electron's
+  // `defaultSender` picks when the composer names none. An account whose list fails to load is
+  // left out, as the Electron composer leaves it out until a later load succeeds.
+  handle(
+    NATIVE.senders,
+    z.object({ accountIds: z.array(z.string()).max(100), replyTo: messageSchema.optional() }),
+    z.array(
+      z.object({
+        accountId: z.string(),
+        identities: z.array(sendAsIdentitySchema),
+        defaultEmail: z.string().optional(),
+      }),
+    ),
+    async ({ accountIds, replyTo }) => {
+      const lists = await Promise.allSettled(
+        accountIds.map((accountId) => requireRuntime().sendAs(accountId)),
+      );
+      return lists.flatMap((list, index) =>
+        list.status === "fulfilled"
+          ? [
+              {
+                accountId: accountIds[index]!,
+                identities: list.value,
+                defaultEmail: defaultSender(list.value, replyTo)?.email,
+              },
+            ]
+          : [],
+      );
     },
   );
   handle(

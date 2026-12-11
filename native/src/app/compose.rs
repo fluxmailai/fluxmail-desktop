@@ -3,6 +3,8 @@
 //! message is the TipTap editor in [`EditorView`]. Drafts save 1.5 seconds after a change, one
 //! save at a time, and sending waits for the last save so the sent message replaces its draft.
 
+mod sender;
+
 use std::{sync::Arc, time::Duration};
 
 use futures::{
@@ -41,11 +43,86 @@ pub enum ComposerEvent {
 
 pub enum Delivery {
     Sent,
-    /// Sends at `send_at` unless the schedule is canceled first.
+    /// Sends at `send_at`, at the end of the undo delay, unless the schedule is canceled first.
     Undo {
         schedule_id: String,
         send_at: String,
     },
+    /// Sends at the time the user chose.
+    Scheduled {
+        schedule_id: String,
+        send_at: String,
+    },
+}
+
+/// When a message goes: now, after the undo delay, or at a time the user chose.
+#[derive(Clone, Debug, PartialEq)]
+enum Timing {
+    Now,
+    Delay(u32),
+    /// An ISO time in UTC, as the mail service's schema takes it.
+    At(String),
+}
+
+impl Timing {
+    fn new(send_at: Option<String>, undo_send_delay: u32) -> Self {
+        match send_at {
+            Some(send_at) => Timing::At(send_at),
+            None if undo_send_delay > 0 => Timing::Delay(undo_send_delay),
+            None => Timing::Now,
+        }
+    }
+
+    /// Adds `delaySeconds` or `sendAt` to a send request.
+    fn apply(&self, input: &mut Value) {
+        match self {
+            Timing::Now => {}
+            Timing::Delay(seconds) => input["delaySeconds"] = (*seconds).into(),
+            Timing::At(send_at) => input["sendAt"] = send_at.as_str().into(),
+        }
+    }
+
+    fn delivery(&self, scheduled: Option<ScheduledResult>) -> Delivery {
+        match (self, scheduled) {
+            (Timing::Now, _) | (_, None) => Delivery::Sent,
+            (Timing::Delay(_), Some(scheduled)) => Delivery::Undo {
+                schedule_id: scheduled.schedule_id,
+                send_at: scheduled.send_at,
+            },
+            (Timing::At(_), Some(scheduled)) => Delivery::Scheduled {
+                schedule_id: scheduled.schedule_id,
+                send_at: scheduled.send_at,
+            },
+        }
+    }
+}
+
+/// The schedule field's first time: an hour from now, rounded up to five minutes, as in the
+/// Electron app.
+fn default_schedule_time(now: chrono::DateTime<chrono::Local>) -> String {
+    use chrono::Timelike as _;
+    let later = now + chrono::Duration::hours(1);
+    let minutes = later.minute().div_ceil(5) * 5;
+    let rounded = later
+        .with_second(0)
+        .and_then(|time| time.with_nanosecond(0))
+        .and_then(|time| time.with_minute(0))
+        .map(|time| time + chrono::Duration::minutes(minutes.into()))
+        .unwrap_or(later);
+    rounded.format(SCHEDULE_FORMAT).to_string()
+}
+
+/// How the schedule field writes a time, in place of the Electron app's date picker.
+const SCHEDULE_FORMAT: &str = "%Y-%m-%d %H:%M";
+
+/// Reads the schedule field as local time, in UTC for the mail service, if it is in the future.
+fn schedule_time(text: &str, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    let time = chrono::NaiveDateTime::parse_from_str(text.trim(), SCHEDULE_FORMAT).ok()?;
+    let time = time.and_local_timezone(chrono::Local).earliest()?;
+    (time > now).then(|| {
+        time.with_timezone(&chrono::Utc)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,6 +164,8 @@ pub struct ReplySeed {
     pub subject: String,
     /// The forwarded message's attachment tokens.
     pub attachments: Vec<Value>,
+    /// The message replied to or forwarded, which shows under the text behind a toggle.
+    pub message: Value,
 }
 
 /// What a reply was started with, to send it and to tell whether it changed.
@@ -202,6 +281,14 @@ pub struct Composer {
     format: EditorState,
     /// The address field shown in place of the Electron app's `window.prompt` for a link.
     link: Option<Entity<TextField>>,
+    /// The time to send at, while the user picks one.
+    schedule: Option<Entity<TextField>>,
+    /// The addresses the From menu offers.
+    senders: sender::Senders,
+    /// The message a reply answers, shown under the editor's text behind a toggle.
+    quoted: Option<Value>,
+    /// Whether the message being sent goes at a chosen time, for the Send button's label.
+    scheduling: bool,
     draft_id: Option<String>,
     /// Counts changes, so a save knows whether the draft changed again while it ran.
     revision: u64,
@@ -308,6 +395,10 @@ impl Composer {
             text: String::new(),
             format: EditorState::default(),
             link: None,
+            schedule: None,
+            scheduling: false,
+            senders: sender::Senders::default(),
+            quoted: None,
             draft_id: None,
             revision: 0,
             saved_revision: 0,
@@ -339,6 +430,7 @@ impl Composer {
             Seed::Reply(reply) => {
                 composer.mode = Mode::Reply;
                 composer.attachments = reply.attachments;
+                composer.quoted = Some(reply.message);
                 composer.show_cc = !reply.cc.is_empty();
                 let target = ReplyTarget {
                     kind: reply.kind,
@@ -387,6 +479,7 @@ impl Composer {
         for field in [&self.to, &self.cc, &self.bcc, &self.subject]
             .into_iter()
             .chain(self.link.as_ref())
+            .chain(self.schedule.as_ref())
         {
             field.update(cx, |field, cx| field.set_theme(theme, cx));
         }
@@ -429,7 +522,9 @@ impl Composer {
     pub fn demo_summary(&self, cx: &App) -> String {
         let fields = self.fields(cx);
         format!(
-            "to {:?}, cc {:?}, bcc {:?}, subject {:?}, text {:?}, bold {}, attachments {}",
+            "from {:?} ({}), to {:?}, cc {:?}, bcc {:?}, subject {:?}, text {:?}, bold {}, attachments {}",
+            self.sender_email(),
+            self.account_id,
             fields.to,
             fields.cc,
             fields.bcc,
@@ -520,6 +615,9 @@ impl Composer {
                 if let Some(editor) = &mut self.editor {
                     let first = editor.set_loaded();
                     editor.set_theme(&theme);
+                    if let Some(quoted) = &self.quoted {
+                        editor.set_quoted(quoted);
+                    }
                     if let Some(reply) = &self.reply {
                         editor.set_placeholder(match reply.kind {
                             ReplyKind::Reply => "Write a reply",
@@ -565,6 +663,19 @@ impl Composer {
                 cx.notify();
             }
             EditorMessage::Draft(draft) => self.opened_draft(*draft, window, cx),
+            // The service checks that the link is a web or email address before opening it.
+            EditorMessage::Open { url } => {
+                let request = self
+                    .bridge
+                    .request::<Value>("fluxmail:system:open-external", json!(url));
+                cx.spawn(async move |this, cx| {
+                    if let Err(error) = request.await {
+                        this.update(cx, |_, cx| cx.emit(ComposerEvent::Error(error.to_string())))
+                            .ok();
+                    }
+                })
+                .detach();
+            }
             EditorMessage::Ended => {
                 if let Some(editor) = &mut self.editor {
                     editor.content_process_ended();
@@ -705,11 +816,18 @@ impl Composer {
 
     /// Sends the message, after the undo delay when the user set one.
     pub fn send(&mut self, _: &SendMessage, _: &mut Window, cx: &mut Context<Self>) {
+        self.deliver(None, cx);
+    }
+
+    /// Sends the message at `send_at`, or else now or after the undo delay.
+    fn deliver(&mut self, send_at: Option<String>, cx: &mut Context<Self>) {
         if self.finishing {
             return;
         }
+        let timing = Timing::new(send_at, self.undo_send_delay);
+        self.scheduling = matches!(timing, Timing::At(_));
         if let Some(reply) = self.reply.clone() {
-            return self.send_reply(reply, cx);
+            return self.send_reply(reply, timing, cx);
         }
         self.finishing = true;
         self.sending = true;
@@ -720,7 +838,6 @@ impl Composer {
         let account_id = self.account_id.clone();
         let known_draft = self.draft_id.clone();
         let save = self.save.clone();
-        let delay = self.undo_send_delay;
         cx.spawn(async move |this, cx| {
             let delivered = async {
                 let (mut input, parsed) = compose_input(&bridge, &account_id, &fields)
@@ -734,22 +851,19 @@ impl Composer {
                 if let Some(draft_id) = known_draft.or(pending) {
                     input["draftId"] = draft_id.into();
                 }
-                if delay == 0 {
+                if timing == Timing::Now {
                     bridge
                         .request::<Value>("fluxmail:draft:send", input)
                         .await
                         .map_err(|error| error.to_string())?;
                     return Ok(Delivery::Sent);
                 }
-                input["delaySeconds"] = delay.into();
+                timing.apply(&mut input);
                 let scheduled = bridge
                     .request::<ScheduledResult>("fluxmail:draft:schedule", input)
                     .await
                     .map_err(|error| error.to_string())?;
-                Ok::<_, String>(Delivery::Undo {
-                    schedule_id: scheduled.schedule_id,
-                    send_at: scheduled.send_at,
-                })
+                Ok::<_, String>(timing.delivery(Some(scheduled)))
             }
             .await;
             this.update(cx, |this, cx| {
@@ -787,7 +901,7 @@ impl Composer {
     /// Sends a reply or forward with the Electron quick reply's checks and wording. A reply with
     /// nothing written, or a forward with no recipient, does nothing, as its disabled Send button
     /// does in the Electron app.
-    fn send_reply(&mut self, reply: ReplyTarget, cx: &mut Context<Self>) {
+    fn send_reply(&mut self, reply: ReplyTarget, timing: Timing, cx: &mut Context<Self>) {
         let fields = self.fields(cx);
         let forwarding = reply.kind == ReplyKind::Forward;
         let blank = |text: &str| text.trim().is_empty();
@@ -801,7 +915,6 @@ impl Composer {
         cx.notify();
         let bridge = self.bridge.clone();
         let account_id = self.account_id.clone();
-        let delay = self.undo_send_delay;
         cx.spawn(async move |this, cx| {
             let delivered = async {
                 let parsed: Vec<ParsedField> = bridge
@@ -830,19 +943,17 @@ impl Composer {
                 if reply.names_recipients && to.addresses.is_empty() {
                     return Err("Add a recipient before sending this reply.".into());
                 }
-                let request = reply_request(&reply, &account_id, &fields, [to, cc, bcc], delay);
-                let delivery = match request {
+                let request = reply_request(&reply, &account_id, &fields, [to, cc, bcc], &timing);
+                let scheduled = match request {
                     ReplyRequest::Forward(input) => bridge
                         .request::<Option<ScheduledResult>>("fluxmail:mail:forward", input)
                         .await
-                        .map_err(|error| error.to_string())?
-                        .map(Delivery::from),
+                        .map_err(|error| error.to_string())?,
                     ReplyRequest::Schedule(input) => Some(
                         bridge
                             .request::<ScheduledResult>("fluxmail:draft:schedule", input)
                             .await
-                            .map_err(|error| error.to_string())?
-                            .into(),
+                            .map_err(|error| error.to_string())?,
                     ),
                     ReplyRequest::Send(input) => {
                         bridge
@@ -852,7 +963,7 @@ impl Composer {
                         None
                     }
                 };
-                Ok(Some(delivery.unwrap_or(Delivery::Sent)))
+                Ok(Some(timing.delivery(scheduled)))
             }
             .await;
             this.update(cx, |this, cx| {
@@ -994,6 +1105,55 @@ impl Composer {
         cx.notify();
     }
 
+    /// Shows or hides the field for a time to send at, as the Electron app's More send options
+    /// button does.
+    fn toggle_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.schedule.take().is_some() {
+            self.focus_editor(window, cx);
+            return cx.notify();
+        }
+        let theme = self.theme;
+        let field = cx.new(|cx| {
+            TextField::new(theme, cx)
+                .placeholder("YYYY-MM-DD HH:MM")
+                .hint("Press Return to schedule")
+        });
+        field.update(cx, |field, cx| {
+            field.set_text(&default_schedule_time(chrono::Local::now()), window, cx)
+        });
+        let subscription = cx.subscribe_in(&field, window, |this, _, event, window, cx| {
+            match event {
+                TextFieldEvent::Submit(text) => {
+                    let text = text.clone();
+                    return this.schedule_send(&text, window, cx);
+                }
+                TextFieldEvent::Cancel => {
+                    this.schedule = None;
+                    this.focus_editor(window, cx);
+                }
+                _ => return,
+            }
+            cx.notify();
+        });
+        self._subscriptions.push(subscription);
+        let focus = field.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.schedule = Some(field);
+        cx.notify();
+    }
+
+    /// Schedules the message for the time in the schedule field.
+    fn schedule_send(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(send_at) = schedule_time(text, chrono::Local::now()) else {
+            return cx.emit(ComposerEvent::Error(
+                "Choose a send time in the future.".to_string(),
+            ));
+        };
+        self.schedule = None;
+        self.focus_editor(window, cx);
+        self.deliver(Some(send_at), cx);
+    }
+
     fn title(&self, cx: &App) -> SharedString {
         let subject = self.subject.read(cx).text().trim();
         if subject.is_empty() {
@@ -1011,6 +1171,67 @@ impl Composer {
             (Mode::Draft, false, true) => "Saved",
             (Mode::Reply, ..) | (_, false, false) => "",
         }
+    }
+
+    /// Opens the file panel and attaches what the user picks, as the Electron toolbar's Attach
+    /// files button does.
+    fn pick_attachments(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let paths = paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            this.update(cx, |this, cx| this.add_files(paths, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Has the sidecar hold the files at `paths`, then shows them with the others. A message
+    /// takes 20 files at most, and the sidecar refuses one over the size limit.
+    pub fn add_files(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        if paths.len() > MAX_ATTACHMENTS {
+            return cx.emit(ComposerEvent::Error(
+                "You can attach up to 20 files at a time.".to_string(),
+            ));
+        }
+        let request = self
+            .bridge
+            .request::<Vec<Value>>("fluxmail:native:attachment:add", json!(paths));
+        cx.spawn(async move |this, cx| {
+            let added = request.await;
+            this.update(cx, |this, cx| match added {
+                Err(error) => cx.emit(ComposerEvent::Error(error.to_string())),
+                // Counted once the files are added, since more may have come in meanwhile.
+                Ok(added) if this.attachments.len() + added.len() > MAX_ATTACHMENTS => {
+                    release_attachments(&this.bridge, &added);
+                    cx.emit(ComposerEvent::Error(
+                        "You can attach up to 20 files to a message.".to_string(),
+                    ));
+                }
+                Ok(added) => {
+                    log::debug!("attached {} files", added.len());
+                    this.attachments.extend(added);
+                    if let Some(reply) = &mut this.reply {
+                        reply.attachments_changed = true;
+                    }
+                    this.changed(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn remove_attachment(&mut self, token: &str, cx: &mut Context<Self>) {
@@ -1234,7 +1455,11 @@ impl Composer {
                 .flex_none()
                 .bg(theme.hairline)
         };
-        let send_label = if self.sending { "Sending..." } else { "Send" };
+        let send_label = match (self.sending, self.scheduling) {
+            (true, true) => "Scheduling...",
+            (true, false) => "Sending...",
+            (false, _) => "Send",
+        };
         let send = div()
             .id("send")
             .h(px(37.))
@@ -1244,7 +1469,7 @@ impl Composer {
             .items_center()
             .justify_center()
             .gap(px(7.))
-            .rounded(px(9.))
+            .rounded_l(px(9.))
             .bg(theme.accent)
             .text_color(gpui::white())
             .text_size(px(11.))
@@ -1265,6 +1490,34 @@ impl Composer {
                     .text_color(gpui::white()),
             )
             .child(send_label);
+        // More send options, beside Send as in the Electron app.
+        let options = div()
+            .id("send-options")
+            .h(px(37.))
+            .w(px(30.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_r(px(9.))
+            .border_l_1()
+            .border_color(rgba(0xffffff40))
+            .bg(theme.accent)
+            .when(self.sending, |button| button.opacity(0.52))
+            .when(!self.sending, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|button| button.bg(theme.accent_deep))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_schedule(window, cx)
+                    }))
+            })
+            .child(
+                svg()
+                    .path("icons/chevron-down.svg")
+                    .size(px(15.))
+                    .text_color(gpui::white()),
+            );
+        let send = div().flex_none().flex().child(send).child(options);
         let tools = div()
             .flex()
             .items_center()
@@ -1300,6 +1553,10 @@ impl Composer {
                 button("link", "icons/link.svg", format.link, true).on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_link(window, cx)),
                 ),
+            )
+            .child(
+                button("attach", "icons/paperclip.svg", false, true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_attachments(cx))),
             )
             .child(separator())
             .child(
@@ -1431,6 +1688,7 @@ impl Render for Composer {
         let reply = self.reply.as_ref();
         let shows_fields = reply.is_none_or(ReplyTarget::shows_fields);
         let shows_subject = reply.is_none_or(|reply| reply.kind == ReplyKind::Forward);
+        let sender = self.render_sender(cx);
         let panel = div()
             .id("compose")
             .key_context(KEY_CONTEXT)
@@ -1442,14 +1700,17 @@ impl Render for Composer {
             .bg(theme.paper)
             .text_color(theme.ink)
             .children(header)
-            .when(shows_fields, |panel| {
+            .when(shows_fields || sender.is_some(), |panel| {
                 panel.child(
                     div()
                         .flex_none()
                         .px(px(17.))
                         .pt(px(4.))
-                        .child(self.render_recipients(cx))
-                        .when(shows_subject, |fields| {
+                        .children(sender)
+                        .when(shows_fields, |fields| {
+                            fields.child(self.render_recipients(cx))
+                        })
+                        .when(shows_fields && shows_subject, |fields| {
                             fields.child(self.render_row("Subject", &self.subject))
                         }),
                 )
@@ -1465,24 +1726,26 @@ impl Render for Composer {
                 ),
             )
             .children(self.render_attachments(cx))
-            .children(self.link.clone().map(|link| {
-                div()
-                    .flex_none()
-                    .px(px(14.))
-                    .py(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .border_t_1()
-                    .border_color(theme.hairline_soft)
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(theme.muted)
-                            .child("Link address"),
-                    )
-                    .child(div().flex_1().child(link))
+            .children(
+                self.link
+                    .clone()
+                    .map(|link| field_bar("Link address", link, theme)),
+            )
+            .children(self.schedule.clone().map(|schedule| {
+                field_bar("Send at", schedule.clone(), theme).child(
+                    super::secondary_button("schedule", theme)
+                        .child(
+                            svg()
+                                .path("icons/clock-3.svg")
+                                .size(px(15.))
+                                .text_color(theme.ink_soft),
+                        )
+                        .child("Schedule")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            let text = schedule.read(cx).text().to_string();
+                            this.schedule_send(&text, window, cx)
+                        })),
+                )
             }))
             .child(self.render_footer(cx));
         if self.mode != Mode::Dialog {
@@ -1522,6 +1785,9 @@ impl Drop for Composer {
         release_attachments(&self.bridge, &self.attachments);
     }
 }
+
+/// The most files a message carries, as in the Electron app.
+const MAX_ATTACHMENTS: usize = 20;
 
 /// Lets the sidecar forget attachment tokens the composer no longer holds.
 pub(super) fn release_attachments(bridge: &Bridge, attachments: &[Value]) {
@@ -1574,15 +1840,6 @@ async fn compose_input(
     Ok((input, parsed))
 }
 
-impl From<ScheduledResult> for Delivery {
-    fn from(scheduled: ScheduledResult) -> Self {
-        Delivery::Undo {
-            schedule_id: scheduled.schedule_id,
-            send_at: scheduled.send_at,
-        }
-    }
-}
-
 enum ReplyRequest {
     Forward(Value),
     Schedule(Value),
@@ -1596,7 +1853,7 @@ fn reply_request(
     account_id: &str,
     fields: &Fields,
     [to, cc, bcc]: [&ParsedField; 3],
-    delay: u32,
+    timing: &Timing,
 ) -> ReplyRequest {
     let mut input = if reply.kind == ReplyKind::Forward {
         json!({
@@ -1634,13 +1891,11 @@ fn reply_request(
     if let Some(from) = &fields.from {
         input["from"] = from.as_str().into();
     }
-    if delay > 0 {
-        input["delaySeconds"] = delay.into();
-    }
-    match reply.kind {
-        ReplyKind::Forward => ReplyRequest::Forward(input),
-        _ if delay > 0 => ReplyRequest::Schedule(input),
-        _ => ReplyRequest::Send(input),
+    timing.apply(&mut input);
+    match (reply.kind, timing) {
+        (ReplyKind::Forward, _) => ReplyRequest::Forward(input),
+        (_, Timing::Now) => ReplyRequest::Send(input),
+        _ => ReplyRequest::Schedule(input),
     }
 }
 
@@ -1657,6 +1912,27 @@ fn validate(parsed: &[ParsedField], fields: &Fields) -> Result<(), String> {
 }
 
 /// The name in front of a compose field, such as "To".
+/// A labeled field in a bar above the footer, such as the link address or the time to send at.
+fn field_bar(label: &'static str, field: Entity<TextField>, theme: Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .px(px(14.))
+        .py(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .border_t_1()
+        .border_color(theme.hairline_soft)
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(11.))
+                .text_color(theme.muted)
+                .child(label),
+        )
+        .child(div().flex_1().child(field))
+}
+
 fn field_label(label: &'static str, theme: Theme) -> gpui::Div {
     div()
         .w(px(58.))
@@ -1701,8 +1977,13 @@ impl super::MailWindow {
         let bridge = self.bridge.clone();
         let theme = self.theme;
         self.menu = None;
-        let composer =
-            cx.new(|cx| Composer::new(bridge, theme, account_id, delay, Seed::New, window, cx));
+        let accounts = bootstrap.accounts.clone();
+        let composer = cx.new(|cx| {
+            let mut composer =
+                Composer::new(bridge, theme, account_id, delay, Seed::New, window, cx);
+            composer.load_senders(accounts, None, cx);
+            composer
+        });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.composer_event(event, window, cx)
         });
@@ -1731,104 +2012,13 @@ impl super::MailWindow {
         self.reload_threads(cx);
     }
 
-    /// Says the message was sent, with Undo while it waits out the undo delay.
-    pub(super) fn show_delivered(&mut self, delivery: &Delivery, cx: &mut Context<Self>) {
-        match delivery {
-            Delivery::Sent => self.show_delivery("Message sent.", None, super::TOAST_DURATION, cx),
-            Delivery::Undo {
-                schedule_id,
-                send_at,
-            } => {
-                let until = chrono::DateTime::parse_from_rfc3339(send_at)
-                    .ok()
-                    .and_then(|send_at| {
-                        (send_at.with_timezone(&chrono::Utc) - chrono::Utc::now())
-                            .to_std()
-                            .ok()
-                    })
-                    .unwrap_or_default();
-                self.show_delivery("Message sent.", Some(schedule_id.clone()), until, cx);
-            }
-        }
-    }
-
-    /// Shows a sent message's notice for `duration`. With a schedule, the notice offers Undo
-    /// until the message goes, and then the list reloads to show it in Sent, as the Electron app
-    /// does.
-    fn show_delivery(
-        &mut self,
-        text: &str,
-        schedule_id: Option<String>,
-        duration: Duration,
-        cx: &mut Context<Self>,
-    ) {
-        log::debug!("delivery {text:?}, undo {}", schedule_id.is_some());
-        let sending = schedule_id.is_some();
-        let dismiss = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(duration).await;
-            this.update(cx, |this, cx| {
-                this.delivery = None;
-                if sending {
-                    this.load_bootstrap(false, cx);
-                    this.reload_threads(cx);
-                }
-                cx.notify();
-            })
-            .ok();
-        });
-        self.delivery = Some(super::Toast {
-            text: text.to_string().into(),
-            undo_token: schedule_id,
-            _dismiss: dismiss,
-        });
-        cx.notify();
-    }
-
-    /// Cancels the message in its undo delay, which leaves it in Drafts.
-    pub(super) fn undo_send(&mut self, cx: &mut Context<Self>) {
-        let Some(schedule_id) = self
-            .delivery
-            .as_mut()
-            .and_then(|delivery| delivery.undo_token.take())
-        else {
-            return;
-        };
-        let request = self.bridge.request::<Value>(
-            "fluxmail:draft:cancel-scheduled",
-            json!({ "scheduleId": schedule_id }),
-        );
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            this.update(cx, |this, cx| match result {
-                Ok(_) => {
-                    // The draft can open in the reading pane again.
-                    this.finished_draft = None;
-                    this.show_delivery(
-                        "Sending canceled. The message is in Drafts.",
-                        None,
-                        super::TOAST_DURATION,
-                        cx,
-                    );
-                    this.load_bootstrap(false, cx);
-                    this.reload_threads(cx);
-                }
-                Err(error) => {
-                    this.delivery = None;
-                    this.show_toast(error.to_string(), None, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-    }
-
     /// Runs a demo step on the open composer.
     pub(super) fn demo_compose(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         match step {
             Step::Compose => return self.open_compose(&super::Compose, window, cx),
             Step::Reply(kind) => return self.open_reply(kind, window, cx),
-            Step::UndoSend => return self.undo_send(cx),
+            Step::UndoSend(index) => return self.demo_undo_send(index, cx),
+            Step::DumpDeliveries => return self.dump_deliveries(),
             _ => {}
         }
         // The steps act on the new-message composer, or else on the reading pane's draft or reply.
@@ -1846,9 +2036,16 @@ impl super::MailWindow {
             Step::ComposeField(name, text) => composer.demo_set_field(&name, &text, window, cx),
             Step::ComposeBody(text) => composer.demo_type(&text, window, cx),
             Step::Send => composer.send(&SendMessage, window, cx),
+            Step::ScheduleSend(text) if text.is_empty() => {
+                let text = default_schedule_time(chrono::Local::now());
+                composer.schedule_send(&text, window, cx)
+            }
+            Step::ScheduleSend(text) => composer.schedule_send(&text, window, cx),
             Step::CloseCompose => composer.close(&CloseComposer, window, cx),
             Step::DiscardCompose => composer.discard(cx),
             Step::DumpCompose => log::info!("composer: {}", composer.demo_summary(cx)),
+            Step::Attach(paths) => composer.add_files(paths, cx),
+            Step::Sender(index) => composer.demo_choose_sender(index, cx),
             _ => {}
         });
     }
@@ -1953,7 +2150,7 @@ mod tests {
             "a1",
             &fields,
             [&to, &to, &none],
-            0,
+            &Timing::Now,
         ) else {
             panic!("a reply with no undo delay sends at once");
         };
@@ -1968,7 +2165,7 @@ mod tests {
             "a1",
             &fields,
             [&to, &to, &none],
-            10,
+            &Timing::Delay(10),
         ) else {
             panic!("a reply with an undo delay is scheduled");
         };
@@ -1982,7 +2179,7 @@ mod tests {
             "a1",
             &fields,
             [&to, &none, &none],
-            0,
+            &Timing::At("2026-12-11T20:00:00.000Z".into()),
         ) else {
             panic!("a forward goes through the forward request");
         };
@@ -1992,5 +2189,51 @@ mod tests {
         );
         assert_eq!(forward["includeAttachments"], false);
         assert!(forward.get("delaySeconds").is_none());
+        assert_eq!(forward["sendAt"], "2026-12-11T20:00:00.000Z");
+    }
+
+    #[test]
+    fn reads_schedule_times_as_the_electron_picker_does() {
+        use chrono::TimeZone as _;
+        let now = chrono::Local
+            .with_ymd_and_hms(2026, 12, 11, 14, 2, 30)
+            .unwrap();
+        assert_eq!(default_schedule_time(now), "2026-12-11 15:05");
+        let on_the_hour = chrono::Local
+            .with_ymd_and_hms(2026, 12, 11, 23, 58, 0)
+            .unwrap();
+        assert_eq!(default_schedule_time(on_the_hour), "2026-12-12 01:00");
+        let later = schedule_time(" 2026-12-11 15:05 ", now).unwrap();
+        let expected = chrono::Local
+            .with_ymd_and_hms(2026, 12, 11, 15, 5, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(
+            later,
+            expected.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        );
+        assert!(later.ends_with(".000Z"));
+        assert!(schedule_time("2026-12-11 14:00", now).is_none());
+        assert!(schedule_time("tomorrow", now).is_none());
+    }
+
+    #[test]
+    fn delivers_as_the_timing_says() {
+        let scheduled = || ScheduledResult {
+            schedule_id: "s1".into(),
+            send_at: "2026-12-11T20:00:00.000Z".into(),
+        };
+        assert!(matches!(
+            Timing::new(None, 0).delivery(None),
+            Delivery::Sent
+        ));
+        assert!(matches!(
+            Timing::new(None, 10).delivery(Some(scheduled())),
+            Delivery::Undo { .. }
+        ));
+        assert!(matches!(
+            Timing::new(Some("x".into()), 10).delivery(Some(scheduled())),
+            Delivery::Scheduled { .. }
+        ));
     }
 }
