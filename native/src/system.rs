@@ -128,9 +128,20 @@ fn has_bundle_identifier() -> bool {
     }
 }
 
+/// Shows new mail in Notification Center unless the user is reading the window, as Electron's
+/// `showNewMail` does.
+pub fn show_new_mail(window_active: bool, title: &str, body: &str) {
+    let idle = idle_state();
+    if should_notify(window_active, idle) {
+        notify(title, body);
+    } else {
+        log::debug!("new mail notification skipped: the window is in front and {idle:?}");
+    }
+}
+
 /// Posts a notification to Notification Center. The first one asks the user for permission, as
 /// Electron's first notification does.
-pub fn notify(title: &str, body: &str) {
+fn notify(title: &str, body: &str) {
     if !has_bundle_identifier() {
         log::info!("new mail notification (not shown outside an app bundle): {title}: {body}");
         return;
@@ -180,9 +191,9 @@ pub fn notify(title: &str, body: &str) {
     }
 }
 
-/// Lets a notification show while Fluxmail is the active app, as Electron's do. Notification
+/// Lets a notification show while Fluxmail is the active app, as Electron's do: Notification
 /// Center only shows them then if its delegate says to, and the shell notifies in front only
-/// when the computer is idle or locked.
+/// when the computer is idle or locked. A click on one brings the window forward, as in Electron.
 fn notification_delegate() -> &'static Retained<AnyObject> {
     extern "C" fn will_present(
         _: &AnyObject,
@@ -195,6 +206,32 @@ fn notification_delegate() -> &'static Retained<AnyObject> {
         const LIST: usize = 1 << 3;
         const BANNER: usize = 1 << 4;
         handler.call((BANNER | LIST | SOUND,));
+    }
+
+    extern "C" fn clicked(
+        _: &AnyObject,
+        _: Sel,
+        _: *mut AnyObject,
+        _: *mut AnyObject,
+        handler: &Block<dyn Fn()>,
+    ) {
+        // SAFETY: Notification Center calls this on the main thread, where AppKit is running.
+        // `windows` is an NSArray of NSWindow.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let windows: *mut AnyObject = msg_send![app, windows];
+            let count: usize = msg_send![windows, count];
+            for index in 0..count {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: index];
+                let minimized: Bool = msg_send![window, isMiniaturized];
+                if minimized.as_bool() {
+                    let _: () = msg_send![window, deminiaturize: std::ptr::null::<AnyObject>()];
+                }
+                let _: () = msg_send![window, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+            }
+            let _: () = msg_send![app, activateIgnoringOtherApps: Bool::YES];
+        }
+        handler.call(());
     }
 
     struct Delegate(Retained<AnyObject>);
@@ -213,6 +250,12 @@ fn notification_delegate() -> &'static Retained<AnyObject> {
                 builder.add_method(
                     sel!(userNotificationCenter:willPresentNotification:withCompletionHandler:),
                     will_present as extern "C" fn(_, _, _, _, _),
+                );
+                // SAFETY: The function matches
+                // `-userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:`.
+                builder.add_method(
+                    sel!(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:),
+                    clicked as extern "C" fn(_, _, _, _, _),
                 );
             }
             let class: &'static AnyClass = builder.register();

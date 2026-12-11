@@ -13,7 +13,8 @@
 //! in the window, in points from its top left corner), `settings` (opens Settings), `setting
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
 //! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
-//! Enter), `scroll-settings <points>` (scrolls Settings that far from the top), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#` are
+//! Enter), `scroll-settings <points>` (scrolls Settings that far from the top), `appearance <light|dark|system>`, `notify <title> | <body>` (handles new mail as a
+//! notification from the mail service would) and `quit`. Blank lines and lines starting with `#` are
 //! skipped.
 
 use std::time::Duration;
@@ -48,6 +49,7 @@ pub enum Step {
     License(String),
     ScrollSettings(f32),
     Appearance(String),
+    Notify(String, String),
     Quit,
 }
 
@@ -135,6 +137,12 @@ fn parse(line: &str) -> Result<Step> {
         "scroll-settings" => Step::ScrollSettings(argument.parse()?),
         "appearance" if matches!(argument, "light" | "dark" | "system") => {
             Step::Appearance(argument.to_string())
+        }
+        "notify" => {
+            let (title, body) = argument
+                .split_once('|')
+                .context("notify takes a title and a body separated by |")?;
+            Step::Notify(title.trim().to_string(), body.trim().to_string())
         }
         "quit" => Step::Quit,
         _ => bail!("unknown demo step: {line}"),

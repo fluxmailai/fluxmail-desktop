@@ -128,12 +128,7 @@ impl MailWindow {
                 let handled = match notice {
                     Notice::Notification { title, body } => cx
                         .update(|window, _| {
-                            if system::should_notify(
-                                window.is_window_active(),
-                                system::idle_state(),
-                            ) {
-                                system::notify(&title, &body);
-                            }
+                            system::show_new_mail(window.is_window_active(), &title, &body)
                         })
                         .is_ok(),
                     notice => this
@@ -402,6 +397,9 @@ impl MailWindow {
                     Step::Appearance(appearance) => {
                         this.appearance_override = Some(appearance);
                         this.apply_theme(window, cx);
+                    }
+                    Step::Notify(title, body) => {
+                        system::show_new_mail(window.is_window_active(), &title, &body)
                     }
                     Step::Quit => cx.quit(),
                 });

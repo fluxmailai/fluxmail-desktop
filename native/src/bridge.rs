@@ -218,3 +218,44 @@ fn route(line: &str, pending: &Pending) -> Option<Notice> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn route_line(line: &str) -> Option<Notice> {
+        route(line, &Pending::default())
+    }
+
+    #[test]
+    fn routes_notices() {
+        assert!(matches!(
+            route_line(r#"{"ready":true}"#),
+            Some(Notice::Ready)
+        ));
+        assert!(matches!(
+            route_line(r#"{"event":{"type":"cache-changed"}}"#),
+            Some(Notice::Event(event)) if event["type"] == "cache-changed"
+        ));
+        assert!(matches!(
+            route_line(r#"{"notification":{"title":"Lena Ortiz","body":"Brand refresh"}}"#),
+            Some(Notice::Notification { title, body }) if title == "Lena Ortiz" && body == "Brand refresh"
+        ));
+        assert!(matches!(
+            route_line(r#"{"fatal":{"message":"The mail store is newer than this app."}}"#),
+            Some(Notice::Fatal(message)) if message == "The mail store is newer than this app."
+        ));
+        assert!(route_line("not json").is_none());
+    }
+
+    #[test]
+    fn answers_the_request_with_its_id() {
+        let pending = Pending::default();
+        let (sender, mut receiver) = oneshot::channel();
+        pending.lock().unwrap().insert(7, sender);
+        assert!(route(r#"{"id":7,"result":{"ok":true}}"#, &pending).is_none());
+        let result = receiver.try_recv().unwrap().unwrap().unwrap();
+        assert_eq!(result["ok"], true);
+        assert!(pending.lock().unwrap().is_empty());
+    }
+}
