@@ -92,6 +92,7 @@ import { isAllowedFrameUrl } from "./ipc-security";
 import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
 import { mailboxRefreshInput } from "./mailbox-input";
+import { safeMimeType } from "./mime";
 import { nativeShellHoldsProfile } from "./native-shell-lock";
 import { publicErrorPayload } from "./public-error";
 import { DesktopPreferences } from "./preferences";
@@ -1037,10 +1038,6 @@ function mimeTypeFor(filePath: string): string {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   };
   return types[extension] ?? "application/octet-stream";
-}
-
-function safeMimeType(value: string): string {
-  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value) ? value : "application/octet-stream";
 }
 
 function formatBytes(bytes: number): string {

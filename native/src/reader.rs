@@ -21,7 +21,7 @@ use objc2::{
     sel,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[link(name = "WebKit", kind = "framework")]
 unsafe extern "C" {}
@@ -51,6 +51,13 @@ pub enum ReaderMessage {
     },
     /// A key pressed while the reading pane has keyboard input, for the window's shortcuts.
     Key(ReaderKey),
+    /// The user clicked an attachment to save it.
+    Save {
+        #[serde(rename = "messageId")]
+        message_id: String,
+        #[serde(rename = "attachmentId")]
+        attachment_id: String,
+    },
     /// WebKit's content process ended, from a crash or memory pressure. The page is reloading,
     /// and posts `Loaded` again when it is back. The page never sends this one.
     #[serde(skip)]
@@ -110,6 +117,10 @@ impl ReaderKey {
         })
     }
 }
+
+/// `cid:` images as data URLs, by content ID, by message ID.
+pub type InlineImages =
+    std::collections::HashMap<String, std::collections::HashMap<String, String>>;
 
 /// How the reader shows a conversation. The fields match the reader's `RenderPayload`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -230,10 +241,12 @@ impl ReaderView {
         self.page
     }
 
-    /// Shows a thread as `src/shared/contracts.ts` describes it.
-    pub fn show(&mut self, thread: &Value, options: ReaderOptions) {
+    /// Shows a thread as `src/shared/contracts.ts` describes it, with the `cid:` images loaded so
+    /// far: data URLs by content ID, by message ID.
+    pub fn show(&mut self, thread: &Value, options: ReaderOptions, inline_images: &InlineImages) {
         let mut payload = serde_json::to_value(options).unwrap_or_default();
         payload["thread"] = thread.clone();
+        payload["inlineImages"] = json!(inline_images);
         self.run(format!("window.fluxmailReader.render({payload});"));
     }
 

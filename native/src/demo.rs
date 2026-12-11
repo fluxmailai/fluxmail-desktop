@@ -8,7 +8,8 @@
 //! as typing does), `focus-reader` (gives the reading pane's web view keyboard input, as a click
 //! in a message does), `press <letters>` (AppKit key events sent to the window, so they reach the
 //! web view when it has keyboard input), `kill-reader` (ends WebKit's content process, as a crash
-//! would), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#`
+//! would), `save <n>` (opens the save panel for the open conversation's nth file), `save-to <n>
+//! <path>` (saves it there without the panel), `appearance <light|dark|system>` and `quit`. Blank lines and lines starting with `#`
 //! are skipped.
 
 use std::time::Duration;
@@ -34,6 +35,8 @@ pub enum Step {
     Keys(Vec<Keystroke>),
     FocusReader,
     KillReader,
+    Save(usize),
+    SaveTo(usize, std::path::PathBuf),
     Press(String),
     Appearance(String),
     Quit,
@@ -79,6 +82,13 @@ fn parse(line: &str) -> Result<Step> {
         "press" => Step::Press(argument.to_string()),
         "focus-reader" => Step::FocusReader,
         "kill-reader" => Step::KillReader,
+        "save" => Step::Save(argument.parse()?),
+        "save-to" => {
+            let (index, path) = argument
+                .split_once(' ')
+                .context("save-to takes a file number and a path")?;
+            Step::SaveTo(index.parse()?, path.trim().into())
+        }
         "keys" => Step::Keys(
             argument
                 .split_whitespace()

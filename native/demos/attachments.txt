@@ -1,0 +1,16 @@
+# Attachments on fake mail: an inline cid: image in the body, a file written through the mail
+# service, the same conversation in dark mode, and the save panel the file button opens.
+wait 1500
+search brand
+wait 2500
+open 0
+wait 3000
+save-to 0 /tmp/fluxmail-demo-brand-guide.pdf
+wait 1500
+appearance dark
+wait 2000
+appearance light
+wait 1000
+save 0
+wait 3500
+quit

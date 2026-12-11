@@ -24,6 +24,8 @@ interface RenderPayload {
   imageRelay: boolean;
   /** Whether the license includes the relay. */
   imageRelayAvailable: boolean;
+  /** `cid:` images the shell has loaded: data URLs by content ID, by message ID. */
+  inlineImages?: Record<string, Record<string, string>>;
 }
 
 /** Remote images for one message, as in the Electron reading pane's `EmailHtml`. */
@@ -37,6 +39,7 @@ type ShellMessage =
   | { type: "proxy"; requestId: number; urls: string[] }
   | { type: "ready"; threadId: string }
   | { type: "error"; message: string }
+  | { type: "save"; messageId: string; attachmentId: string }
   | ShellKey;
 
 /** A key press for the shell's shortcuts. `code` names the physical key, as in `KeyboardEvent`. */
@@ -239,7 +242,7 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   frame.title = message.subject || "Message";
   frame.srcdoc = buildEmailDocument(
     rawHtml,
-    {},
+    payload.inlineImages?.[message.id] ?? {},
     loadImages,
     payload.darkMode,
     images.status === "loaded" ? images.relayUrls : undefined,
@@ -247,15 +250,40 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   frame.addEventListener("load", () => attachFrame(frame));
   section.append(frame);
 
-  if (message.attachments?.length) {
-    const list = element("ul", "attachments");
-    for (const attachment of message.attachments) {
-      if (attachment.disposition === "inline" && attachment.contentId) continue;
-      list.append(element("li", undefined, attachment.filename));
+  // As in the Electron reading pane, inline parts show in the body, not as files.
+  const files = (message.attachments ?? []).filter(
+    (attachment) => attachment.disposition !== "inline",
+  );
+  if (files.length) {
+    const list = element("div", "attachments");
+    for (const attachment of files) {
+      const button = element("button", "attachment");
+      button.type = "button";
+      button.title = `Save ${attachment.filename}`;
+      button.innerHTML = PAPERCLIP;
+      button.append(
+        element("span", "name", attachment.filename),
+        element("small", "size", formatBytes(attachment.sizeBytes)),
+      );
+      button.addEventListener("click", () =>
+        post({ type: "save", messageId: message.id, attachmentId: attachment.id }),
+      );
+      list.append(button);
     }
-    if (list.childElementCount) section.append(list);
+    section.append(list);
   }
   return section;
+}
+
+/** Lucide's paperclip, as on the Electron app's attachment buttons. */
+const PAPERCLIP =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg>';
+
+/** Matches `formatBytes` in the Electron reading pane. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /**

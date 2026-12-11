@@ -8,12 +8,14 @@
  * or an event, `{"event": AppEvent}`. Logging goes to stderr, so stdout carries only protocol.
  */
 import { execFile } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { z } from "zod";
 import * as fluxmail from "fluxmail";
 import {
+  attachmentInlineInputSchema,
   accountSchema,
   appErrorSchema,
   appEventSchema,
@@ -57,6 +59,7 @@ import { FakeFluxmailRuntime } from "../main/fake-runtime";
 import { FluxmailRuntime, prepareFluxmailConfiguration } from "../main/fluxmail-runtime";
 import { HostedImageRelay, HostedImageRelayAccess } from "../main/image-relay";
 import { mailboxRefreshInput } from "../main/mailbox-input";
+import { safeMimeType } from "../main/mime";
 import { DesktopPreferences } from "../main/preferences";
 import { publicErrorPayload } from "../main/public-error";
 import { createSyncQueue, type SyncTrigger } from "../main/sync-queue";
@@ -92,6 +95,19 @@ let activeViewSyncing = false;
 let pollTimer: NodeJS.Timeout | undefined;
 let shuttingDown = false;
 const syncQueue = createSyncQueue(runSync);
+/** Channels only the GPUI shell uses, beside the Electron app's `IPC`. */
+const NATIVE = {
+  attachmentWrite: "fluxmail:native:attachment:write",
+} as const;
+
+const attachmentWriteInputSchema = z.object({
+  accountId: z.string(),
+  messageId: z.string(),
+  attachmentId: z.string(),
+  /** Where the user chose to save it, from the shell's save panel. */
+  path: z.string().refine((value) => path.isAbsolute(value), "The path must be absolute."),
+});
+
 const handlers = new Map<string, Handler>();
 
 function send(message: unknown): void {
@@ -337,6 +353,24 @@ function registerHandlers(): void {
     requireAnalytics().captureFeature(event),
   );
   handle(IPC.systemOpenExternal, z.url(), z.void(), openTrustedExternal);
+  handle(IPC.attachmentInline, attachmentInlineInputSchema, z.string(), async (input) => {
+    const result = await requireRuntime().attachment(
+      input.accountId,
+      input.messageId,
+      input.attachmentId,
+    );
+    return `data:${safeMimeType(result.meta.mimeType)};base64,${result.content.toString("base64")}`;
+  });
+  // The Electron app saves through its own dialog. The GPUI shell shows the save panel itself and
+  // passes the chosen path, so this channel is the shell's alone.
+  handle(NATIVE.attachmentWrite, attachmentWriteInputSchema, z.void(), async (input) => {
+    const result = await requireRuntime().attachment(
+      input.accountId,
+      input.messageId,
+      input.attachmentId,
+    );
+    await writeFile(input.path, result.content, { mode: 0o600 });
+  });
 }
 
 async function shutdown(): Promise<void> {

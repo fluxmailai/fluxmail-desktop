@@ -126,7 +126,46 @@ const e2eMessages: Message[] = [
     ],
     flags: { read: true, starred: false, draft: true },
   },
+  {
+    // Archived, so the inbox stays as the tests expect. Search finds it.
+    id: "brand-message",
+    threadId: "brand-thread",
+    accountId: account.id,
+    folder: { id: "ALL", name: "All mail", role: "all" },
+    from: { name: "Studio North", email: "hello@studio.test" },
+    to: [{ email: account.email }],
+    subject: "Brand board",
+    date: todayAt(8),
+    snippet: "The checkerboard mark is attached inline.",
+    body: {
+      html: '<p>The checkerboard mark is attached inline:</p><p><img src="cid:brand-mark@studio.test" alt="Brand mark" width="96" height="96"></p>',
+    },
+    flags: { read: true, starred: false, draft: false },
+    attachments: [
+      {
+        id: "brand-mark",
+        filename: "mark.png",
+        mimeType: "image/png",
+        sizeBytes: 140,
+        contentId: "brand-mark@studio.test",
+        disposition: "inline",
+      },
+      {
+        id: "brand-guide",
+        filename: "brand-guide.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 48_213,
+      },
+    ],
+  },
 ];
+
+/** Attachment contents other than the default `test`, by attachment ID. */
+const fakeAttachmentContent: Record<string, string> = {
+  // A 48×48 blue and white checkerboard PNG.
+  "brand-mark":
+    "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAU0lEQVR42u3WsQ0AIAgEQIZxFtd0RRNbCxfA0lhwCSUJVz0frY905trpvN4PICCgcqBfh2/7QEBA9UCSGggISB/yOoCA9CFJDQQEpA95HUBApUEHnKGVADV94McAAAAASUVORK5CYII=",
+};
 
 const seedMessages: Message[] = [
   ...(process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1" ? e2eMessages : []),
@@ -785,7 +824,10 @@ export class FakeFluxmailRuntime {
         filename: attachment?.filename ?? "attachment.bin",
         mimeType: attachment?.mimeType ?? "application/octet-stream",
       },
-      content: Buffer.from("test"),
+      content:
+        attachmentId in fakeAttachmentContent
+          ? Buffer.from(fakeAttachmentContent[attachmentId]!, "base64")
+          : Buffer.from("test"),
     };
   }
 

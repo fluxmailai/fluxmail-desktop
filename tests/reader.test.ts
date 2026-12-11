@@ -11,6 +11,7 @@ interface Payload {
   blockRemoteImages: boolean;
   imageRelay: boolean;
   imageRelayAvailable: boolean;
+  inlineImages?: Record<string, Record<string, string>>;
 }
 
 let posted: Array<Record<string, unknown>>;
@@ -245,5 +246,63 @@ describe("reader context menu", () => {
     window.getSelection()?.selectAllChildren(plain);
     expect(menuOn(plain)).toEqual({ kept: true, prevented: false });
     window.getSelection()?.removeAllRanges();
+  });
+});
+
+describe("reader attachments", () => {
+  function withAttachments(): MailThread {
+    const value = thread();
+    value.messages[0]!.body = {
+      html: '<p>Mark:</p><img src="cid:mark@studio.test" alt="Mark">',
+    };
+    value.messages[0]!.attachments = [
+      {
+        id: "mark",
+        filename: "mark.png",
+        mimeType: "image/png",
+        sizeBytes: 140,
+        contentId: "mark@studio.test",
+        disposition: "inline",
+      },
+      { id: "guide", filename: "guide.pdf", mimeType: "application/pdf", sizeBytes: 48_213 },
+    ];
+    return value;
+  }
+
+  it("lists files as buttons that ask the shell to save them, leaving out inline images", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: withAttachments() }));
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>("button.attachment")];
+    expect(buttons.map((button) => button.textContent)).toEqual(["guide.pdf47 KB"]);
+    buttons[0]!.click();
+    expect(posted).toContainEqual({
+      type: "save",
+      messageId: "thread-1-message",
+      attachmentId: "guide",
+    });
+  });
+
+  it("shows a cid image once the shell has loaded it", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: withAttachments() }));
+    expect(frameDocument()).not.toContain("data:image/png");
+    const data = "data:image/png;base64,iVBORw0KGgo=";
+    reader.render(
+      payload({
+        thread: withAttachments(),
+        inlineImages: { "thread-1-message": { "mark@studio.test": data } },
+      }),
+    );
+    expect(frameDocument()).toContain(`src="${data}"`);
+  });
+
+  it("sizes files as the Electron reading pane does", async () => {
+    await loadReader();
+    const { formatBytes } = await import("../src/reader/main");
+    expect([formatBytes(128), formatBytes(48_213), formatBytes(3_500_000)]).toEqual([
+      "128 B",
+      "47 KB",
+      "3.3 MB",
+    ]);
   });
 });

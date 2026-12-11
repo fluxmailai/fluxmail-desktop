@@ -1,7 +1,11 @@
 //! The main window: mailboxes on the left, the thread list in the middle and the reading pane on
 //! the right, as in the Electron renderer's `App.tsx`.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use chrono::{DateTime, Local};
 use futures::{StreamExt as _, channel::mpsc};
@@ -16,7 +20,7 @@ use crate::{
     bridge::{Bridge, Notice},
     demo::Step,
     model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
-    reader::{ReaderMessage, ReaderOptions, ReaderView},
+    reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
     search::{SearchEvent, SearchField},
     theme::Theme,
 };
@@ -75,6 +79,8 @@ pub struct MailWindow {
     list_generation: u64,
     selected: Option<String>,
     open_thread: Option<Value>,
+    /// The open conversation's `cid:` images, loaded after it opens.
+    inline_images: InlineImages,
     thread_generation: u64,
     syncing: bool,
     sync_error: Option<SharedString>,
@@ -174,6 +180,7 @@ impl MailWindow {
             list_generation: 0,
             selected: None,
             open_thread: None,
+            inline_images: InlineImages::new(),
             thread_generation: 0,
             syncing: false,
             sync_error: None,
@@ -298,6 +305,21 @@ impl MailWindow {
                 }
                 let ran = this.update_in(cx, |this, window, cx| match step {
                     Step::Wait(_) | Step::Keys(_) | Step::Press(_) => {}
+                    Step::Save(index) => {
+                        if let Some((message, attachment)) = this.demo_attachment(index) {
+                            this.save_attachment(&message, &attachment, cx);
+                        }
+                    }
+                    Step::SaveTo(index, path) => {
+                        if let Some((request, _)) =
+                            this.demo_attachment(index)
+                                .and_then(|(message, attachment)| {
+                                    this.attachment_request(&message, &attachment)
+                                })
+                        {
+                            this.write_attachment(request, &path, cx);
+                        }
+                    }
                     Step::KillReader => {
                         if let Some(reader) = &this.reader {
                             reader.kill_content_process();
@@ -386,13 +408,17 @@ impl MailWindow {
                     // conversation.
                     reader.set_dark_mode(options.dark_mode);
                     if let Some(thread) = &self.open_thread {
-                        reader.show(thread, options);
+                        reader.show(thread, options, &self.inline_images);
                     }
                 }
             }
             ReaderMessage::Ready => log::info!("the reader showed a conversation"),
             ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
             ReaderMessage::Key(_) => {}
+            ReaderMessage::Save {
+                message_id,
+                attachment_id,
+            } => self.save_attachment(&message_id, &attachment_id, cx),
             // The reloaded page posts `Loaded`, which shows the open conversation again.
             ReaderMessage::Ended => {
                 if let Some(reader) = &mut self.reader {
@@ -464,10 +490,8 @@ impl MailWindow {
                     // The saved appearance and image settings arrive with the bootstrap.
                     this.update_theme(cx);
                     let options = this.reader_options();
-                    if options != before
-                        && let (Some(reader), Some(thread)) = (&mut this.reader, &this.open_thread)
-                    {
-                        reader.show(thread, options);
+                    if options != before {
+                        this.show_open_thread();
                     }
                     if first {
                         this.reload_threads(cx);
@@ -651,6 +675,159 @@ impl MailWindow {
             .position(|thread| &thread.id == selected)
     }
 
+    /// Renders the open conversation again, after its images or the reader's settings change.
+    fn show_open_thread(&mut self) {
+        let options = self.reader_options();
+        if let (Some(reader), Some(thread)) = (&mut self.reader, &self.open_thread) {
+            reader.show(thread, options, &self.inline_images);
+        }
+    }
+
+    /// Fetches the open conversation's `cid:` images, then renders it again with them, as the
+    /// Electron reading pane does. An image that fails to load stays out.
+    fn load_inline_images(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(thread) = &self.open_thread else {
+            return;
+        };
+        let mut requests = Vec::new();
+        for message in thread["messages"].as_array().into_iter().flatten() {
+            let (Some(message_id), Some(account_id)) =
+                (message["id"].as_str(), message["accountId"].as_str())
+            else {
+                continue;
+            };
+            for attachment in message["attachments"].as_array().into_iter().flatten() {
+                let (Some(content_id), Some(attachment_id), Some(mime_type)) = (
+                    attachment["contentId"].as_str(),
+                    attachment["id"].as_str(),
+                    attachment["mimeType"].as_str(),
+                ) else {
+                    continue;
+                };
+                let request = self.bridge.request::<String>(
+                    "fluxmail:attachment:inline",
+                    json!({
+                        "accountId": account_id,
+                        "messageId": message_id,
+                        "attachmentId": attachment_id,
+                        "mimeType": mime_type,
+                    }),
+                );
+                let (message_id, content_id) = (message_id.to_string(), content_id.to_string());
+                requests.push(async move { (message_id, content_id, request.await) });
+            }
+        }
+        if requests.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let results = futures::future::join_all(requests).await;
+            this.update(cx, |this, cx| {
+                if generation != this.thread_generation {
+                    return;
+                }
+                for (message_id, content_id, result) in results {
+                    match result {
+                        Ok(data) => {
+                            this.inline_images
+                                .entry(message_id)
+                                .or_default()
+                                .insert(content_id, data);
+                        }
+                        Err(error) => log::warn!("an inline image didn't load: {error}"),
+                    }
+                }
+                this.show_open_thread();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The request that writes an attachment of the open conversation, and its file name. Only
+    /// the file's own name is kept, never a folder the message names.
+    fn attachment_request(&self, message_id: &str, attachment_id: &str) -> Option<(Value, String)> {
+        let message = self.open_thread.as_ref()?["messages"]
+            .as_array()?
+            .iter()
+            .find(|message| message["id"] == message_id)?;
+        let attachment = message["attachments"]
+            .as_array()?
+            .iter()
+            .find(|attachment| attachment["id"] == attachment_id)?;
+        let filename = Path::new(attachment["filename"].as_str().unwrap_or_default())
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "attachment".to_string());
+        let request = json!({
+            "accountId": message["accountId"].as_str()?,
+            "messageId": message_id,
+            "attachmentId": attachment_id,
+        });
+        Some((request, filename))
+    }
+
+    /// Saves an attachment of the open conversation where the user picks, as the Electron app's
+    /// attachment buttons do.
+    fn save_attachment(&mut self, message_id: &str, attachment_id: &str, cx: &mut Context<Self>) {
+        let Some((request, filename)) = self.attachment_request(message_id, attachment_id) else {
+            return;
+        };
+        let downloads = std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Downloads"))
+            .unwrap_or_default();
+        let destination = cx.prompt_for_new_path(&downloads, Some(&filename));
+        cx.spawn(async move |this, cx| match destination.await {
+            Ok(Ok(Some(path))) => {
+                this.update(cx, |this, cx| this.write_attachment(request, &path, cx))
+                    .ok();
+            }
+            Ok(Ok(None)) | Err(_) => {}
+            Ok(Err(error)) => {
+                this.update(cx, |this, cx| this.show_toast(error.to_string(), None, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn write_attachment(&mut self, mut request: Value, path: &Path, cx: &mut Context<Self>) {
+        request["path"] = json!(path);
+        let write = self
+            .bridge
+            .request::<Value>("fluxmail:native:attachment:write", request);
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = write.await {
+                this.update(cx, |this, cx| this.show_toast(error.to_string(), None, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The nth file attached to the open conversation, for demo steps: (message ID, attachment ID).
+    fn demo_attachment(&self, index: usize) -> Option<(String, String)> {
+        self.open_thread.as_ref()?["messages"]
+            .as_array()?
+            .iter()
+            .flat_map(|message| {
+                message["attachments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|attachment| attachment["disposition"] != "inline")
+                    .map(move |attachment| (message, attachment))
+            })
+            .nth(index)
+            .and_then(|(message, attachment)| {
+                Some((
+                    message["id"].as_str()?.to_string(),
+                    attachment["id"].as_str()?.to_string(),
+                ))
+            })
+    }
+
     fn close_thread(&mut self, cx: &mut Context<Self>) {
         self.selected = None;
         self.open_thread = None;
@@ -699,11 +876,10 @@ impl MailWindow {
                 }
                 match result {
                     Ok(thread) => {
-                        let options = this.reader_options();
-                        if let Some(reader) = &mut this.reader {
-                            reader.show(&thread, options);
-                        }
                         this.open_thread = Some(thread);
+                        this.inline_images.clear();
+                        this.show_open_thread();
+                        this.load_inline_images(generation, cx);
                         if unread {
                             // Marked here too, so mark unread right away sends markUnread.
                             if let Some(row) = this

@@ -111,12 +111,36 @@
         flex-wrap: wrap;
         gap: 8px;
       }
-      .attachments li {
+      .attachment {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 280px;
         padding: 6px 10px;
         border: 1px solid var(--hairline);
         border-radius: 7px;
-        color: var(--muted);
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
         font-size: 13px;
+        cursor: pointer;
+      }
+      .attachment:hover {
+        background: var(--accent-faint);
+      }
+      .attachment svg {
+        flex: none;
+        color: var(--muted);
+      }
+      .attachment .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .attachment .size {
+        flex: none;
+        color: var(--muted);
+        font-size: 12px;
       }
     </style>
   </head>
