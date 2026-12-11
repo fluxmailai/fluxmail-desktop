@@ -13,6 +13,7 @@ mod theme;
 use std::{
     borrow::Cow,
     fs::{self, File},
+    io::IsTerminal as _,
     os::fd::AsRawFd as _,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -23,6 +24,7 @@ use gpui::{
     App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, SharedString, TaskExt as _,
     TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
 };
+use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
 use crate::{
     app::{
@@ -30,6 +32,7 @@ use crate::{
         ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
+    reader::ns_string,
 };
 
 actions!(fluxmail, [Quit]);
@@ -111,21 +114,48 @@ fn lock_profile(directory: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// Electron's single-instance lock is a `SingletonLock` link to `<host>-<pid>`.
+/// Electron's single-instance lock is a `SingletonLock` link to `<host>-<pid>`. A lock left by a
+/// crash can name a pid that now belongs to another program, so the process must also be this
+/// machine's Electron or Fluxmail executable.
 fn electron_is_running(directory: &Path) -> bool {
     let Ok(target) = fs::read_link(directory.join("SingletonLock")) else {
         return false;
     };
-    let Some(pid) = target
-        .to_string_lossy()
-        .rsplit('-')
-        .next()
-        .and_then(|pid| pid.parse::<libc::pid_t>().ok())
-    else {
+    let target = target.to_string_lossy();
+    let Some((host, pid)) = target.rsplit_once('-') else {
         return false;
     };
-    // SAFETY: Signal 0 only checks that the process exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    let Ok(pid) = pid.parse::<libc::pid_t>() else {
+        return false;
+    };
+    host_name().is_some_and(|name| name == host)
+        && process_path(pid).is_some_and(|path| {
+            path.file_name()
+                .is_some_and(|name| name == "Electron" || name == "Fluxmail")
+        })
+}
+
+fn host_name() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: The buffer is writable for its whole length.
+    if unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) } != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|&byte| byte == 0)?;
+    Some(String::from_utf8_lossy(&buffer[..end]).into_owned())
+}
+
+/// The executable of a running process, or `None` if there is no such process.
+fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
+    let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: The buffer is writable for the size passed.
+    let length =
+        unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
+    if length <= 0 {
+        return None;
+    }
+    buffer.truncate(length as usize);
+    Some(PathBuf::from(String::from_utf8_lossy(&buffer).into_owned()))
 }
 
 fn sidecar_config(user_data_dir: PathBuf) -> SidecarConfig {
@@ -135,19 +165,60 @@ fn sidecar_config(user_data_dir: PathBuf) -> SidecarConfig {
     SidecarConfig {
         node: std::env::var_os("FLUXMAIL_NODE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("node")),
+            .unwrap_or_else(find_node),
         script: root.join(".vite/sidecar/sidecar.cjs"),
         user_data_dir,
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: app_version(),
+    }
+}
+
+/// `node` from `PATH`, or from Homebrew's folders when Finder started the app with a short `PATH`.
+fn find_node() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from))
+        .map(|directory| directory.join("node"))
+        .find(|node| node.is_file())
+        .unwrap_or_else(|| PathBuf::from("node"))
+}
+
+/// The desktop app's version from `package.json`, which releases bump, so the shell reports the
+/// same version as the Electron app.
+fn app_version() -> String {
+    serde_json::from_str::<serde_json::Value>(include_str!("../../package.json"))
+        .ok()
+        .and_then(|package| package["version"].as_str().map(str::to_string))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// Says why the app quit when it was opened from Finder, where nobody sees its error output.
+fn show_startup_error(error: &anyhow::Error) {
+    if std::io::stderr().is_terminal()
+        || std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
+    {
+        return;
+    }
+    // SAFETY: This runs on the main thread before the app starts, with AppKit loaded by GPUI.
+    unsafe {
+        let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let alert: Retained<AnyObject> = msg_send![class!(NSAlert), new];
+        let _: () =
+            msg_send![&*alert, setMessageText: &*ns_string("Fluxmail Native couldn't start")];
+        let _: () = msg_send![&*alert, setInformativeText: &*ns_string(&format!("{error:#}"))];
+        let _: isize = msg_send![&*alert, runModal];
     }
 }
 
 fn main() -> Result<()> {
     env_logger::init();
-    let user_data_dir = user_data_dir()?;
-    let _lock = lock_profile(&user_data_dir)?;
-    let demo = demo::steps_from_env()?;
-    let (bridge, notices) = Bridge::start(sidecar_config(user_data_dir))?;
+    let started = (|| {
+        let user_data_dir = user_data_dir()?;
+        let lock = lock_profile(&user_data_dir)?;
+        let demo = demo::steps_from_env()?;
+        let (bridge, notices) = Bridge::start(sidecar_config(user_data_dir))?;
+        anyhow::Ok((lock, demo, bridge, notices))
+    })();
+    let (_lock, demo, bridge, notices) = started.inspect_err(show_startup_error)?;
 
     gpui_platform::application()
         .with_assets(Assets)
@@ -230,6 +301,26 @@ mod tests {
     }
 
     #[test]
+    fn ignores_a_stale_lock_naming_another_program() {
+        let directory = profile("stale");
+        let mut other = Command::new("/bin/sleep").arg("5").spawn().unwrap();
+        symlink(
+            format!("{}-{}", host_name().unwrap(), other.id()),
+            directory.join("SingletonLock"),
+        )
+        .unwrap();
+        let started = Instant::now();
+        assert!(lock_profile(&directory).is_ok());
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "no wait for another program"
+        );
+        other.kill().ok();
+        other.wait().ok();
+        fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
     fn a_child_process_keeps_the_profile_locked() {
         let directory = profile("child");
         let lock = lock_profile(&directory).unwrap();
@@ -244,15 +335,31 @@ mod tests {
         fs::remove_dir_all(&directory).ok();
     }
 
-    #[test]
-    fn waits_for_an_electron_app_that_is_quitting() {
-        let directory = profile("quitting");
-        let mut electron = Command::new("/bin/sleep").arg("0.5").spawn().unwrap();
+    /// Starts a copy of `sleep` named like Electron's executable, and points `SingletonLock` at it.
+    fn fake_electron(directory: &Path, seconds: &str) -> std::process::Child {
+        let executable = directory.join("Electron");
+        fs::copy("/bin/sleep", &executable).unwrap();
+        // A copied system binary keeps Apple's signature, which no longer matches, so macOS
+        // would kill it at launch. An ad hoc signature lets it run.
+        let signed = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(signed.status.success(), "codesign failed");
+        let electron = Command::new(&executable).arg(seconds).spawn().unwrap();
         symlink(
-            format!("host-{}", electron.id()),
+            format!("{}-{}", host_name().unwrap(), electron.id()),
             directory.join("SingletonLock"),
         )
         .unwrap();
+        electron
+    }
+
+    #[test]
+    fn waits_for_an_electron_app_that_is_quitting() {
+        let directory = profile("quitting");
+        let mut electron = fake_electron(&directory, "0.5");
         let reaper = std::thread::spawn(move || electron.wait());
         assert!(lock_profile(&directory).is_ok());
         reaper.join().unwrap().unwrap();
@@ -262,12 +369,7 @@ mod tests {
     #[test]
     fn refuses_a_running_electron_app() {
         let directory = profile("running");
-        let mut electron = Command::new("/bin/sleep").arg("5").spawn().unwrap();
-        symlink(
-            format!("host-{}", electron.id()),
-            directory.join("SingletonLock"),
-        )
-        .unwrap();
+        let mut electron = fake_electron(&directory, "5");
         assert!(lock_profile(&directory).is_err());
         electron.kill().ok();
         electron.wait().ok();

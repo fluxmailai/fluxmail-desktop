@@ -168,13 +168,22 @@ const nativeShellOpen = singleInstance && nativeShellHoldsProfile(app.getPath("u
 if (!singleInstance || nativeShellOpen) {
   // Another copy of this app shows its own window, but the GPUI shell can't be asked to, so say why
   // nothing opened.
-  if (nativeShellOpen && !headless) {
-    dialog.showErrorBox(
-      "Fluxmail is already open",
-      "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
-    );
-  }
-  if (!app.isPackaged) {
+  if (nativeShellOpen) {
+    // Let go first: a GPUI shell starting at the same moment waits for this lock, and the dialog
+    // stays up until the user closes it.
+    app.releaseSingleInstanceLock();
+    if (!app.isPackaged) {
+      console.error(
+        `Fluxmail could not start because Fluxmail Native is using ${app.getPath("userData")}. Quit it, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
+      );
+    }
+    if (!headless) {
+      dialog.showErrorBox(
+        "Fluxmail is already open",
+        "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
+      );
+    }
+  } else if (!app.isPackaged) {
     console.error(
       `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
     );

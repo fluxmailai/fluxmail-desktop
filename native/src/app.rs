@@ -39,8 +39,6 @@ actions!(
 const PAGE_SIZE: u32 = 100;
 /// `MAX_IMAGE_RELAY_URLS_PER_REQUEST` in `src/shared/contracts.ts`.
 const MAX_RELAY_URLS: usize = 200;
-/// The largest page `threadListInputSchema` accepts.
-const MAX_PAGE_SIZE: usize = 200;
 const ROW_HEIGHT: f32 = 88.;
 const TITLEBAR_HEIGHT: f32 = 46.;
 const TOAST_DURATION: Duration = Duration::from_secs(6);
@@ -380,24 +378,31 @@ impl MailWindow {
         match message {
             ReaderMessage::Loaded => {
                 log::info!("the reader page loaded");
-                if let Some(reader) = &mut self.reader {
-                    reader.set_loaded();
-                }
-            }
-            ReaderMessage::Ready => log::info!("the reader showed a conversation"),
-            ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
-            ReaderMessage::Key(_) => {}
-            ReaderMessage::Ended => {
                 let options = self.reader_options();
-                if let Some(reader) = &mut self.reader {
-                    reader.content_process_ended();
-                    // Queued until the reloaded page posts `Loaded`.
+                if let Some(reader) = &mut self.reader
+                    && !reader.set_loaded()
+                {
+                    // A reloaded page is blank and light, so bring back the theme and the open
+                    // conversation.
+                    reader.set_dark_mode(options.dark_mode);
                     if let Some(thread) = &self.open_thread {
                         reader.show(thread, options);
                     }
                 }
             }
+            ReaderMessage::Ready => log::info!("the reader showed a conversation"),
+            ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
+            ReaderMessage::Key(_) => {}
+            // The reloaded page posts `Loaded`, which shows the open conversation again.
+            ReaderMessage::Ended => {
+                if let Some(reader) = &mut self.reader {
+                    reader.content_process_ended();
+                }
+            }
             ReaderMessage::Proxy { request_id, urls } => {
+                let Some(page) = self.reader.as_ref().map(ReaderView::page) else {
+                    return;
+                };
                 // The service signs at most MAX_RELAY_URLS per request, as the Electron app
                 // splits them in `EmailHtml.tsx`.
                 let requests = urls
@@ -422,7 +427,7 @@ impl MailWindow {
                             }
                         };
                         if let Some(reader) = &mut this.reader {
-                            reader.relayed(request_id, relay_urls);
+                            reader.relayed(page, request_id, relay_urls);
                         }
                     })
                     .ok();
@@ -525,7 +530,9 @@ impl MailWindow {
                 "fluxmail:mail:list"
             };
             let result = loop {
-                params["pageSize"] = json!((wanted - threads.len()).clamp(1, MAX_PAGE_SIZE));
+                // Always a full page, as the Electron app asks: the service keeps the size of
+                // the last list request for its background sync of this view.
+                params["pageSize"] = json!(PAGE_SIZE);
                 let page = match bridge.request::<ThreadPage>(channel, params.clone()).await {
                     Ok(page) => page,
                     Err(error) => break Err(error),
@@ -698,6 +705,14 @@ impl MailWindow {
                         }
                         this.open_thread = Some(thread);
                         if unread {
+                            // Marked here too, so mark unread right away sends markUnread.
+                            if let Some(row) = this
+                                .threads
+                                .iter_mut()
+                                .find(|row| row.id == target.thread_id)
+                            {
+                                row.unread = false;
+                            }
                             this.modify(
                                 vec![target],
                                 json!({ "type": "markRead" }),

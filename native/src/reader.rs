@@ -97,13 +97,12 @@ impl ReaderKey {
         let (Some(character), None) = (characters.next(), characters.next()) else {
             return None;
         };
-        // The key on the keyboard: `3` for `#`, `u` for `U`.
-        let key = self
-            .code
-            .strip_prefix("Key")
-            .or_else(|| self.code.strip_prefix("Digit"))
-            .map(str::to_lowercase)
-            .unwrap_or_else(|| character.to_lowercase().to_string());
+        // The key as the layout names it, so `cmd-k` matches on Dvorak and AZERTY too: `u` for
+        // `U`. Only a shifted digit row key, such as `#`, takes its digit from the key's position.
+        let key = match self.code.strip_prefix("Digit") {
+            Some(digit) if self.shift && !character.is_alphanumeric() => digit.to_string(),
+            _ => character.to_lowercase().to_string(),
+        };
         Some(Keystroke {
             modifiers,
             key,
@@ -128,6 +127,9 @@ pub struct ReaderView {
     _navigation_delegate: Retained<AnyObject>,
     loaded: bool,
     queued: Vec<String>,
+    /// Counts the pages loaded. A reloaded page numbers its relay requests from 1 again, so an
+    /// answer meant for an earlier page must not reach it.
+    page: u64,
 }
 
 impl ReaderView {
@@ -199,6 +201,7 @@ impl ReaderView {
                 _navigation_delegate: navigation_delegate,
                 loaded: false,
                 queued: Vec::new(),
+                page: 0,
             },
             receiver,
         ))
@@ -208,13 +211,23 @@ impl ReaderView {
     pub fn content_process_ended(&mut self) {
         self.loaded = false;
         self.queued.clear();
+        self.page += 1;
     }
 
-    pub fn set_loaded(&mut self) {
+    /// Runs the scripts sent before the page loaded. Returns false when this is a reload, from a
+    /// crash or the web view's Reload menu item, which leaves the page blank.
+    pub fn set_loaded(&mut self) -> bool {
         self.loaded = true;
+        self.page += 1;
         for script in std::mem::take(&mut self.queued) {
             self.evaluate(&script);
         }
+        self.page == 1
+    }
+
+    /// The page a relay request came from, for [`Self::relayed`].
+    pub fn page(&self) -> u64 {
+        self.page
     }
 
     /// Shows a thread as `src/shared/contracts.ts` describes it.
@@ -224,8 +237,12 @@ impl ReaderView {
         self.run(format!("window.fluxmailReader.render({payload});"));
     }
 
-    /// Answers a [`ReaderMessage::Proxy`] request: relay URLs, or `None` to keep images blocked.
-    pub fn relayed(&mut self, request_id: u64, relay_urls: Option<&Value>) {
+    /// Answers a [`ReaderMessage::Proxy`] request from `page`: relay URLs, or `None` to keep
+    /// images blocked. An answer for a page that has since reloaded is dropped.
+    pub fn relayed(&mut self, page: u64, request_id: u64, relay_urls: Option<&Value>) {
+        if page != self.page {
+            return;
+        }
         let relay_urls = relay_urls.cloned().unwrap_or(Value::Null);
         self.run(format!(
             "window.fluxmailReader.relayed({request_id}, {relay_urls});"
@@ -512,6 +529,10 @@ mod tests {
             (press("U", "KeyU", true, false), "shift-u"),
             (press("/", "Slash", false, false), "/"),
             (press("k", "KeyK", false, true), "cmd-k"),
+            // Dvorak puts k where QWERTY has v, and AZERTY puts z where QWERTY has w.
+            (press("k", "KeyV", false, true), "cmd-k"),
+            (press("z", "KeyW", false, true), "cmd-z"),
+            (press("U", "KeyF", true, false), "shift-u"),
             (press("z", "KeyZ", false, true), "cmd-z"),
             (press("Escape", "Escape", false, false), "escape"),
         ];
@@ -523,5 +544,6 @@ mod tests {
         }
         assert!(!press("j", "KeyJ", false, false).should_match(&binding("k")));
         assert!(!press("u", "KeyU", false, false).should_match(&binding("shift-u")));
+        assert!(!press("p", "KeyR", false, true).should_match(&binding("cmd-r")));
     }
 }

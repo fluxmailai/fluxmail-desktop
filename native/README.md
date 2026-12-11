@@ -19,7 +19,7 @@ The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, 
 - Light and dark appearance, following the system or the saved preference
 - Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `shift-u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r` and `cmd-q`. The single-key shortcuts are off while the search field has focus, and Escape leaves it. They also work after you click into a message: the reading pane passes them to the window, but keeps arrow keys, Space and Page Up/Down for scrolling, and `cmd-a` and `cmd-c` for selecting and copying text.
 
-Search suggestions for filters like `from:`, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH`.
+Search suggestions for filters like `from:`, compose, reply and forward, account setup and sign-in, settings, labels, multi-select, opening or saving attachments, inline `cid:` images, notifications, the Dock badge, updates and packaging are not ported yet. The development build also needs `node` on your `PATH` or in Homebrew's `bin` folder. If the shell can't start, for example because it can't find `node` or another copy has the profile open, it says why in an alert when opened from Finder and on stderr when started from a terminal.
 
 ## Run it
 
