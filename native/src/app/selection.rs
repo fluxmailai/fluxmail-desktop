@@ -11,11 +11,13 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::{MailWindow, icon_button, menu::MenuItem};
-use crate::{
-    model::{ModifyResult, ThreadTarget},
-    theme::Theme,
+use super::{
+    MailWindow,
+    actions::{can_mark_spam, can_move, delete_action, delete_label, move_action, move_label},
+    icon_button,
+    menu::MenuItem,
 };
+use crate::theme::Theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CheckState {
@@ -24,111 +26,15 @@ pub(super) enum CheckState {
     Checked,
 }
 
-/// What Archive does in a mailbox, as Electron's `mailboxMoveAction` says: Trash restores, Spam
-/// moves to the archive, and everywhere else archives.
-pub(super) fn move_action(view: &str) -> Value {
-    match view {
-        "trash" => json!({ "type": "untrash" }),
-        "spam" => json!({ "type": "move", "folder": "archive" }),
-        _ => json!({ "type": "archive" }),
-    }
-}
-
-fn move_label(view: &str) -> &'static str {
-    if view == "trash" {
-        "Restore"
-    } else {
-        "Archive"
-    }
-}
-
-/// Scheduled mail can only be canceled, so it has no Archive or Restore.
-pub(super) fn can_move(view: &str) -> bool {
-    view != "scheduled"
-}
-
-fn can_mark_spam(view: &str) -> bool {
-    !matches!(view, "scheduled" | "spam")
-}
-
-/// What Trash does in a mailbox, as Electron's `mailboxDeleteAction` says. In Trash it deletes
-/// for good, which the shell doesn't offer yet, so there it does nothing.
-pub(super) fn delete_action(view: &str) -> Option<Value> {
-    match view {
-        "drafts" | "scheduled" => Some(json!({ "type": "discardDraft" })),
-        "trash" => None,
-        _ => Some(json!({ "type": "trash" })),
-    }
-}
-
-fn delete_label(view: &str) -> &'static str {
-    match view {
-        "drafts" => "Discard draft",
-        "scheduled" => "Cancel and discard",
-        _ => "Trash",
-    }
-}
-
-/// Electron's `shouldOptimisticallyRemoveFromView`: actions whose conversations leave the list
-/// before the mail service answers.
-fn removes_from_view(view: &str, action: &str) -> bool {
-    matches!(
-        (view, action),
-        ("inbox", "archive")
-            | ("drafts" | "scheduled", "discardDraft")
-            | ("trash", "untrash" | "delete")
-    )
-}
-
-/// Electron's `shouldClearSelectedThread`: actions that close the open conversation when it is
-/// one of the targets.
-fn closes_open_thread(view: &str, action: &str) -> bool {
-    removes_from_view(view, action) || matches!(action, "trash" | "delete")
-}
-
-/// The toast after an action that can be undone, as Electron's `actionSuccessMessage` words it.
-pub(super) fn action_success_message(action: &str, count: usize) -> String {
-    let conversations = format!("{count} conversations");
-    let (one, many) = match action {
-        "markRead" => ("Marked as read", "marked as read"),
-        "markUnread" => ("Marked as unread", "marked as unread"),
-        "star" => ("Starred", "starred"),
-        "unstar" => ("Unstarred", "unstarred"),
-        "archive" => ("Archived", "archived"),
-        "trash" => ("Moved to Trash", "moved to Trash"),
-        "untrash" => ("Moved to Inbox", "moved to Inbox"),
-        "move" => ("Conversation moved", "moved"),
-        "addLabels" | "removeLabels" => {
-            return if count == 1 {
-                "Labels updated".into()
-            } else {
-                format!("Labels updated for {conversations}")
-            };
-        }
-        _ => ("Conversation updated", "updated"),
-    };
-    if count == 1 {
-        one.into()
-    } else {
-        format!("{conversations} {many}")
-    }
-}
-
 impl MailWindow {
     /// The checked rows, in list order.
-    fn checked_rows(&self) -> Vec<usize> {
+    pub(super) fn checked_rows(&self) -> Vec<usize> {
         self.threads
             .iter()
             .enumerate()
             .filter(|(_, thread)| self.checked.contains(&thread.id))
             .map(|(index, _)| index)
             .collect()
-    }
-
-    pub(super) fn has_checked(&self) -> bool {
-        self.threads
-            .iter()
-            .any(|thread| self.checked.contains(&thread.id))
     }
 
     fn check_state(&self) -> CheckState {
@@ -168,83 +74,9 @@ impl MailWindow {
         self.checked.retain(|id| ids.contains(id.as_str()));
     }
 
-    /// Acts on the checked conversations as the Electron renderer's `modify` does: some actions
-    /// take them out of the list at once, the open conversation closes when the action moves it
-    /// away, and the list reloads once the mail service has answered. Returns false when none
-    /// are checked.
-    pub(super) fn act_on_checked(&mut self, action: Value, cx: &mut Context<Self>) -> bool {
+    pub(super) fn act_on_checked(&mut self, action: Value, cx: &mut Context<Self>) {
         let rows = self.checked_rows();
-        if rows.is_empty() {
-            return false;
-        }
-        let kind = action["type"].as_str().unwrap_or_default().to_string();
-        let view = self.view();
-        let ids: HashSet<String> = rows
-            .iter()
-            .map(|&index| self.threads[index].id.clone())
-            .collect();
-        let targets: Vec<ThreadTarget> = rows
-            .iter()
-            .map(|&index| ThreadTarget {
-                account_id: self.threads[index].account_id.clone(),
-                thread_id: self.threads[index].id.clone(),
-            })
-            .collect();
-        let count = targets.len();
-        let open = self.selected.clone().filter(|id| ids.contains(id));
-        let removes = removes_from_view(view, &kind);
-        let previous_checked = self.checked.clone();
-        log::debug!("{kind} on {count} checked conversations");
-        if removes {
-            self.threads.retain(|thread| !ids.contains(&thread.id));
-            self.checked.retain(|id| !ids.contains(id));
-            if open.is_some() {
-                self.close_thread(cx);
-            }
-        }
-        if matches!(kind.as_str(), "markRead" | "markUnread") {
-            for thread in &mut self.threads {
-                if ids.contains(&thread.id) {
-                    thread.unread = kind == "markUnread";
-                }
-            }
-        }
-        let undoable = !matches!(kind.as_str(), "delete" | "discardDraft");
-        let request = self.bridge.request::<ModifyResult>(
-            "fluxmail:mail:modify",
-            json!({ "targets": targets, "action": action, "undoable": undoable }),
-        );
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(result) => {
-                        if let Some(token) = result.undo_token {
-                            this.show_toast(action_success_message(&kind, count), Some(token), cx);
-                        }
-                        this.checked.retain(|id| !ids.contains(id));
-                        if this.view() == view
-                            && closes_open_thread(view, &kind)
-                            && open.is_some()
-                            && this.selected == open
-                        {
-                            this.close_thread(cx);
-                        }
-                    }
-                    Err(error) => {
-                        if removes && this.view() == view {
-                            this.checked = previous_checked;
-                        }
-                        this.show_toast(error.to_string(), None, cx);
-                    }
-                }
-                this.reload_threads(cx);
-            })
-            .ok();
-        })
-        .detach();
-        cx.notify();
-        true
+        self.act_on(rows, action, cx);
     }
 
     /// The header checkbox, then either the mailbox title and Refresh or, while rows are checked,
@@ -447,53 +279,4 @@ pub(super) fn checkbox(
                         })
                 }),
         )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn picks_actions_per_mailbox_as_electron_does() {
-        assert_eq!(move_action("trash")["type"], "untrash");
-        assert_eq!(move_action("spam")["folder"], "archive");
-        assert_eq!(move_action("search")["type"], "archive");
-        assert!(!can_move("scheduled"));
-        assert_eq!(delete_action("drafts").unwrap()["type"], "discardDraft");
-        assert_eq!(delete_action("scheduled").unwrap()["type"], "discardDraft");
-        assert!(delete_action("trash").is_none());
-        assert_eq!(delete_action("starred").unwrap()["type"], "trash");
-        assert!(!can_mark_spam("spam") && !can_mark_spam("scheduled") && can_mark_spam("inbox"));
-    }
-
-    #[test]
-    fn removes_rows_only_where_electron_does() {
-        assert!(removes_from_view("inbox", "archive"));
-        assert!(!removes_from_view("search", "archive"));
-        assert!(!removes_from_view("inbox", "trash"));
-        assert!(removes_from_view("trash", "untrash"));
-        assert!(removes_from_view("drafts", "discardDraft"));
-        assert!(closes_open_thread("inbox", "trash"));
-        assert!(!closes_open_thread("inbox", "markRead"));
-    }
-
-    #[test]
-    fn words_toasts_as_electron_does() {
-        assert_eq!(action_success_message("archive", 1), "Archived");
-        assert_eq!(
-            action_success_message("archive", 3),
-            "3 conversations archived"
-        );
-        assert_eq!(
-            action_success_message("trash", 2),
-            "2 conversations moved to Trash"
-        );
-        assert_eq!(action_success_message("markRead", 1), "Marked as read");
-        assert_eq!(action_success_message("move", 1), "Conversation moved");
-        assert_eq!(action_success_message("move", 4), "4 conversations moved");
-        assert_eq!(
-            action_success_message("addLabels", 2),
-            "Labels updated for 2 conversations"
-        );
-    }
 }

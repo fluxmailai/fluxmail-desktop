@@ -538,6 +538,7 @@ mod tests {
     fn forwarded_keys_match_the_window_bindings() {
         let cases = [
             (press("j", "KeyJ", false, false), "j"),
+            (press("u", "KeyU", false, false), "u"),
             (press("#", "Digit3", true, false), "#"),
             (press("U", "KeyU", true, false), "shift-u"),
             (press("/", "Slash", false, false), "/"),
@@ -557,6 +558,7 @@ mod tests {
         }
         assert!(!press("j", "KeyJ", false, false).should_match(&binding("k")));
         assert!(!press("u", "KeyU", false, false).should_match(&binding("shift-u")));
+        assert!(!press("U", "KeyU", true, false).should_match(&binding("u")));
         assert!(!press("p", "KeyR", false, true).should_match(&binding("cmd-r")));
     }
 }

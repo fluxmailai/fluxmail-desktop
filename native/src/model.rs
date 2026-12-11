@@ -87,6 +87,8 @@ pub struct ThreadSummary {
     pub draft: bool,
     pub has_attachments: bool,
     pub message_count: u32,
+    /// The scheduled message's draft, in the Scheduled view.
+    pub draft_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

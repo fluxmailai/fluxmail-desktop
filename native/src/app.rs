@@ -17,6 +17,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod actions;
 mod menu;
 mod search;
 mod selection;
@@ -32,7 +33,7 @@ pub use settings::{CloseSettings, Control, OpenSettings};
 use crate::{
     bridge::{Bridge, Notice},
     demo::Step,
-    model::{Bootstrap, Mailbox, ModifyResult, ThreadPage, ThreadSummary, ThreadTarget},
+    model::{Bootstrap, Mailbox, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
     system,
     text_field::TextField,
@@ -93,6 +94,9 @@ pub struct MailWindow {
     loading_list: bool,
     list_generation: u64,
     selected: Option<String>,
+    /// Counts the lists shown, so an action that finishes after another mailbox or search opens
+    /// leaves that list alone.
+    list_context: u64,
     /// Conversations checked in the list, by id, apart from the open one.
     checked: HashSet<String>,
     menu: Option<Menu>,
@@ -210,6 +214,7 @@ impl MailWindow {
             loading_list: false,
             list_generation: 0,
             selected: None,
+            list_context: 0,
             checked: HashSet::new(),
             menu: None,
             open_thread: None,
@@ -734,6 +739,7 @@ impl MailWindow {
 
     fn show_new_list(&mut self, search: bool, cx: &mut Context<Self>) {
         self.threads.clear();
+        self.list_context += 1;
         self.checked.clear();
         self.next_cursor = None;
         self.total_count = 0;
@@ -970,7 +976,7 @@ impl MailWindow {
                             {
                                 row.unread = false;
                             }
-                            this.modify(vec![target], json!({ "type": "markRead" }), false, cx);
+                            this.mark_opened_read(target, cx);
                         }
                     }
                     Err(error) => {
@@ -1006,115 +1012,46 @@ impl MailWindow {
         self.open_thread.as_ref()?.get("id")?.as_str()
     }
 
-    /// The highlighted conversation, once the pane shows it. While another one is still loading,
-    /// actions wait, so a key never acts on a conversation other than the one on screen.
-    fn selected_target(&self) -> Option<(usize, ThreadTarget)> {
-        let index = self.selected_index()?;
-        if self.open_thread_id() != Some(self.threads[index].id.as_str()) {
-            return None;
-        }
-        let thread = &self.threads[index];
-        Some((
-            index,
-            ThreadTarget {
-                account_id: thread.account_id.clone(),
-                thread_id: thread.id.clone(),
-            },
-        ))
-    }
-
-    /// Removes the selected thread from the list, then opens the next one if Settings ask for it.
-    fn remove_selected(&mut self, action: Value, cx: &mut Context<Self>) {
-        let Some((index, target)) = self.selected_target() else {
-            return;
-        };
-        self.threads.remove(index);
-        let open_next = self
-            .bootstrap
-            .as_ref()
-            .is_some_and(|bootstrap| bootstrap.preferences.open_next_after_archive);
-        if open_next && index < self.threads.len() {
-            self.select_index(index, cx);
-        } else {
-            self.close_thread(cx);
-        }
-        self.modify(vec![target], action, true, cx);
-    }
-
-    /// Archives from the inbox, which removes the row, or from search results, where the
-    /// conversation still matches and stays, as in the Electron app.
+    /// `e`: archives (or restores, in Trash) the checked conversations or the open one.
     fn archive(&mut self, _: &Archive, _: &mut Window, cx: &mut Context<Self>) {
-        if self.has_checked() {
-            if selection::can_move(self.view()) {
-                self.act_on_checked(selection::move_action(self.view()), cx);
-            }
-            return;
-        }
-        let action = json!({ "type": "archive" });
-        if self.query.is_some() {
-            if let Some((_, target)) = self.selected_target() {
-                self.modify(vec![target], action, true, cx);
-            }
-        } else if self.mailbox == Mailbox::Inbox {
-            self.remove_selected(action, cx);
+        let view = self.view();
+        if actions::can_move(view) {
+            let rows = self.key_targets();
+            self.act_on(rows, actions::move_action(view), cx);
         }
     }
 
-    /// Deletes the way the Electron app does in each mailbox: drafts and scheduled messages are
-    /// discarded, which also cancels the scheduled send, and other conversations go to Trash.
+    /// `#`: trashes, or discards drafts and scheduled messages, as the Electron app does in each
+    /// mailbox.
     fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
-        if self.has_checked() {
-            if let Some(action) = selection::delete_action(self.view()) {
-                self.act_on_checked(action, cx);
-            }
-            return;
+        if let Some(action) = actions::delete_action(self.view()) {
+            let rows = self.key_targets();
+            self.act_on(rows, action, cx);
         }
-        let mailbox = if self.query.is_some() {
-            None
-        } else {
-            Some(self.mailbox)
-        };
-        let action = match mailbox {
-            Some(Mailbox::Trash) => return,
-            Some(Mailbox::Drafts | Mailbox::Scheduled) => json!({ "type": "discardDraft" }),
-            _ => json!({ "type": "trash" }),
-        };
-        self.remove_selected(action, cx);
     }
 
+    /// `s`: stars or unstars the open conversation, never the checked ones.
     fn toggle_star(&mut self, _: &ToggleStar, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((index, target)) = self.selected_target() else {
+        let Some(index) = self.open_row() else {
             return;
         };
-        let thread = &mut self.threads[index];
-        thread.starred = !thread.starred;
-        let action = if thread.starred { "star" } else { "unstar" };
-        self.modify(vec![target], json!({ "type": action }), true, cx);
-        cx.notify();
+        let action = if self.threads[index].starred {
+            "unstar"
+        } else {
+            "star"
+        };
+        self.act_on(vec![index], json!({ "type": action }), cx);
     }
 
+    /// `u`: marks the conversations read if any of them is unread, and unread otherwise.
     fn toggle_read(&mut self, _: &ToggleRead, _: &mut Window, cx: &mut Context<Self>) {
-        if self.has_checked() {
-            let unread = self
-                .threads
-                .iter()
-                .any(|thread| thread.unread && self.checked.contains(&thread.id));
-            let action = if unread { "markRead" } else { "markUnread" };
-            self.act_on_checked(json!({ "type": action }), cx);
-            return;
-        }
-        let Some((index, target)) = self.selected_target() else {
-            return;
-        };
-        let thread = &mut self.threads[index];
-        thread.unread = !thread.unread;
-        let action = if thread.unread {
-            "markUnread"
-        } else {
+        let rows = self.key_targets();
+        let action = if rows.iter().any(|&index| self.threads[index].unread) {
             "markRead"
+        } else {
+            "markUnread"
         };
-        self.modify(vec![target], json!({ "type": action }), true, cx);
-        cx.notify();
+        self.act_on(rows, json!({ "type": action }), cx);
     }
 
     fn refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
@@ -1152,43 +1089,6 @@ impl MailWindow {
         })
         .detach();
         cx.notify();
-    }
-
-    /// Sends an action for conversations the caller has already updated on screen. One that can
-    /// be undone shows a toast with Undo, worded as the Electron app words it.
-    fn modify(
-        &mut self,
-        targets: Vec<ThreadTarget>,
-        action: Value,
-        undoable: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let count = targets.len();
-        let kind = action["type"].as_str().unwrap_or_default().to_string();
-        let request = self.bridge.request::<ModifyResult>(
-            "fluxmail:mail:modify",
-            json!({ "targets": targets, "action": action, "undoable": undoable }),
-        );
-        cx.spawn(async move |this, cx| {
-            let result = request.await;
-            this.update(cx, |this, cx| match result {
-                Ok(result) => {
-                    if let Some(token) = result.undo_token {
-                        this.show_toast(
-                            selection::action_success_message(&kind, count),
-                            Some(token),
-                            cx,
-                        );
-                    }
-                }
-                Err(error) => {
-                    this.show_toast(error.to_string(), None, cx);
-                    this.reload_threads(cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn show_toast(&mut self, text: String, undo_token: Option<String>, cx: &mut Context<Self>) {
@@ -1569,6 +1469,7 @@ impl MailWindow {
 
     fn render_reading_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let view = self.view();
         let open = self.open_thread.as_ref();
         let starred = self
             .selected_index()
@@ -1592,47 +1493,66 @@ impl MailWindow {
                     .border_b_1()
                     .border_color(theme.hairline_soft)
                     .window_control_area(WindowControlArea::Drag)
+                    // The Electron app's reading pane toolbar, which always acts on the open
+                    // conversation, even while others are checked.
                     .when(open.is_some(), |toolbar| {
                         toolbar
-                            // The same rules as `archive` and `trash`: search results can be
-                            // archived and trashed from any mailbox.
-                            .when(
-                                self.query.is_some() || self.mailbox == Mailbox::Inbox,
-                                |toolbar| {
-                                    toolbar.child(icon_button(
-                                        "archive",
-                                        "icons/archive.svg",
-                                        theme.ink_soft,
-                                        theme,
-                                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                                            this.archive(&Archive, window, cx)
-                                        }),
-                                    ))
-                                },
-                            )
-                            .when(
-                                self.query.is_some() || self.mailbox != Mailbox::Trash,
-                                |toolbar| {
-                                    toolbar.child(icon_button(
-                                        "trash",
-                                        "icons/trash.svg",
-                                        theme.ink_soft,
-                                        theme,
-                                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                                            this.trash(&Trash, window, cx)
-                                        }),
-                                    ))
-                                },
-                            )
+                            .when(actions::can_move(view), |toolbar| {
+                                toolbar.child(icon_button(
+                                    actions::move_label(view),
+                                    if view == "trash" {
+                                        "icons/undo-2.svg"
+                                    } else {
+                                        "icons/archive.svg"
+                                    },
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.act_on_open(actions::move_action(view), cx)
+                                    }),
+                                ))
+                            })
+                            .when_some(actions::delete_action(view), |toolbar, action| {
+                                toolbar.child(icon_button(
+                                    actions::delete_label(view),
+                                    "icons/trash.svg",
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.act_on_open(action.clone(), cx)
+                                    }),
+                                ))
+                            })
                             .child(icon_button(
-                                "mark-unread",
+                                "Mark unread",
                                 "icons/mail-open.svg",
                                 theme.ink_soft,
                                 theme,
-                                cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.toggle_read(&ToggleRead, window, cx)
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.act_on_open(json!({ "type": "markUnread" }), cx)
                                 }),
                             ))
+                            .when(view != "scheduled", |toolbar| {
+                                toolbar.child(icon_button(
+                                    "More actions",
+                                    "icons/ellipsis.svg",
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        let spam = menu::MenuItem::new(
+                                            "Mark as spam",
+                                            Some("icons/shield-exclamation-point.svg"),
+                                            |this, _, cx| {
+                                                this.act_on_open(
+                                                    json!({ "type": "move", "folder": "spam" }),
+                                                    cx,
+                                                )
+                                            },
+                                        );
+                                        this.open_menu(vec![spam], false, window, cx);
+                                    }),
+                                ))
+                            })
                             .child(div().flex_1())
                             .child(icon_button(
                                 "star",
