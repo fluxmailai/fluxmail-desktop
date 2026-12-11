@@ -18,6 +18,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 mod actions;
+mod labels;
 mod menu;
 mod search;
 mod selection;
@@ -84,6 +85,9 @@ pub struct MailWindow {
     mailbox: Mailbox,
     /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
     query: Option<String>,
+    /// The open label, shown instead of the mailbox until a mailbox opens.
+    label: Option<String>,
+    labels_open: bool,
     search: Entity<TextField>,
     suggestions: Suggestions,
     threads: Vec<ThreadSummary>,
@@ -205,6 +209,8 @@ impl MailWindow {
             bootstrap: None,
             mailbox: Mailbox::Inbox,
             query: None,
+            label: None,
+            labels_open: false,
             search,
             suggestions: Suggestions::default(),
             threads: Vec::new(),
@@ -410,6 +416,7 @@ impl MailWindow {
                     Step::Read => this.toggle_read(&ToggleRead, window, cx),
                     Step::Undo => this.undo(&Undo, window, cx),
                     Step::Mailbox(mailbox) => this.open_mailbox(mailbox, cx),
+                    Step::Label(label) => this.open_label(label, cx),
                     // Searches for the text as typed, even where Enter would insert a suggestion.
                     Step::Search(text) => {
                         this.search.update(cx, |search, cx| {
@@ -590,12 +597,23 @@ impl MailWindow {
         .detach();
     }
 
-    /// The view the list shows: the mailbox, or `search` while a search is open.
+    /// The view the list shows: the mailbox or label, or `search` while a search is open.
     fn view(&self) -> &'static str {
         if self.query.is_some() {
             "search"
+        } else if self.label.is_some() {
+            "label"
         } else {
             self.mailbox.view()
+        }
+    }
+
+    /// The list's title: the mailbox's, the label, or Search.
+    fn list_title(&self) -> SharedString {
+        match (&self.query, &self.label) {
+            (Some(_), _) => "Search".into(),
+            (None, Some(label)) => label.clone().into(),
+            (None, None) => self.mailbox.title().into(),
         }
     }
 
@@ -603,6 +621,8 @@ impl MailWindow {
         let mut params = json!({ "view": self.view(), "pageSize": PAGE_SIZE });
         if let Some(query) = &self.query {
             params["query"] = json!(query);
+        } else if let Some(label) = &self.label {
+            params["label"] = json!(label);
         }
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
@@ -718,11 +738,12 @@ impl MailWindow {
     }
 
     fn open_mailbox(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
-        if self.mailbox == mailbox && self.query.is_none() {
+        if self.mailbox == mailbox && self.query.is_none() && self.label.is_none() {
             return;
         }
         self.mailbox = mailbox;
         self.query = None;
+        self.label = None;
         self.search.update(cx, |search, cx| search.clear(cx));
         self.show_new_list(false, cx);
     }
@@ -1161,45 +1182,35 @@ impl MailWindow {
                     .truncate()
                     .child(account)
             }))
-            .child(div().px(px(8.)).flex().flex_col().gap(px(2.)).children(
-                Mailbox::ALL.into_iter().map(|mailbox| {
-                    let selected = self.query.is_none() && mailbox == self.mailbox;
-                    div()
-                        .id(mailbox.view())
-                        .h(px(37.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .text_size(px(13.))
-                        .text_color(theme.ink)
-                        .when(selected, |row| {
-                            row.bg(theme.row_selected).font_weight(FontWeight::SEMIBOLD)
-                        })
-                        .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_mailbox(mailbox, cx)
-                        }))
-                        .child(
-                            svg()
-                                .path(mailbox.icon())
-                                .size(px(16.))
-                                .flex_none()
-                                .text_color(theme.ink_soft),
+            .child(
+                div()
+                    .id("sidebar-nav")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(Mailbox::ALL.into_iter().map(|mailbox| {
+                        let selected =
+                            self.query.is_none() && self.label.is_none() && mailbox == self.mailbox;
+                        nav_item(
+                            mailbox.view().into(),
+                            mailbox.icon(),
+                            mailbox.title().into(),
+                            selected,
+                            self.count_for(mailbox),
+                            theme,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_mailbox(mailbox, cx)
+                            }),
                         )
-                        .child(div().flex_1().child(mailbox.title()))
-                        .children(self.count_for(mailbox).map(|count| {
-                            div()
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.ink_soft)
-                                .child(count.to_string())
-                        }))
-                }),
-            ))
-            .child(div().flex_1())
+                        .into_any_element()
+                    }))
+                    .children(self.render_sidebar_labels(cx)),
+            )
             .child(
                 div()
                     .pl(px(18.))
@@ -1470,6 +1481,7 @@ impl MailWindow {
     fn render_reading_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let view = self.view();
+        let has_labels = !self.available_labels().is_empty();
         let open = self.open_thread.as_ref();
         let starred = self
             .selected_index()
@@ -1532,6 +1544,18 @@ impl MailWindow {
                                     this.act_on_open(json!({ "type": "markUnread" }), cx)
                                 }),
                             ))
+                            .when(has_labels, |toolbar| {
+                                toolbar.child(icon_button(
+                                    "Apply label",
+                                    "icons/tag.svg",
+                                    theme.ink_soft,
+                                    theme,
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        let items = this.label_menu(true);
+                                        this.open_menu(items, false, window, cx);
+                                    }),
+                                ))
+                            })
                             .when(view != "scheduled", |toolbar| {
                                 toolbar.child(icon_button(
                                     "More actions",
@@ -1576,17 +1600,21 @@ impl MailWindow {
                             .px(px(12.))
                             .pt(px(14.))
                             .pb(px(6.))
-                            .text_size(px(22.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.ink)
                             .child(
-                                thread
-                                    .get("subject")
-                                    .and_then(Value::as_str)
-                                    .filter(|subject| !subject.is_empty())
-                                    .unwrap_or("(no subject)")
-                                    .to_string(),
-                            ),
+                                div()
+                                    .text_size(px(22.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.ink)
+                                    .child(
+                                        thread
+                                            .get("subject")
+                                            .and_then(Value::as_str)
+                                            .filter(|subject| !subject.is_empty())
+                                            .unwrap_or("(no subject)")
+                                            .to_string(),
+                                    ),
+                            )
+                            .children(self.render_label_chips(cx)),
                     )
                     // The web view sizes itself to its parent, so the parent needs a definite
                     // size rather than one that flex layout works out.
@@ -1661,6 +1689,50 @@ impl MailWindow {
                 ),
         )
     }
+}
+
+/// A sidebar row for a mailbox or label.
+fn nav_item(
+    id: SharedString,
+    icon: &'static str,
+    title: SharedString,
+    selected: bool,
+    count: Option<u32>,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(37.))
+        .flex_none()
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(theme.ink)
+        .when(selected, |row| {
+            row.bg(theme.row_selected).font_weight(FontWeight::SEMIBOLD)
+        })
+        .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+        .on_click(on_click)
+        .child(
+            svg()
+                .path(icon)
+                .size(px(16.))
+                .flex_none()
+                .text_color(theme.ink_soft),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(title))
+        .children(count.map(|count| {
+            div()
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.ink_soft)
+                .child(count.to_string())
+        }))
 }
 
 fn icon_button(

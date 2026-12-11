@@ -64,6 +64,15 @@ pub struct Bootstrap {
     pub preferences: Preferences,
     pub license: License,
     pub telemetry: Telemetry,
+    pub folders: Vec<Folder>,
+}
+
+/// A mailbox or label. Labels are the folders with no role.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub name: String,
+    pub role: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -87,6 +96,7 @@ pub struct ThreadSummary {
     pub draft: bool,
     pub has_attachments: bool,
     pub message_count: u32,
+    pub labels: Vec<String>,
     /// The scheduled message's draft, in the Scheduled view.
     pub draft_id: Option<String>,
 }

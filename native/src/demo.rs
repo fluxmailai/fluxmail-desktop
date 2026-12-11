@@ -37,6 +37,7 @@ pub enum Step {
     Read,
     Undo,
     Mailbox(Mailbox),
+    Label(String),
     Search(String),
     Keys(Vec<Keystroke>),
     FocusReader,
@@ -92,6 +93,7 @@ fn parse(line: &str) -> Result<Step> {
                 .find(|mailbox| mailbox.view() == argument)
                 .with_context(|| format!("unknown mailbox {argument}"))?,
         ),
+        "label" => Step::Label(argument.to_string()),
         "search" => Step::Search(argument.to_string()),
         "press" => Step::Press(argument.to_string()),
         "focus-reader" => Step::FocusReader,

@@ -117,11 +117,7 @@ impl MailWindow {
                         .text_size(px(20.))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme.ink)
-                        .child(if self.query.is_some() {
-                            "Search"
-                        } else {
-                            self.mailbox.title()
-                        }),
+                        .child(self.list_title()),
                 )
                 .child(icon_button(
                     "refresh",
@@ -190,6 +186,18 @@ impl MailWindow {
                         this.act_on_checked(json!({ "type": read_action }), cx);
                     }),
                 ))
+                .when(!self.available_labels().is_empty(), |actions| {
+                    actions.child(icon_button(
+                        "Apply label",
+                        "icons/tag.svg",
+                        theme.ink_soft,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            let items = this.label_menu(false);
+                            this.open_menu(items, true, window, cx);
+                        }),
+                    ))
+                })
                 .when(can_mark_spam(view), |actions| {
                     actions.child(icon_button(
                         "More actions",

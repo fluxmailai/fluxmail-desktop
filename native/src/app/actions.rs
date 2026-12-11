@@ -210,6 +210,17 @@ impl MailWindow {
             match kind.as_str() {
                 "markRead" | "markUnread" => thread.unread = kind == "markUnread",
                 "star" | "unstar" => thread.starred = kind == "star",
+                "addLabels" | "removeLabels" => {
+                    for label in action["labels"].as_array().into_iter().flatten() {
+                        let Some(label) = label.as_str() else {
+                            continue;
+                        };
+                        thread.labels.retain(|existing| existing != label);
+                        if kind == "addLabels" {
+                            thread.labels.push(label.to_string());
+                        }
+                    }
+                }
                 _ => {}
             }
         }

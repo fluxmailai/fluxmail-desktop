@@ -104,16 +104,13 @@ impl MailWindow {
                         select(this, window, cx);
                         cx.notify();
                     }))
-                    .child(
-                        div()
-                            .w(px(15.))
+                    .children(item.icon.map(|icon| {
+                        svg()
+                            .path(icon)
+                            .size(px(15.))
                             .flex_none()
-                            .flex()
-                            .justify_center()
-                            .children(item.icon.map(|icon| {
-                                svg().path(icon).size(px(15.)).text_color(theme.muted)
-                            })),
-                    )
+                            .text_color(theme.muted)
+                    }))
                     .child(div().min_w_0().truncate().child(item.label.clone()))
             })
             .collect::<Vec<_>>();
@@ -146,7 +143,10 @@ impl MailWindow {
                     .id("menu")
                     .occlude()
                     .min_w(px(174.))
-                    .overflow_hidden()
+                    // Electron's menus grow with their items. A long label list scrolls here
+                    // instead, as Electron's context submenus do, so it stays on screen.
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
                     .border_1()
                     .border_color(theme.hairline)
                     .rounded(px(10.))
