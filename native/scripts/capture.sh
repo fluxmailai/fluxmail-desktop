@@ -50,7 +50,8 @@ if [ -n "$("$displays")" ]; then
 fi
 
 (cd "$root" && pnpm exec vite build --config vite.sidecar.config.ts >/dev/null &&
-  pnpm exec vite build --config vite.reader.config.ts >/dev/null)
+  pnpm exec vite build --config vite.reader.config.ts >/dev/null &&
+  pnpm exec vite build --config vite.editor.config.ts >/dev/null)
 (cd "$root/native" && cargo build --quiet)
 
 profile="$(mktemp -d "${TMPDIR:-/tmp}/fluxmail-capture-XXXXXX")"

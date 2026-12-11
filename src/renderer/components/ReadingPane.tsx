@@ -43,11 +43,11 @@ import {
 import {
   ComposeDialog,
   formatAddresses,
-  parseAddressField,
   type ComposeDelivery,
   type ComposeDialogHandle,
   type ComposeSeed,
 } from "./ComposeDialog";
+import { parseAddressField } from "../../shared/addresses";
 import { KEYBOARD_SHORTCUTS } from "../shortcuts";
 import { EmailHtml } from "./EmailHtml";
 import { TrackingPixelIndicator } from "./TrackingPixelIndicator";

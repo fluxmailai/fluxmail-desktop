@@ -1,0 +1,180 @@
+//! The compose editor's `WKWebView`. It shows `src/editor/shell.html` with the Electron composer's
+//! TipTap editor from `src/editor/main.ts`. The shell sets the text and runs formatting commands,
+//! and the page reports the text, the formatting at the caret and the keys that send or close.
+
+use std::ops::{Deref, DerefMut};
+
+use anyhow::Result;
+use futures::{StreamExt as _, future, stream::LocalBoxStream};
+use gpui::{App, Rgba, Window};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::{
+    theme::Theme,
+    web_view::{WebEvent, WebView},
+};
+
+const SHELL: &str = include_str!("../../src/editor/shell.html");
+const EDITOR: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../.vite/editor/editor.js"
+));
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum EditorMessage {
+    Loaded,
+    /// The text after a change the user made. `html` is what the message sends.
+    Change {
+        html: String,
+        text: String,
+    },
+    /// The text the shell set, as the editor reads it back.
+    Content {
+        html: String,
+        text: String,
+    },
+    State(EditorState),
+    Key {
+        key: EditorKey,
+    },
+    Focus,
+    /// WebKit's content process ended. The page is reloading, and posts `Loaded` again.
+    #[serde(skip)]
+    Ended,
+}
+
+/// The formatting at the caret, for the toolbar.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorState {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub bullet_list: bool,
+    pub ordered_list: bool,
+    pub link: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum EditorKey {
+    Send,
+    Escape,
+}
+
+pub struct EditorView {
+    web: WebView,
+}
+
+impl EditorView {
+    pub fn new(
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<(Self, LocalBoxStream<'static, EditorMessage>)> {
+        let (web, events) = WebView::new(SHELL, EDITOR, window, cx)?;
+        let messages = events
+            .filter_map(|event| {
+                future::ready(match event {
+                    WebEvent::Message(text) => serde_json::from_str(&text).ok(),
+                    WebEvent::Ended => Some(EditorMessage::Ended),
+                })
+            })
+            .boxed_local();
+        Ok((Self { web }, messages))
+    }
+
+    /// Replaces the text with `html`, an email body as the editor wrote it, and puts the caret at
+    /// the end if `focus` is set.
+    pub fn set_content(&mut self, html: &str, focus: bool) {
+        let html = json!(html);
+        self.web.run(format!(
+            "window.fluxmailEditor.setContent({html}, {focus});"
+        ));
+    }
+
+    /// Runs a toolbar command: `bold`, `italic`, `underline`, `bulletList`, `orderedList`,
+    /// `unsetLink`, `undo` or `redo`.
+    pub fn command(&mut self, command: &str) {
+        let command = json!(command);
+        self.web
+            .run(format!("window.fluxmailEditor.command({command});"));
+    }
+
+    pub fn set_link(&mut self, href: &str) {
+        let href = json!(href);
+        self.web
+            .run(format!("window.fluxmailEditor.setLink({href});"));
+    }
+
+    pub fn set_theme(&mut self, theme: &Theme) {
+        let colors = json!({
+            "background": css(theme.paper),
+            "ink": css(theme.ink),
+            "mutedFaint": css(theme.muted_faint),
+            "accent": css(theme.accent),
+        });
+        self.web
+            .run(format!("window.fluxmailEditor.setTheme({colors});"));
+    }
+}
+
+fn css(color: Rgba) -> String {
+    let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+    format!(
+        "rgba({}, {}, {}, {})",
+        channel(color.r),
+        channel(color.g),
+        channel(color.b),
+        color.a
+    )
+}
+
+impl Deref for EditorView {
+    type Target = WebView;
+
+    fn deref(&self) -> &WebView {
+        &self.web
+    }
+}
+
+impl DerefMut for EditorView {
+    fn deref_mut(&mut self) -> &mut WebView {
+        &mut self.web
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_pages_messages() {
+        let change: EditorMessage =
+            serde_json::from_str(r#"{"type":"change","html":"<p>Hi</p>","text":"Hi"}"#).unwrap();
+        assert!(matches!(change, EditorMessage::Change { text, .. } if text == "Hi"));
+        let state: EditorMessage = serde_json::from_str(
+            r#"{"type":"state","bold":true,"italic":false,"underline":false,"bulletList":true,
+            "orderedList":false,"link":false,"canUndo":true,"canRedo":false}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(state, EditorMessage::State(state) if state.bold && state.bullet_list && state.can_undo)
+        );
+        let key: EditorMessage = serde_json::from_str(r#"{"type":"key","key":"send"}"#).unwrap();
+        assert!(matches!(
+            key,
+            EditorMessage::Key {
+                key: EditorKey::Send
+            }
+        ));
+    }
+
+    #[test]
+    fn writes_colors_for_css() {
+        assert_eq!(css(gpui::rgb(0x315ece)), "rgba(49, 94, 206, 1)");
+    }
+}

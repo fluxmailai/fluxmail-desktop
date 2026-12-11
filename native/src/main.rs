@@ -4,6 +4,7 @@
 mod app;
 mod bridge;
 mod demo;
+mod editor;
 mod model;
 mod native_events;
 mod reader;
@@ -31,7 +32,7 @@ use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
 use crate::{
     app::{
-        Archive, CloseMenu, CloseSettings, FocusSearch, MailWindow, OpenSettings, Refresh,
+        Archive, CloseMenu, CloseSettings, Compose, FocusSearch, MailWindow, OpenSettings, Refresh,
         SelectNext, SelectPrevious, ToggleRead, ToggleStar, Trash, Undo,
     },
     bridge::{Bridge, SidecarConfig},
@@ -57,6 +58,7 @@ impl AssetSource for Assets {
         }
         let bytes: &'static [u8] = icons!(
             "archive",
+            "bold",
             "check",
             "chevron-down",
             "clock-3",
@@ -64,12 +66,18 @@ impl AssetSource for Assets {
             "external-link",
             "file-text",
             "inbox",
+            "italic",
+            "link",
+            "list",
+            "list-ordered",
             "mail",
             "mail-open",
             "minus",
             "monitor",
             "moon",
             "paperclip",
+            "pencil",
+            "redo-2",
             "refresh-cw",
             "search",
             "send",
@@ -79,6 +87,7 @@ impl AssetSource for Assets {
             "sun",
             "tag",
             "trash",
+            "underline",
             "undo-2",
             "x",
         );
@@ -241,9 +250,9 @@ fn main() -> Result<()> {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             // Shortcuts that would type into a text field are off while it has focus, and the
-            // mail window's shortcuts are off while Settings is open.
-            let list = Some("MailWindow && !TextInput && !Settings");
-            let mail = Some("MailWindow && !Settings");
+            // mail window's shortcuts are off while Settings or the composer is open.
+            let list = Some("MailWindow && !TextInput && !Settings && !Composer");
+            let mail = Some("MailWindow && !Settings && !Composer");
             cx.bind_keys([
                 KeyBinding::new("j", SelectNext, list),
                 KeyBinding::new("down", SelectNext, list),
@@ -258,7 +267,18 @@ fn main() -> Result<()> {
                 KeyBinding::new("/", FocusSearch, list),
                 KeyBinding::new("cmd-k", FocusSearch, mail),
                 KeyBinding::new("cmd-r", Refresh, mail),
-                KeyBinding::new("cmd-,", OpenSettings, Some("MailWindow")),
+                KeyBinding::new("c", Compose, list),
+                KeyBinding::new("cmd-,", OpenSettings, Some("MailWindow && !Composer")),
+                KeyBinding::new(
+                    "cmd-enter",
+                    app::SendMessage,
+                    Some(app::COMPOSER_KEY_CONTEXT),
+                ),
+                KeyBinding::new(
+                    "escape",
+                    app::CloseComposer,
+                    Some(app::COMPOSER_KEY_CONTEXT),
+                ),
                 KeyBinding::new("escape", CloseSettings, Some("Settings")),
                 KeyBinding::new("escape", CloseMenu, Some(app::MENU_KEY_CONTEXT)),
                 KeyBinding::new("cmd-q", Quit, None),

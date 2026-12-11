@@ -18,12 +18,15 @@ use gpui::{
 use serde_json::{Value, json};
 
 mod actions;
+mod compose;
 mod labels;
 mod menu;
 mod search;
 mod selection;
 mod settings;
 
+use compose::Composer;
+pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, SendMessage};
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
 use search::Suggestions;
@@ -52,7 +55,8 @@ actions!(
         ToggleRead,
         Refresh,
         Undo,
-        FocusSearch
+        FocusSearch,
+        Compose
     ]
 );
 
@@ -73,6 +77,8 @@ enum Status {
 
 struct Toast {
     text: SharedString,
+    /// For a change to mail, the mail service's undo token. For a sent message, the schedule
+    /// that Undo cancels.
     undo_token: Option<String>,
     _dismiss: Task<()>,
 }
@@ -111,6 +117,10 @@ pub struct MailWindow {
     syncing: bool,
     sync_error: Option<SharedString>,
     toast: Option<Toast>,
+    /// A sent message's notice, kept apart from `toast` like the Electron app's delivery notices,
+    /// so another toast doesn't take away its Undo.
+    delivery: Option<Toast>,
+    composer: Option<(Entity<Composer>, Subscription)>,
     reader: Option<ReaderView>,
     settings: Settings,
     list_scroll: UniformListScrollHandle,
@@ -229,6 +239,8 @@ impl MailWindow {
             syncing: false,
             sync_error: None,
             toast: None,
+            delivery: None,
+            composer: None,
             reader,
             settings,
             list_scroll: UniformListScrollHandle::new(),
@@ -281,6 +293,9 @@ impl MailWindow {
         self.search
             .update(cx, |search, cx| search.set_theme(theme, cx));
         self.settings.set_theme(theme, cx);
+        if let Some((composer, _)) = &self.composer {
+            composer.update(cx, |composer, cx| composer.set_theme(theme, cx));
+        }
         cx.notify();
     }
 
@@ -431,6 +446,13 @@ impl MailWindow {
                     }
                     Step::Check(index) => this.toggle_checked(index, cx),
                     Step::CheckAll => this.toggle_check_all(cx),
+                    step @ (Step::Compose
+                    | Step::ComposeField(..)
+                    | Step::ComposeBody(_)
+                    | Step::Send
+                    | Step::CloseCompose
+                    | Step::DiscardCompose
+                    | Step::UndoSend) => this.demo_compose(step, window, cx),
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
@@ -1170,7 +1192,33 @@ impl MailWindow {
                     .id("sidebar-titlebar")
                     .h(px(TITLEBAR_HEIGHT))
                     .flex_none()
-                    .window_control_area(WindowControlArea::Drag),
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .px(px(8.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(
+                        div()
+                            .id("compose")
+                            .size(px(31.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .text_color(theme.muted)
+                            .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_compose(&Compose, window, cx)
+                            }))
+                            .child(svg().path("icons/pencil.svg").size(px(16.)).text_color(
+                                if self.composer.is_some() {
+                                    theme.ink
+                                } else {
+                                    theme.muted
+                                },
+                            )),
+                    ),
             )
             .children(account.map(|account| {
                 div()
@@ -1643,9 +1691,11 @@ impl MailWindow {
             })
     }
 
-    fn render_toast(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let toast = self.toast.as_ref()?;
-        let theme = self.theme;
+    /// The sent message's notice above the latest toast, at the bottom of the window.
+    fn render_toasts(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.toast.is_none() && self.delivery.is_none() {
+            return None;
+        }
         Some(
             div()
                 .absolute()
@@ -1653,41 +1703,64 @@ impl MailWindow {
                 .left_0()
                 .right_0()
                 .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("toast")
-                        .occlude()
-                        .px(px(16.))
-                        .py(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .rounded(px(10.))
-                        .shadow_lg()
-                        .bg(if theme.dark {
-                            theme.field
-                        } else {
-                            gpui::rgb(0x232323)
-                        })
-                        .text_color(gpui::rgb(0xf5f5f5))
-                        .text_size(px(13.))
-                        .child(toast.text.clone())
-                        .when(toast.undo_token.is_some(), |toast| {
-                            toast.child(
-                                div()
-                                    .id("toast-undo")
-                                    .cursor_pointer()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(gpui::rgb(0x9eb7ff))
-                                    .child("Undo")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.undo(&Undo, window, cx)
-                                    })),
-                            )
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .children(self.delivery.as_ref().map(|toast| {
+                    self.render_toast(
+                        "delivery",
+                        toast,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.undo_send(cx)),
+                    )
+                }))
+                .children(self.toast.as_ref().map(|toast| {
+                    self.render_toast(
+                        "toast",
+                        toast,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.undo(&Undo, window, cx)
                         }),
-                ),
+                    )
+                })),
         )
+    }
+
+    fn render_toast(
+        &self,
+        id: &'static str,
+        toast: &Toast,
+        on_undo: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        div()
+            .id(id)
+            .occlude()
+            .px(px(16.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .rounded(px(10.))
+            .shadow_lg()
+            .bg(if theme.dark {
+                theme.field
+            } else {
+                gpui::rgb(0x232323)
+            })
+            .text_color(gpui::rgb(0xf5f5f5))
+            .text_size(px(13.))
+            .child(toast.text.clone())
+            .when(toast.undo_token.is_some(), |toast| {
+                toast.child(
+                    div()
+                        .id("undo")
+                        .cursor_pointer()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::rgb(0x9eb7ff))
+                        .child("Undo")
+                        .on_click(on_undo),
+                )
+            })
     }
 }
 
@@ -1795,10 +1868,12 @@ impl Render for MailWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let root = div()
-            .key_context(if self.menu_open() {
-                "MailWindow Menu"
-            } else {
-                "MailWindow"
+            // The composer is modal, so the window's shortcuts are off while it is open, wherever
+            // focus is.
+            .key_context(match (self.menu_open(), self.composer.is_some()) {
+                (true, _) => "MailWindow Menu",
+                (false, true) => "MailWindow Composer",
+                (false, false) => "MailWindow",
             })
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close_menu))
@@ -1812,6 +1887,7 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::focus_search))
             .on_action(cx.listener(Self::open_settings))
+            .on_action(cx.listener(Self::open_compose))
             .size_full()
             .relative()
             .flex()
@@ -1846,7 +1922,8 @@ impl Render for MailWindow {
                 .child(self.render_list(window, cx))
                 .child(self.render_reading_pane(cx))
                 .children(self.render_settings(window, cx))
-                .children(self.render_toast(cx))
+                .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
+                .children(self.render_toasts(cx))
                 .children(self.render_menu(cx)),
         }
     }

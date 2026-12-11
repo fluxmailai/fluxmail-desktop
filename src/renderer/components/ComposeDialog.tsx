@@ -9,7 +9,6 @@ import {
 } from "react";
 import { Ellipsis, Paperclip, Trash2, X } from "lucide-react";
 import {
-  addressSchema,
   hasUndoSendDelay,
   type AccountInfo,
   type ComposeAttachment,
@@ -17,17 +16,14 @@ import {
   type ScheduledSendResult,
   type UndoSendDelaySeconds,
 } from "../../shared/contracts";
-import {
-  emailHtmlFromEditor,
-  MailEditorContent,
-  MailEditorToolbar,
-  useMailEditor,
-} from "./MailEditor";
+import { emailHtmlFromEditor } from "../email/editor-html";
+import { MailEditorContent, MailEditorToolbar, useMailEditor } from "./MailEditor";
 import { EmailHtml } from "./EmailHtml";
 import { IconButton } from "./Controls";
 import { quotedReplyCitation, replyWithoutQuotedText } from "../../shared/quoted-reply";
 import { replyTargets } from "../../shared/reply-recipients";
 import { attachmentsWithoutQuotedInline, replyWithoutQuotedHtml } from "../email/quoted-reply";
+import { parseAddressField } from "../../shared/addresses";
 import { SendControls } from "./SendControls";
 import { defaultSender, SenderSelect, useSendAsIdentities } from "./SenderSelect";
 
@@ -744,52 +740,6 @@ export const ComposeDialog = forwardRef<ComposeDialogHandle, Props>(function Com
     </div>
   );
 });
-
-export function parseAddressField(value: string): {
-  addresses: Array<{ name?: string; email: string }>;
-  invalid: boolean;
-} {
-  const entries = splitAddressEntries(value);
-  const addresses = entries
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .flatMap((entry) => {
-      const match = entry.match(/^(.*?)\s*<([^>]+)>$/);
-      const email = (match?.[2] ?? entry).trim();
-      const rawName = match?.[1]?.trim();
-      const name =
-        rawName?.startsWith('"') && rawName.endsWith('"')
-          ? rawName.slice(1, -1).replaceAll('\\"', '"')
-          : rawName;
-      const address = { email, ...(name ? { name } : {}) };
-      return addressSchema.safeParse(address).success ? [address] : [];
-    });
-  return {
-    addresses,
-    invalid: addresses.length !== entries.filter((entry) => entry.trim()).length,
-  };
-}
-
-function splitAddressEntries(value: string): string[] {
-  const entries: string[] = [];
-  let current = "";
-  let quoted = false;
-  let angleDepth = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const character = value[index]!;
-    if (character === '"' && value[index - 1] !== "\\") quoted = !quoted;
-    if (!quoted && character === "<") angleDepth += 1;
-    if (!quoted && character === ">") angleDepth = Math.max(0, angleDepth - 1);
-    if (!quoted && angleDepth === 0 && (character === "," || character === ";")) {
-      entries.push(current);
-      current = "";
-    } else {
-      current += character;
-    }
-  }
-  entries.push(current);
-  return entries;
-}
 
 /**
  * Seeds the editor with the reply itself. A saved reply carries the quoted message, and the

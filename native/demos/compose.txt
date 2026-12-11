@@ -1,0 +1,29 @@
+# Writes a new message, lets it save as a draft, sends it, undoes the send, then checks that a
+# bad address stops a send and that closing keeps the draft.
+wait 3000
+compose
+wait 1500
+compose-field to ada@example.com
+compose-field subject Lunch on Friday
+compose-body Hello Ada
+wait 2500
+send
+wait 1500
+undo-send
+wait 2000
+mailbox drafts
+wait 1500
+compose
+wait 1500
+compose-field to not-an-address
+compose-body Hi
+wait 300
+send
+wait 1000
+close-compose
+wait 2500
+mailbox inbox
+wait 1000
+mailbox drafts
+wait 1500
+quit

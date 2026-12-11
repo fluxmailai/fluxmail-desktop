@@ -17,6 +17,7 @@ import * as fluxmail from "fluxmail";
 import {
   attachmentInlineInputSchema,
   accountSchema,
+  addressSchema,
   appErrorSchema,
   appEventSchema,
   appearancePreferenceSchema,
@@ -53,6 +54,7 @@ import {
   type SyncState,
   type ThreadListInput,
 } from "../shared/contracts";
+import { parseAddressField } from "../shared/addresses";
 import { parseExternalUrl } from "../shared/external-url";
 import { DesktopAnalytics } from "../main/analytics";
 import { MailCache } from "../main/cache";
@@ -102,6 +104,7 @@ const syncQueue = createSyncQueue(runSync);
 /** Channels only the GPUI shell uses, beside the Electron app's `IPC`. */
 const NATIVE = {
   attachmentWrite: "fluxmail:native:attachment:write",
+  addressesParse: "fluxmail:native:addresses:parse",
 } as const;
 
 const attachmentWriteInputSchema = z.object({
@@ -407,6 +410,14 @@ function registerHandlers(): void {
     );
     await writeFile(input.path, result.content, { mode: 0o600 });
   });
+  // The composer's To, Cc and Bcc fields, read with the Electron composer's rules, so the shell
+  // validates addresses the way the mail service will.
+  handle(
+    NATIVE.addressesParse,
+    z.array(draftRecipientFieldsSchema.shape.to).max(3),
+    z.array(z.object({ addresses: z.array(addressSchema), invalid: z.boolean() })),
+    (fields) => fields.map(parseAddressField),
+  );
 }
 
 async function shutdown(): Promise<void> {

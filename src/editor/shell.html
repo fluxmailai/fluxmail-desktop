@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <style>
+      /* The GPUI shell's compose editor. The shell injects src/editor/main.ts and sets the
+         colors from its theme. The rest follows the Electron composer's .mail-editor styles. */
+      :root {
+        --background: #ffffff;
+        --ink: #232323;
+        --muted-faint: #999999;
+        --accent: #315ece;
+        font:
+          13px/1.62 -apple-system,
+          BlinkMacSystemFont,
+          "Inter",
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: var(--background);
+        color: var(--ink);
+      }
+      body {
+        position: relative;
+        box-sizing: border-box;
+        padding: 18px 21px;
+        overflow-y: auto;
+        cursor: text;
+      }
+      #placeholder {
+        position: absolute;
+        color: var(--muted-faint);
+        font-size: 12px;
+        pointer-events: none;
+      }
+      #editor {
+        position: relative;
+        min-height: 100%;
+      }
+      .tiptap {
+        min-height: 100%;
+        outline: 0;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+      }
+      .tiptap p {
+        margin: 0;
+      }
+      .tiptap ul,
+      .tiptap ol {
+        margin: 0.5em 0;
+        padding-left: 1.5rem;
+      }
+      .tiptap > ul:first-child,
+      .tiptap > ol:first-child {
+        margin-top: 0;
+      }
+      .tiptap ul {
+        list-style: disc;
+      }
+      .tiptap ol {
+        list-style: decimal;
+      }
+      .tiptap li {
+        margin: 0.2em 0;
+      }
+      .tiptap a {
+        color: var(--accent);
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <span id="placeholder">Write a message</span>
+    <div id="editor"></div>
+  </body>
+</html>

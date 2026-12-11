@@ -54,6 +54,16 @@ pub enum Step {
     Notify(String, String),
     Check(usize),
     CheckAll,
+    Compose,
+    /// Sets a compose field: `to`, `cc`, `bcc` or `subject`.
+    ComposeField(String, String),
+    /// Types into the composer's message. The hidden demo window can't make the web view first
+    /// responder, so this inserts the text in the page as an input method would.
+    ComposeBody(String),
+    Send,
+    CloseCompose,
+    DiscardCompose,
+    UndoSend,
     Quit,
 }
 
@@ -94,6 +104,16 @@ fn parse(line: &str) -> Result<Step> {
                 .with_context(|| format!("unknown mailbox {argument}"))?,
         ),
         "label" => Step::Label(argument.to_string()),
+        "compose" => Step::Compose,
+        "compose-field" => {
+            let (name, text) = argument.split_once(' ').unwrap_or((argument, ""));
+            Step::ComposeField(name.to_string(), text.trim().to_string())
+        }
+        "compose-body" => Step::ComposeBody(argument.to_string()),
+        "send" => Step::Send,
+        "close-compose" => Step::CloseCompose,
+        "discard-compose" => Step::DiscardCompose,
+        "undo-send" => Step::UndoSend,
         "search" => Step::Search(argument.to_string()),
         "press" => Step::Press(argument.to_string()),
         "focus-reader" => Step::FocusReader,

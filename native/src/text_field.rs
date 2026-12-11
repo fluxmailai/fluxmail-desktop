@@ -102,6 +102,7 @@ pub struct TextField {
     hint: Option<SharedString>,
     masked: bool,
     disabled: bool,
+    plain: bool,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -123,6 +124,7 @@ impl TextField {
             hint: None,
             masked: false,
             disabled: false,
+            plain: false,
         }
     }
 
@@ -140,6 +142,12 @@ impl TextField {
     /// A shortcut shown at the end while the field doesn't have focus, such as "⌘K".
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// A field with no background or border, like the Electron composer's To and Subject inputs.
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
         self
     }
 
@@ -860,20 +868,24 @@ impl Render for TextField {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .cursor(CursorStyle::IBeam)
-            .h(px(32.))
-            .px(px(10.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .rounded(px(8.))
-            .bg(theme.field)
-            .border_1()
-            .border_color(if focused {
-                theme.accent.into()
-            } else {
-                gpui::transparent_black()
+            .when(self.plain, |field| field.h(px(36.)).text_size(px(12.)))
+            .when(!self.plain, |field| {
+                field
+                    .h(px(32.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .bg(theme.field)
+                    .border_1()
+                    .border_color(if focused {
+                        theme.accent.into()
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .text_size(px(13.))
             })
-            .text_size(px(13.))
             .line_height(px(18.))
             .text_color(theme.ink)
             .when(self.disabled, |field| field.opacity(0.6))
