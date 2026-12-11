@@ -22,12 +22,13 @@ mod compose;
 mod draft;
 mod labels;
 mod menu;
+mod reply;
 mod search;
 mod selection;
 mod settings;
 
 use compose::Composer;
-pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, SendMessage};
+pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind, SendMessage};
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
 use search::Suggestions;
@@ -57,7 +58,10 @@ actions!(
         Refresh,
         Undo,
         FocusSearch,
-        Compose
+        Compose,
+        Reply,
+        ReplyAll,
+        Forward
     ]
 );
 
@@ -125,7 +129,11 @@ pub struct MailWindow {
     /// The open conversation's saved draft, under it in the reading pane.
     draft: Option<draft::OpenDraft>,
     /// Where the reading pane goes once the draft has saved.
-    after_draft: Option<draft::AfterDraft>,
+    after_draft: Option<draft::Navigation>,
+    /// A reply or forward being written under the open conversation.
+    reply: Option<reply::OpenReply>,
+    /// What replies to the open conversation answer, once the sidecar has said.
+    reply_context: Option<reply::ReplyContext>,
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
     /// delay.
     finished_draft: Option<String>,
@@ -253,6 +261,8 @@ impl MailWindow {
             composer: None,
             draft: None,
             after_draft: None,
+            reply: None,
+            reply_context: None,
             finished_draft: None,
             window: window.window_handle(),
             reader,
@@ -313,6 +323,7 @@ impl MailWindow {
             .map(|(composer, _)| composer)
             .into_iter()
             .chain(self.draft.as_ref().map(|draft| &draft.composer))
+            .chain(self.reply.as_ref().map(|reply| &reply.composer))
         {
             composer.update(cx, |composer, cx| composer.set_theme(theme, cx));
         }
@@ -467,6 +478,7 @@ impl MailWindow {
                     Step::Check(index) => this.toggle_checked(index, cx),
                     Step::CheckAll => this.toggle_check_all(cx),
                     step @ (Step::Compose
+                    | Step::Reply(_)
                     | Step::ComposeField(..)
                     | Step::ComposeBody(_)
                     | Step::Send
@@ -982,9 +994,12 @@ impl MailWindow {
     }
 
     fn close_thread(&mut self, cx: &mut Context<Self>) {
-        if self.defer_to_draft(draft::AfterDraft::Close, cx) {
+        if self.defer_to_draft(draft::Navigation::Close, cx)
+            || self.defer_to_reply(draft::Navigation::Close, cx)
+        {
             return;
         }
+        self.reply_context = None;
         self.finished_draft = None;
         self.selected = None;
         self.open_thread = None;
@@ -996,8 +1011,14 @@ impl MailWindow {
         let Some(summary) = self.threads.get(index).cloned() else {
             return;
         };
-        if self.defer_to_draft(draft::AfterDraft::Open(summary.id.clone()), cx) {
+        let switching = self.selected.as_ref() != Some(&summary.id);
+        if self.defer_to_draft(draft::Navigation::Open(summary.id.clone()), cx)
+            || (switching && self.defer_to_reply(draft::Navigation::Open(summary.id.clone()), cx))
+        {
             return;
+        }
+        if switching {
+            self.reply_context = None;
         }
         let thread = &summary;
         let target = ThreadTarget {
@@ -1006,7 +1027,7 @@ impl MailWindow {
         };
         let unread = thread.unread;
         log::debug!("opening row {index}");
-        if self.selected.as_ref() != Some(&thread.id) {
+        if switching {
             self.finished_draft = None;
         }
         // Opening a scheduled message cancels its schedule, so it opens as a draft to edit, as
@@ -1065,6 +1086,7 @@ impl MailWindow {
                         this.show_open_thread();
                         this.load_inline_images(generation, cx);
                         this.load_draft(summary, generation, cx);
+                        this.load_reply_options(generation, cx);
                         if unread {
                             // Marked here too, so mark unread right away sends markUnread.
                             if let Some(row) = this
@@ -1744,6 +1766,18 @@ impl MailWindow {
                             .pb(px(12.))
                             .child(draft.composer.clone())
                     }))
+                    .when(self.draft.is_none(), |pane| match &self.reply {
+                        Some(reply) => pane.child(
+                            div()
+                                .flex_none()
+                                .h(px(330.))
+                                .px(px(12.))
+                                .pt(px(8.))
+                                .pb(px(12.))
+                                .child(reply.composer.clone()),
+                        ),
+                        None => pane.children(self.render_reply_actions(cx)),
+                    })
                     .into_any_element(),
                 None => div()
                     .flex_1()
@@ -1759,6 +1793,63 @@ impl MailWindow {
                     })
                     .into_any_element(),
             })
+    }
+
+    /// Reply, Reply all and Forward under the conversation, as in the Electron reading pane.
+    fn render_reply_actions(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let context = self.reply_context.as_ref()?;
+        let theme = self.theme;
+        let button = |id: &'static str, icon: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .h(px(35.))
+                .px(px(13.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .rounded(px(9.))
+                .border_1()
+                .border_color(theme.hairline)
+                .bg(theme.paper)
+                .text_size(px(11.))
+                .font_weight(FontWeight(560.))
+                .text_color(theme.ink_soft)
+                .cursor_pointer()
+                .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
+                .child(svg().path(icon).size(px(16.)).text_color(theme.ink_soft))
+                .child(label)
+        };
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(12.))
+                .child(
+                    button("reply", "icons/reply.svg", "Reply").on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.open_reply(compose::ReplyKind::Reply, window, cx)
+                        },
+                    )),
+                )
+                .when(context.offers_reply_all(), |actions| {
+                    actions.child(
+                        button("reply-all", "icons/reply-all.svg", "Reply all").on_click(
+                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_reply(compose::ReplyKind::ReplyAll, window, cx)
+                            }),
+                        ),
+                    )
+                })
+                .child(
+                    button("forward", "icons/forward.svg", "Forward").on_click(cx.listener(
+                        |this, _: &ClickEvent, window, cx| {
+                            this.open_reply(compose::ReplyKind::Forward, window, cx)
+                        },
+                    )),
+                ),
+        )
     }
 
     /// The sent message's notice above the latest toast, at the bottom of the window.
@@ -1958,6 +2049,15 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::focus_search))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_compose))
+            .on_action(cx.listener(|this, _: &Reply, window, cx| {
+                this.open_reply(compose::ReplyKind::Reply, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ReplyAll, window, cx| {
+                this.open_reply(compose::ReplyKind::ReplyAll, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Forward, window, cx| {
+                this.open_reply(compose::ReplyKind::Forward, window, cx)
+            }))
             .size_full()
             .relative()
             .flex()

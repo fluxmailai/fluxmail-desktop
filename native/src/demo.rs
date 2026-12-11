@@ -55,6 +55,7 @@ pub enum Step {
     Check(usize),
     CheckAll,
     Compose,
+    Reply(crate::app::ReplyKind),
     /// Sets a compose field: `to`, `cc`, `bcc` or `subject`.
     ComposeField(String, String),
     /// Types into the composer's message. The hidden demo window can't make the web view first
@@ -105,6 +106,9 @@ fn parse(line: &str) -> Result<Step> {
         ),
         "label" => Step::Label(argument.to_string()),
         "compose" => Step::Compose,
+        "reply" => Step::Reply(crate::app::ReplyKind::Reply),
+        "reply-all" => Step::Reply(crate::app::ReplyKind::ReplyAll),
+        "forward" => Step::Reply(crate::app::ReplyKind::Forward),
         "compose-field" => {
             let (name, text) = argument.split_once(' ').unwrap_or((argument, ""));
             Step::ComposeField(name.to_string(), text.trim().to_string())

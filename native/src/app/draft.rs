@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     MailWindow,
-    compose::{Composer, ComposerEvent, DraftSeed, release_attachments},
+    compose::{Composer, ComposerEvent, DraftSeed, Seed, release_attachments},
 };
 use crate::model::ThreadSummary;
 
@@ -20,7 +20,7 @@ pub(super) struct OpenDraft {
 }
 
 /// Where the reading pane goes once the open draft has saved.
-pub(super) enum AfterDraft {
+pub(super) enum Navigation {
     Open(String),
     Close,
 }
@@ -63,11 +63,11 @@ impl MailWindow {
 
     /// Saves the open draft before the reading pane moves on, and goes on to `next` once it has.
     /// Returns false when there is nothing to wait for.
-    pub(super) fn defer_to_draft(&mut self, next: AfterDraft, cx: &mut Context<Self>) -> bool {
+    pub(super) fn defer_to_draft(&mut self, next: Navigation, cx: &mut Context<Self>) -> bool {
         let Some(draft) = &self.draft else {
             return false;
         };
-        if let AfterDraft::Open(thread_id) = &next
+        if let Navigation::Open(thread_id) = &next
             && *thread_id == draft.thread_id
         {
             return false;
@@ -210,8 +210,17 @@ impl MailWindow {
             .map_or(0, |bootstrap| bootstrap.preferences.undo_send_delay_seconds);
         let bridge = self.bridge.clone();
         let theme = self.theme;
-        let composer =
-            cx.new(|cx| Composer::new(bridge, theme, account_id, delay, Some(seed), window, cx));
+        let composer = cx.new(|cx| {
+            Composer::new(
+                bridge,
+                theme,
+                account_id,
+                delay,
+                Seed::Draft(seed),
+                window,
+                cx,
+            )
+        });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.draft_event(event, window, cx)
         });
@@ -251,7 +260,7 @@ impl MailWindow {
         self.load_bootstrap(false, cx);
         self.reload_threads(cx);
         match self.after_draft.take() {
-            Some(AfterDraft::Open(thread_id)) => {
+            Some(Navigation::Open(thread_id)) => {
                 match self
                     .threads
                     .iter()
@@ -261,7 +270,7 @@ impl MailWindow {
                     None => self.close_thread(cx),
                 }
             }
-            Some(AfterDraft::Close) => self.close_thread(cx),
+            Some(Navigation::Close) => self.close_thread(cx),
             // A sent draft shows as a message once the conversation loads again.
             None if delivered => {
                 if let Some(index) = self.selected_index() {

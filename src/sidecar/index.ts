@@ -34,6 +34,8 @@ import {
   imageRelayInputSchema,
   imageRelayResultSchema,
   IPC,
+  mailForwardInputSchema,
+  messageSchema,
   licenseActivationResultSchema,
   licenseKeySchema,
   mailModifyInputSchema,
@@ -58,7 +60,13 @@ import {
   type ThreadListInput,
 } from "../shared/contracts";
 import { PendingAttachments } from "../main/pending-attachments";
-import { parseAddressField } from "../shared/addresses";
+import { formatAddresses, parseAddressField } from "../shared/addresses";
+import {
+  hasUnsendableReplyRecipient,
+  replyRecipients,
+  shouldOfferReplyAll,
+} from "../shared/reply-recipients";
+import { forwardSubject, replySubject } from "../renderer/email/quoted-reply";
 import { parseExternalUrl } from "../shared/external-url";
 import { DesktopAnalytics } from "../main/analytics";
 import { MailCache } from "../main/cache";
@@ -109,8 +117,22 @@ const syncQueue = createSyncQueue(runSync);
 const NATIVE = {
   attachmentWrite: "fluxmail:native:attachment:write",
   attachmentAdd: "fluxmail:native:attachment:add",
+  replyOptions: "fluxmail:native:reply:options",
   addressesParse: "fluxmail:native:addresses:parse",
 } as const;
+
+const replyStartSchema = z.object({
+  subject: z.string(),
+  namesRecipients: z.boolean(),
+  to: z.string(),
+  cc: z.string(),
+});
+const replyOptionsSchema = z.object({
+  offerReplyAll: z.boolean(),
+  reply: replyStartSchema,
+  replyAll: replyStartSchema,
+  forwardSubject: z.string(),
+});
 
 /** Files the composer holds by token, as in the Electron app's main process. */
 const pendingAttachments = new PendingAttachments(requireRuntime);
@@ -445,6 +467,40 @@ function registerHandlers(): void {
     z.array(draftRecipientFieldsSchema.shape.to).max(3),
     z.array(z.object({ addresses: z.array(addressSchema), invalid: z.boolean() })),
     (fields) => fields.map(parseAddressField),
+  );
+  // What Reply, Reply all and Forward start with for a message, by the Electron reading pane's
+  // rules. A reply names its recipients only when the message has an address the mail service
+  // won't take, so the user can correct it.
+  handle(
+    NATIVE.replyOptions,
+    z.object({ accountEmail: z.string(), message: messageSchema }),
+    replyOptionsSchema,
+    ({ accountEmail, message }) => {
+      const reply = (replyAll: boolean) => {
+        const namesRecipients = hasUnsendableReplyRecipient(accountEmail, message, replyAll);
+        const recipients = namesRecipients
+          ? replyRecipients(accountEmail, message, replyAll)
+          : { to: [], cc: [] };
+        return {
+          subject: replySubject(message.subject),
+          namesRecipients,
+          to: formatAddresses(recipients.to),
+          cc: formatAddresses(recipients.cc),
+        };
+      };
+      return {
+        offerReplyAll: shouldOfferReplyAll(accountEmail, message),
+        reply: reply(false),
+        replyAll: reply(true),
+        forwardSubject: forwardSubject(message.subject),
+      };
+    },
+  );
+  handle(
+    IPC.mailForward,
+    mailForwardInputSchema,
+    scheduledSendResultSchema.optional(),
+    ({ target, ...input }) => requireRuntime().forward({ accountId: target.accountId, ...input }),
   );
 }
 

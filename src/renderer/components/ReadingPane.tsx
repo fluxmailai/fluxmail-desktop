@@ -70,7 +70,7 @@ import {
 import {
   hasUnsendableReplyRecipient,
   replyRecipients,
-  replyTargets,
+  shouldOfferReplyAll,
 } from "../../shared/reply-recipients";
 import { SendControls } from "./SendControls";
 import { defaultSender, SenderSelect, useSendAsIdentities } from "./SenderSelect";
@@ -1578,30 +1578,6 @@ function formatRecipients(recipients: Array<{ name?: string; email: string }>): 
       )
       .join(", ") || "me"
   );
-}
-
-export function shouldOfferReplyAll(accountEmail: string, message: MailMessage): boolean {
-  const ownAddress = normalizeAddress(accountEmail);
-  const targets = replyTargets(message);
-  const replyToTargets = uniqueAddresses(targets).filter((address) => address !== ownAddress);
-  const normalRecipients = new Set(
-    replyToTargets.length ? replyToTargets : uniqueAddresses(message.to),
-  );
-  const replyAllRecipients = uniqueAddresses([
-    ...targets,
-    ...message.to,
-    ...(message.cc ?? []),
-  ]).filter((address) => address !== ownAddress);
-  if (!replyAllRecipients.length) replyAllRecipients.push(ownAddress);
-  return replyAllRecipients.some((address) => !normalRecipients.has(address));
-}
-
-function uniqueAddresses(addresses: Array<{ email: string }>): string[] {
-  return [...new Set(addresses.map((address) => normalizeAddress(address.email)).filter(Boolean))];
-}
-
-function normalizeAddress(address: string): string {
-  return address.trim().toLowerCase();
 }
 
 function formatBytes(bytes: number): string {

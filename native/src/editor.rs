@@ -123,6 +123,12 @@ impl EditorView {
             .run(format!("window.fluxmailEditor.openDraft({input});"));
     }
 
+    pub fn set_placeholder(&mut self, text: &str) {
+        let text = json!(text);
+        self.web
+            .run(format!("window.fluxmailEditor.setPlaceholder({text});"));
+    }
+
     pub fn command(&mut self, command: &str) {
         let command = json!(command);
         self.web

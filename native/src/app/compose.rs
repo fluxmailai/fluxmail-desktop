@@ -55,6 +55,58 @@ pub enum Mode {
     /// A saved draft in the reading pane. It has no close button and ignores Escape, and it saves
     /// when the reading pane moves to another conversation.
     Draft,
+    /// A reply or forward under the conversation, like the Electron app's quick reply. It keeps
+    /// no draft, and Escape or Cancel drops it.
+    Reply,
+}
+
+/// What a composer starts with.
+pub enum Seed {
+    New,
+    Draft(DraftSeed),
+    Reply(ReplySeed),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyKind {
+    Reply,
+    ReplyAll,
+    Forward,
+}
+
+/// A reply or forward of one message, with the fields the Electron reading pane starts it with.
+pub struct ReplySeed {
+    pub kind: ReplyKind,
+    pub thread_id: String,
+    pub message_id: String,
+    /// The reply lists its recipients because the message has an address the mail service
+    /// won't take. Otherwise the sidecar works them out from the message.
+    pub names_recipients: bool,
+    pub to: String,
+    pub cc: String,
+    pub subject: String,
+    /// The forwarded message's attachment tokens.
+    pub attachments: Vec<Value>,
+}
+
+/// What a reply was started with, to send it and to tell whether it changed.
+#[derive(Clone)]
+struct ReplyTarget {
+    kind: ReplyKind,
+    thread_id: String,
+    message_id: String,
+    names_recipients: bool,
+    to: String,
+    cc: String,
+    subject: String,
+    attachments_changed: bool,
+}
+
+impl ReplyTarget {
+    /// Forwards and replies that name their recipients show the recipient fields.
+    fn shows_fields(&self) -> bool {
+        self.kind == ReplyKind::Forward || self.names_recipients
+    }
 }
 
 /// A saved draft for the composer to open.
@@ -134,6 +186,7 @@ pub struct Composer {
     attachments: Vec<Value>,
     /// The saved draft for the editor page to open once it loads.
     pending_draft: Option<Value>,
+    reply: Option<ReplyTarget>,
     undo_send_delay: u32,
     to: Entity<TextField>,
     cc: Entity<TextField>,
@@ -165,13 +218,12 @@ pub struct Composer {
 impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Composer {
-    /// A composer for a new message, or for `draft` in the reading pane.
     pub fn new(
         bridge: Arc<Bridge>,
         theme: Theme,
         account_id: String,
         undo_send_delay: u32,
-        draft: Option<DraftSeed>,
+        seed: Seed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -182,8 +234,20 @@ impl Composer {
         let cc = field("", cx);
         let bcc = field("", cx);
         let subject = field("", cx);
-        if let Some(draft) = &draft {
-            subject.update(cx, |field, cx| field.set_text(&draft.subject, window, cx));
+        match &seed {
+            Seed::New => {}
+            Seed::Draft(draft) => {
+                subject.update(cx, |field, cx| field.set_text(&draft.subject, window, cx));
+            }
+            Seed::Reply(reply) => {
+                for (field, text) in [
+                    (&to, &reply.to),
+                    (&cc, &reply.cc),
+                    (&subject, &reply.subject),
+                ] {
+                    field.update(cx, |field, cx| field.set_text(text, window, cx));
+                }
+            }
         }
         let subscriptions = [
             (to.clone(), Field::To),
@@ -221,35 +285,16 @@ impl Composer {
                 }
             })
         });
-        // A draft in the reading pane leaves focus where it is, so the list's shortcuts keep
-        // working until the user clicks into the draft.
-        if draft.is_none() {
-            let focus = to.focus_handle(cx);
-            window.focus(&focus, cx);
-        }
-        let mode = if draft.is_some() {
-            Mode::Draft
-        } else {
-            Mode::Dialog
-        };
-        let (draft_id, from, pending_draft) = match draft {
-            Some(draft) => (Some(draft.draft_id), draft.from, Some(draft.open)),
-            None => (None, None, None),
-        };
-        // The draft's tokens, until the editor page says which of them to keep.
-        let attachments = pending_draft
-            .as_ref()
-            .and_then(|draft| draft["attachments"].as_array().cloned())
-            .unwrap_or_default();
-        Self {
+        let mut composer = Self {
             bridge,
             theme,
-            mode,
+            mode: Mode::Dialog,
             account_id,
-            from,
+            from: None,
             reply_to_message_id: None,
-            attachments,
-            pending_draft,
+            attachments: Vec::new(),
+            pending_draft: None,
+            reply: None,
             undo_send_delay,
             to,
             cc,
@@ -263,7 +308,7 @@ impl Composer {
             text: String::new(),
             format: EditorState::default(),
             link: None,
-            draft_id,
+            draft_id: None,
             revision: 0,
             saved_revision: 0,
             save: None,
@@ -272,7 +317,65 @@ impl Composer {
             sending: false,
             _subscriptions: subscriptions,
             _editor_messages: editor_messages,
+        };
+        match seed {
+            Seed::New => {
+                let focus = composer.to.focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            // A draft in the reading pane leaves focus where it is, so the list's shortcuts
+            // keep working until the user clicks into the draft.
+            Seed::Draft(draft) => {
+                composer.mode = Mode::Draft;
+                composer.draft_id = Some(draft.draft_id);
+                composer.from = draft.from;
+                // The draft's tokens, until the editor page says which of them to keep.
+                composer.attachments = draft.open["attachments"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                composer.pending_draft = Some(draft.open);
+            }
+            Seed::Reply(reply) => {
+                composer.mode = Mode::Reply;
+                composer.attachments = reply.attachments;
+                composer.show_cc = !reply.cc.is_empty();
+                let target = ReplyTarget {
+                    kind: reply.kind,
+                    thread_id: reply.thread_id,
+                    message_id: reply.message_id,
+                    names_recipients: reply.names_recipients,
+                    to: reply.to,
+                    cc: reply.cc,
+                    subject: reply.subject,
+                    attachments_changed: false,
+                };
+                // As in the Electron app, the To field takes focus when it shows, and the
+                // message does once the editor page loads otherwise.
+                if target.shows_fields() {
+                    let focus = composer.to.focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+                composer.reply = Some(target);
+            }
         }
+        composer
+    }
+
+    /// Whether a reply has anything the user would lose by dropping it, as the Electron quick
+    /// reply decides.
+    pub fn is_dirty(&self, cx: &App) -> bool {
+        let Some(reply) = &self.reply else {
+            return false;
+        };
+        let fields = self.fields(cx);
+        !fields.text.trim().is_empty()
+            || reply.attachments_changed
+            || (reply.shows_fields()
+                && (fields.to.trim() != reply.to.trim()
+                    || fields.cc.trim() != reply.cc.trim()
+                    || !fields.bcc.trim().is_empty()
+                    || fields.subject != reply.subject))
     }
 
     pub fn draft_id(&self) -> Option<&str> {
@@ -398,15 +501,27 @@ impl Composer {
             EditorMessage::Loaded => {
                 log::info!("the editor page loaded");
                 let theme = self.theme;
+                let mut focus = false;
                 if let Some(editor) = &mut self.editor {
                     let first = editor.set_loaded();
                     editor.set_theme(&theme);
+                    if let Some(reply) = &self.reply {
+                        editor.set_placeholder(match reply.kind {
+                            ReplyKind::Reply => "Write a reply",
+                            ReplyKind::ReplyAll => "Reply to everyone",
+                            ReplyKind::Forward => "Add a message",
+                        });
+                        focus = first && !reply.shows_fields();
+                    }
                     if let Some(draft) = self.pending_draft.take() {
                         editor.open_draft(&draft);
                     } else if !first {
                         // A reloaded page is empty, so bring back the message.
                         editor.set_content(&self.html, false);
                     }
+                }
+                if focus {
+                    self.focus_editor(window, cx);
                 }
             }
             EditorMessage::Change { html, text } => {
@@ -429,8 +544,9 @@ impl Composer {
             EditorMessage::Key {
                 key: EditorKey::Escape,
             } => self.close(&CloseComposer, window, cx),
+            // A reply's fields stay open, as in the Electron quick reply.
             EditorMessage::Focus => {
-                self.recipients_collapsed = true;
+                self.recipients_collapsed = self.mode != Mode::Reply;
                 cx.notify();
             }
             EditorMessage::Draft(draft) => self.opened_draft(*draft, window, cx),
@@ -494,6 +610,9 @@ impl Composer {
     /// Saves the draft in 1.5 seconds if it has changed by then. A failed send or close calls
     /// this too, since it stopped the autosave that was waiting.
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
+        if self.mode == Mode::Reply {
+            return;
+        }
         self.autosave = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AUTOSAVE_DELAY).await;
             this.update(cx, |this, cx| {
@@ -574,6 +693,9 @@ impl Composer {
         if self.finishing {
             return;
         }
+        if let Some(reply) = self.reply.clone() {
+            return self.send_reply(reply, cx);
+        }
         self.finishing = true;
         self.sending = true;
         self.autosave = Task::ready(());
@@ -633,9 +755,106 @@ impl Composer {
 
     /// Closes a new message. A draft in the reading pane stays open, as in the Electron app.
     pub fn close(&mut self, _: &CloseComposer, _: &mut Window, cx: &mut Context<Self>) {
-        if self.mode == Mode::Dialog {
-            self.finish(cx);
+        match self.mode {
+            Mode::Dialog => self.finish(cx),
+            Mode::Draft => {}
+            Mode::Reply => self.cancel(cx),
         }
+    }
+
+    /// Drops a reply or forward.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if !self.sending {
+            cx.emit(ComposerEvent::Closed);
+        }
+    }
+
+    /// Sends a reply or forward with the Electron quick reply's checks and wording. A reply with
+    /// nothing written, or a forward with no recipient, does nothing, as its disabled Send button
+    /// does in the Electron app.
+    fn send_reply(&mut self, reply: ReplyTarget, cx: &mut Context<Self>) {
+        let fields = self.fields(cx);
+        let forwarding = reply.kind == ReplyKind::Forward;
+        let blank = |text: &str| text.trim().is_empty();
+        if (!forwarding && blank(&fields.text))
+            || (forwarding && blank(&fields.to) && blank(&fields.cc) && blank(&fields.bcc))
+        {
+            return;
+        }
+        self.finishing = true;
+        self.sending = true;
+        cx.notify();
+        let bridge = self.bridge.clone();
+        let account_id = self.account_id.clone();
+        let delay = self.undo_send_delay;
+        cx.spawn(async move |this, cx| {
+            let delivered = async {
+                let parsed: Vec<ParsedField> = bridge
+                    .request(
+                        "fluxmail:native:addresses:parse",
+                        json!([fields.to, fields.cc, fields.bcc]),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let [to, cc, bcc] = parsed.as_slice() else {
+                    return Err("Fluxmail could not read the recipients.".to_string());
+                };
+                if reply.shows_fields() && parsed.iter().any(|field| field.invalid) {
+                    return Err(if reply.names_recipients {
+                        "Fluxmail cannot send to the reply address on this message. Correct it and try again."
+                    } else {
+                        "Check the recipient addresses and try again."
+                    }
+                    .into());
+                }
+                if forwarding && parsed.iter().all(|field| field.addresses.is_empty()) {
+                    return Ok(None);
+                }
+                // Without a To recipient the sidecar would work one out from the message again,
+                // which is where the address it can't send to came from.
+                if reply.names_recipients && to.addresses.is_empty() {
+                    return Err("Add a recipient before sending this reply.".into());
+                }
+                let request = reply_request(&reply, &account_id, &fields, [to, cc, bcc], delay);
+                let delivery = match request {
+                    ReplyRequest::Forward(input) => bridge
+                        .request::<Option<ScheduledResult>>("fluxmail:mail:forward", input)
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .map(Delivery::from),
+                    ReplyRequest::Schedule(input) => Some(
+                        bridge
+                            .request::<ScheduledResult>("fluxmail:draft:schedule", input)
+                            .await
+                            .map_err(|error| error.to_string())?
+                            .into(),
+                    ),
+                    ReplyRequest::Send(input) => {
+                        bridge
+                            .request::<Value>("fluxmail:draft:send", input)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        None
+                    }
+                };
+                Ok(Some(delivery.unwrap_or(Delivery::Sent)))
+            }
+            .await;
+            this.update(cx, |this, cx| {
+                this.sending = false;
+                match delivered {
+                    Ok(Some(delivery)) => cx.emit(ComposerEvent::Delivered(delivery)),
+                    Ok(None) => this.finishing = false,
+                    Err(message) => {
+                        this.finishing = false;
+                        cx.emit(ComposerEvent::Error(message));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Saves any change and then emits [`ComposerEvent::Closed`]. A failed save keeps the
@@ -775,7 +994,7 @@ impl Composer {
             (Mode::Dialog, false, true) => "Draft saved",
             (Mode::Draft, true, _) => "Saving...",
             (Mode::Draft, false, true) => "Saved",
-            (_, false, false) => "",
+            (Mode::Reply, ..) | (_, false, false) => "",
         }
     }
 
@@ -786,6 +1005,9 @@ impl Composer {
             .partition(|attachment| attachment["token"] == token);
         self.attachments = kept;
         release_attachments(&self.bridge, &removed);
+        if let Some(reply) = &mut self.reply {
+            reply.attachments_changed = true;
+        }
         self.changed(cx);
     }
 
@@ -998,7 +1220,92 @@ impl Composer {
                 .bg(theme.hairline)
         };
         let send_label = if self.sending { "Sending..." } else { "Send" };
-        div()
+        let send = div()
+            .id("send")
+            .h(px(37.))
+            .min_w(px(92.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.))
+            .rounded(px(9.))
+            .bg(theme.accent)
+            .text_color(gpui::white())
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(self.sending, |button| button.opacity(0.52))
+            .when(!self.sending, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|button| button.bg(theme.accent_deep))
+            })
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.send(&SendMessage, window, cx)),
+            )
+            .child(
+                svg()
+                    .path("icons/send.svg")
+                    .size(px(16.))
+                    .text_color(gpui::white()),
+            )
+            .child(send_label);
+        let tools = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(command("bold", "icons/bold.svg", format.bold, "bold"))
+            .child(command(
+                "italic",
+                "icons/italic.svg",
+                format.italic,
+                "italic",
+            ))
+            .child(command(
+                "underline",
+                "icons/underline.svg",
+                format.underline,
+                "underline",
+            ))
+            .child(separator())
+            .child(command(
+                "bullet-list",
+                "icons/list.svg",
+                format.bullet_list,
+                "bulletList",
+            ))
+            .child(command(
+                "ordered-list",
+                "icons/list-ordered.svg",
+                format.ordered_list,
+                "orderedList",
+            ))
+            .child(separator())
+            .child(
+                button("link", "icons/link.svg", format.link, true).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_link(window, cx)),
+                ),
+            )
+            .child(separator())
+            .child(
+                button("undo", "icons/undo-2.svg", false, format.can_undo).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, _| {
+                        if format.can_undo {
+                            this.command("undo")
+                        }
+                    },
+                )),
+            )
+            .child(
+                button("redo", "icons/redo-2.svg", false, format.can_redo).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, _| {
+                        if format.can_redo {
+                            this.command("redo")
+                        }
+                    },
+                )),
+            );
+        let footer = div()
             .min_h(px(54.))
             .flex_none()
             .flex()
@@ -1008,96 +1315,36 @@ impl Composer {
             .py(px(9.))
             .border_t_1()
             .border_color(theme.hairline_soft)
-            .bg(mix(theme.panel, theme.paper, 0.62))
-            .child(
-                div()
-                    .id("send")
-                    .h(px(37.))
-                    .min_w(px(92.))
-                    .px(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(7.))
-                    .rounded(px(9.))
-                    .bg(theme.accent)
-                    .text_color(gpui::white())
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .when(self.sending, |button| button.opacity(0.52))
-                    .when(!self.sending, |button| {
-                        button
-                            .cursor_pointer()
-                            .hover(|button| button.bg(theme.accent_deep))
-                    })
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.send(&SendMessage, window, cx)
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/send.svg")
-                            .size(px(16.))
-                            .text_color(gpui::white()),
-                    )
-                    .child(send_label),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(command("bold", "icons/bold.svg", format.bold, "bold"))
-                    .child(command(
-                        "italic",
-                        "icons/italic.svg",
-                        format.italic,
-                        "italic",
-                    ))
-                    .child(command(
-                        "underline",
-                        "icons/underline.svg",
-                        format.underline,
-                        "underline",
-                    ))
-                    .child(separator())
-                    .child(command(
-                        "bullet-list",
-                        "icons/list.svg",
-                        format.bullet_list,
-                        "bulletList",
-                    ))
-                    .child(command(
-                        "ordered-list",
-                        "icons/list-ordered.svg",
-                        format.ordered_list,
-                        "orderedList",
-                    ))
-                    .child(separator())
-                    .child(
-                        button("link", "icons/link.svg", format.link, true).on_click(cx.listener(
-                            |this, _: &ClickEvent, window, cx| this.toggle_link(window, cx),
-                        )),
-                    )
-                    .child(separator())
-                    .child(
-                        button("undo", "icons/undo-2.svg", false, format.can_undo).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, _| {
-                                if format.can_undo {
-                                    this.command("undo")
-                                }
-                            }),
-                        ),
-                    )
-                    .child(
-                        button("redo", "icons/redo-2.svg", false, format.can_redo).on_click(
-                            cx.listener(move |this, _: &ClickEvent, _, _| {
-                                if format.can_redo {
-                                    this.command("redo")
-                                }
-                            }),
-                        ),
-                    ),
-            )
+            .bg(mix(theme.panel, theme.paper, 0.62));
+        // A reply puts its toolbar first and Cancel beside Send, as the Electron quick reply does.
+        if self.mode == Mode::Reply {
+            return footer
+                .child(tools)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .id("cancel-reply")
+                        .h(px(35.))
+                        .px(px(13.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_color(theme.hairline)
+                        .bg(theme.paper)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight(560.))
+                        .text_color(theme.ink_soft)
+                        .cursor_pointer()
+                        .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx)))
+                        .child("Cancel"),
+                )
+                .child(send);
+        }
+        footer
+            .child(send)
+            .child(tools)
             .child(div().flex_1())
             .child(super::icon_button(
                 "discard",
@@ -1119,57 +1366,70 @@ impl Render for Composer {
         let theme = self.theme;
         let status = self.status();
         let header = match self.mode {
-            Mode::Dialog => div().min_h(px(46.)).pl(px(17.)).pr(px(9.)).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.title(cx)),
-            ),
-            Mode::Draft => div()
-                .min_h(px(40.))
-                .px(px(17.))
-                .border_b_1()
-                .border_color(theme.hairline_soft)
-                .child(
+            Mode::Reply => None,
+            Mode::Dialog => Some(
+                div().min_h(px(46.)).pl(px(17.)).pr(px(9.)).child(
                     div()
                         .flex_1()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight(680.))
-                        .text_color(theme.danger)
-                        .child("Draft"),
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(self.title(cx)),
                 ),
-        }
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .when(!status.is_empty(), |header| {
-            header.child(
+            ),
+            Mode::Draft => Some(
                 div()
-                    .flex_none()
-                    .text_size(px(9.))
-                    .text_color(theme.muted)
-                    .child(status),
-            )
-        })
-        .when(self.mode == Mode::Dialog, |header| {
-            header.child(super::icon_button(
-                "close-compose",
-                "icons/x.svg",
-                theme.muted,
-                theme,
-                {
-                    let this = cx.entity().downgrade();
-                    move |_, window, cx| {
-                        this.update(cx, |this, cx| this.close(&CloseComposer, window, cx))
-                            .ok();
-                    }
-                },
-            ))
+                    .min_h(px(40.))
+                    .px(px(17.))
+                    .border_b_1()
+                    .border_color(theme.hairline_soft)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(680.))
+                            .text_color(theme.danger)
+                            .child("Draft"),
+                    ),
+            ),
+        }
+        .map(|header| {
+            header
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .when(!status.is_empty(), |header| {
+                    header.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(9.))
+                            .text_color(theme.muted)
+                            .child(status),
+                    )
+                })
+                .when(self.mode == Mode::Dialog, |header| {
+                    header.child(super::icon_button(
+                        "close-compose",
+                        "icons/x.svg",
+                        theme.muted,
+                        theme,
+                        {
+                            let this = cx.entity().downgrade();
+                            move |_, window, cx| {
+                                this.update(cx, |this, cx| this.close(&CloseComposer, window, cx))
+                                    .ok();
+                            }
+                        },
+                    ))
+                })
         });
+        // A reply shows recipient fields only for a forward or when it names its recipients, and
+        // a subject only for a forward.
+        let reply = self.reply.as_ref();
+        let shows_fields = reply.is_none_or(ReplyTarget::shows_fields);
+        let shows_subject = reply.is_none_or(|reply| reply.kind == ReplyKind::Forward);
         let panel = div()
             .id("compose")
             .key_context(KEY_CONTEXT)
@@ -1180,15 +1440,19 @@ impl Render for Composer {
             .overflow_hidden()
             .bg(theme.paper)
             .text_color(theme.ink)
-            .child(header)
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(17.))
-                    .pt(px(4.))
-                    .child(self.render_recipients(cx))
-                    .child(self.render_row("Subject", &self.subject)),
-            )
+            .children(header)
+            .when(shows_fields, |panel| {
+                panel.child(
+                    div()
+                        .flex_none()
+                        .px(px(17.))
+                        .pt(px(4.))
+                        .child(self.render_recipients(cx))
+                        .when(shows_subject, |fields| {
+                            fields.child(self.render_row("Subject", &self.subject))
+                        }),
+                )
+            })
             // The web view sizes itself to its parent, so the parent needs a definite size
             // rather than one that flex layout works out.
             .child(
@@ -1220,7 +1484,7 @@ impl Render for Composer {
                     .child(div().flex_1().child(link))
             }))
             .child(self.render_footer(cx));
-        if self.mode == Mode::Draft {
+        if self.mode != Mode::Dialog {
             return panel
                 .size_full()
                 .rounded(px(14.))
@@ -1309,6 +1573,76 @@ async fn compose_input(
     Ok((input, parsed))
 }
 
+impl From<ScheduledResult> for Delivery {
+    fn from(scheduled: ScheduledResult) -> Self {
+        Delivery::Undo {
+            schedule_id: scheduled.schedule_id,
+            send_at: scheduled.send_at,
+        }
+    }
+}
+
+enum ReplyRequest {
+    Forward(Value),
+    Schedule(Value),
+    Send(Value),
+}
+
+/// The request that sends a reply or forward. A reply lists its recipients only when it names
+/// them. Otherwise the sidecar works them out from the message, with everyone for Reply all.
+fn reply_request(
+    reply: &ReplyTarget,
+    account_id: &str,
+    fields: &Fields,
+    [to, cc, bcc]: [&ParsedField; 3],
+    delay: u32,
+) -> ReplyRequest {
+    let mut input = if reply.kind == ReplyKind::Forward {
+        json!({
+            "target": { "accountId": account_id, "threadId": reply.thread_id },
+            "messageId": reply.message_id,
+            "to": to.addresses,
+            "cc": cc.addresses,
+            "bcc": bcc.addresses,
+            "subject": fields.subject,
+            "text": fields.text,
+            "html": fields.html,
+            "attachments": fields.attachments,
+            "includeAttachments": false,
+        })
+    } else {
+        let mut input = json!({
+            "accountId": account_id,
+            "to": if reply.names_recipients { to.addresses.clone() } else { Vec::new() },
+            "subject": fields.subject,
+            "text": fields.text,
+            "html": fields.html,
+            "replyToMessageId": reply.message_id,
+            "replyAll": reply.kind == ReplyKind::ReplyAll,
+            "attachments": fields.attachments,
+        });
+        if reply.names_recipients {
+            for (key, field) in [("cc", cc), ("bcc", bcc)] {
+                if !field.addresses.is_empty() {
+                    input[key] = json!(field.addresses);
+                }
+            }
+        }
+        input
+    };
+    if let Some(from) = &fields.from {
+        input["from"] = from.as_str().into();
+    }
+    if delay > 0 {
+        input["delaySeconds"] = delay.into();
+    }
+    match reply.kind {
+        ReplyKind::Forward => ReplyRequest::Forward(input),
+        _ if delay > 0 => ReplyRequest::Schedule(input),
+        _ => ReplyRequest::Send(input),
+    }
+}
+
 /// The Electron composer's checks before sending.
 fn validate(parsed: &[ParsedField], fields: &Fields) -> Result<(), String> {
     if parsed.iter().any(|field| field.invalid) {
@@ -1367,7 +1701,7 @@ impl super::MailWindow {
         let theme = self.theme;
         self.menu = None;
         let composer =
-            cx.new(|cx| Composer::new(bridge, theme, account_id, delay, None, window, cx));
+            cx.new(|cx| Composer::new(bridge, theme, account_id, delay, Seed::New, window, cx));
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             this.composer_event(event, window, cx)
         });
@@ -1492,15 +1826,17 @@ impl super::MailWindow {
     pub(super) fn demo_compose(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         match step {
             Step::Compose => return self.open_compose(&super::Compose, window, cx),
+            Step::Reply(kind) => return self.open_reply(kind, window, cx),
             Step::UndoSend => return self.undo_send(cx),
             _ => {}
         }
-        // The steps act on the new-message composer, or else on the reading pane's draft.
+        // The steps act on the new-message composer, or else on the reading pane's draft or reply.
         let Some(composer) = self
             .composer
             .as_ref()
             .map(|(composer, _)| composer.clone())
             .or_else(|| self.draft.as_ref().map(|draft| draft.composer.clone()))
+            .or_else(|| self.reply.as_ref().map(|reply| reply.composer.clone()))
         else {
             log::warn!("the demo step needs an open composer");
             return;
@@ -1587,5 +1923,72 @@ mod tests {
     fn mixes_colors() {
         let mixed = mix(gpui::rgb(0xffffff), gpui::rgb(0x000000), 0.62);
         assert!((mixed.r - 0.62).abs() < 1e-6);
+    }
+
+    fn target(kind: ReplyKind, names_recipients: bool) -> ReplyTarget {
+        ReplyTarget {
+            kind,
+            thread_id: "t1".into(),
+            message_id: "m1".into(),
+            names_recipients,
+            to: String::new(),
+            cc: String::new(),
+            subject: "Re: Hi".into(),
+            attachments_changed: false,
+        }
+    }
+
+    #[test]
+    fn builds_reply_and_forward_requests() {
+        let fields = Fields {
+            subject: "Re: Hi".into(),
+            text: "Thanks".into(),
+            ..Fields::default()
+        };
+        let (to, none) = (parsed(1, false), parsed(0, false));
+        let ReplyRequest::Send(reply) = reply_request(
+            &target(ReplyKind::ReplyAll, false),
+            "a1",
+            &fields,
+            [&to, &to, &none],
+            0,
+        ) else {
+            panic!("a reply with no undo delay sends at once");
+        };
+        // The sidecar works out the recipients of a reply that doesn't name them.
+        assert_eq!(reply["to"], json!([]));
+        assert!(reply.get("cc").is_none());
+        assert_eq!(reply["replyAll"], true);
+        assert_eq!(reply["replyToMessageId"], "m1");
+
+        let ReplyRequest::Schedule(named) = reply_request(
+            &target(ReplyKind::Reply, true),
+            "a1",
+            &fields,
+            [&to, &to, &none],
+            10,
+        ) else {
+            panic!("a reply with an undo delay is scheduled");
+        };
+        assert_eq!(named["to"].as_array().unwrap().len(), 1);
+        assert_eq!(named["cc"].as_array().unwrap().len(), 1);
+        assert!(named.get("bcc").is_none());
+        assert_eq!(named["delaySeconds"], 10);
+
+        let ReplyRequest::Forward(forward) = reply_request(
+            &target(ReplyKind::Forward, false),
+            "a1",
+            &fields,
+            [&to, &none, &none],
+            0,
+        ) else {
+            panic!("a forward goes through the forward request");
+        };
+        assert_eq!(
+            forward["target"],
+            json!({ "accountId": "a1", "threadId": "t1" })
+        );
+        assert_eq!(forward["includeAttachments"], false);
+        assert!(forward.get("delaySeconds").is_none());
     }
 }

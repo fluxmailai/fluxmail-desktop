@@ -67,6 +67,8 @@ declare global {
   interface Window {
     fluxmailEditor: {
       setContent(html: string, focus: boolean): void;
+      /** The hint shown while the message is empty, such as "Write a reply". */
+      setPlaceholder(text: string): void;
       openDraft(input: {
         draft: MailMessage;
         /** The conversation's other messages, oldest first. */
@@ -177,6 +179,9 @@ document.addEventListener("mousedown", (event) => {
 });
 
 window.fluxmailEditor = {
+  setPlaceholder(text) {
+    placeholder.textContent = text;
+  },
   setContent(html, focus) {
     editor.commands.setContent(editorHtmlFromEmail(html), { emitUpdate: false });
     showPlaceholder();
