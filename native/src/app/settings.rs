@@ -1119,7 +1119,8 @@ mod tests {
                 "maxAccounts": 1,
                 "canUsePrivateImageRelay": false
             },
-            "telemetry": { "enabled": true, "lockedByEnvironment": false }
+            "telemetry": { "enabled": true, "lockedByEnvironment": false },
+            "folders": []
         }))
         .unwrap();
         for (control, value) in [
