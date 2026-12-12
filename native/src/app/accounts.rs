@@ -193,8 +193,16 @@ impl MailWindow {
     }
 
     /// Closes the open conversation, and drops its draft or reply unsaved, once its account is
-    /// gone: there is nowhere left to save them.
+    /// gone: there is nowhere left to save them. With no account left, Settings closes too, since
+    /// the first-run screen takes the window's place.
     pub(super) fn close_removed_accounts(&mut self, cx: &mut Context<Self>) {
+        let no_accounts = self
+            .bootstrap
+            .as_ref()
+            .is_some_and(|bootstrap| bootstrap.accounts.is_empty());
+        if no_accounts && self.settings_open() {
+            self.hide_settings(cx);
+        }
         let Some(bootstrap) = &self.bootstrap else {
             return;
         };

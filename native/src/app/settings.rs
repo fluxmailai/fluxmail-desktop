@@ -249,6 +249,11 @@ impl MailWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.hide_settings(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    pub(super) fn hide_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = false;
         self.settings.license_open = false;
         self.settings.license_feedback = None;
@@ -257,7 +262,6 @@ impl MailWindow {
             .update(cx, |field, cx| field.clear(cx));
         // Reopened, Settings starts at the top, as Electron's dialog does.
         self.settings.scroll.set_offset(gpui::point(px(0.), px(0.)));
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
