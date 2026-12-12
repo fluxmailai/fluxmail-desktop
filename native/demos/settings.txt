@@ -1,0 +1,45 @@
+# Settings on fake mail: open it over a conversation, check that clicks and keys don't reach the
+# mail window behind it, change each kind of setting, try a bad and a good license key, and close.
+wait 1500
+search brand
+wait 2500
+open 0
+wait 2500
+keys cmd-,
+wait 1500
+# The attachment button is behind the dialog here, so this click must not open the save panel.
+click 700 331
+wait 1000
+# Single-key shortcuts are off while Settings is open: this must not archive or move.
+keys e j
+wait 1000
+setting appearance dark
+wait 1500
+setting dock-badge false
+wait 500
+setting open-next true
+wait 500
+setting undo-send 20
+wait 500
+setting block-images false
+wait 1500
+license not-a-key
+wait 1500
+license fluxmail_lic_0123456789abcdef0123456789abcdef01234567
+wait 2000
+scroll-settings 420
+wait 1500
+setting analytics false
+wait 1000
+scroll-settings 2000
+wait 2000
+keys escape
+wait 1500
+# A click on the dimmed reading pane beside the dialog closes Settings without reaching the pane.
+settings
+wait 2000
+click 1300 600
+wait 2000
+setting appearance system
+wait 2500
+quit

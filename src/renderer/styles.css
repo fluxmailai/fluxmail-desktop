@@ -1574,7 +1574,7 @@ textarea:focus-visible,
   padding: 8px 11px;
   background: var(--mail-surface);
   color: var(--muted);
-  cursor: pointer;
+  cursor: default;
   font: inherit;
   font-size: 12px;
   text-align: left;
@@ -1643,7 +1643,7 @@ textarea:focus-visible,
   border: 0;
   padding: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: default;
 }
 
 .message-header > :not(.message-header-toggle) {

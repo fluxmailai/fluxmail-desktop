@@ -1,0 +1,34 @@
+[package]
+name = "fluxmail-native"
+version = "0.11.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "Fluxmail Desktop's GPUI shell"
+publish = false
+
+[[bin]]
+name = "fluxmail"
+path = "src/main.rs"
+
+[features]
+default = ["runtime_shaders"]
+# Compiles GPUI's Metal shaders when the app starts, so a build needs no Metal Toolchain. Release
+# builds should turn this off and install the toolchain (`xcodebuild -downloadComponent MetalToolchain`).
+runtime_shaders = ["gpui_platform/runtime_shaders"]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "cb549019fb2982acbfc92f86cf8db6347cf2a188" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "cb549019fb2982acbfc92f86cf8db6347cf2a188", features = ["font-kit"] }
+libc = "0.2"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"

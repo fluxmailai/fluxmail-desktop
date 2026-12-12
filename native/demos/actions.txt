@@ -1,0 +1,29 @@
+# Keyboard actions on fake mail: move, archive with undo, star, mark unread, then dark mode.
+wait 1000
+open 0
+wait 1500
+next
+wait 1500
+next
+wait 1500
+archive
+wait 2000
+undo
+wait 2000
+star
+wait 1500
+star
+wait 1000
+read
+wait 1500
+mailbox trash
+wait 1500
+mailbox inbox
+wait 1000
+appearance dark
+wait 1500
+open 1
+wait 2000
+appearance light
+wait 1000
+quit

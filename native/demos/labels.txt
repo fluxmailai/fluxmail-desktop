@@ -1,0 +1,33 @@
+# Labels on fake mail. Opens the sidebar's Labels section and the first label, removes the label
+# from a conversation with its chip and brings it back with Undo, applies a second label from the
+# reading pane's Apply label menu, then applies it to two checked inbox conversations from the
+# selection header and opens that label. Run with RUST_LOG=fluxmail=debug to log each state.
+wait 1500
+click 114 415
+wait 800
+click 114 450
+wait 1500
+open 0
+wait 1500
+click 680 117
+wait 2000
+keys z
+wait 2000
+open 0
+wait 1500
+click 766 36
+wait 800
+click 806 108
+wait 2000
+mailbox inbox
+wait 1500
+check 0
+check 1
+wait 600
+click 573 61
+wait 800
+click 513 132
+wait 2000
+label Customers/Initech
+wait 2000
+quit

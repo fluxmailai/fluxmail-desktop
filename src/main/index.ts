@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,7 +20,6 @@ import {
   type MenuItemConstructorOptions,
 } from "electron";
 import { z } from "zod";
-import { isEmailError, type AttachmentInput } from "@fluxmail/core";
 import * as fluxmail from "fluxmail";
 import {
   accountSchema,
@@ -91,9 +88,18 @@ import { FakeUpdateClient } from "./fake-updater";
 import { isAllowedFrameUrl } from "./ipc-security";
 import { HostedImageRelay, HostedImageRelayAccess } from "./image-relay";
 import { createLaunchTimer } from "./performance";
+import { mailboxRefreshInput } from "./mailbox-input";
+import { safeMimeType } from "./mime";
+import { PendingAttachments } from "./pending-attachments";
+import { nativeShellHoldsProfile } from "./native-shell-lock";
+import { publicErrorPayload } from "./public-error";
 import { DesktopPreferences } from "./preferences";
 import { shouldSyncOnFocus } from "./focus-sync";
-import { NEW_MAIL_IDLE_SECONDS, shouldNotifyNewMail } from "./new-mail-notifications";
+import {
+  NEW_MAIL_IDLE_SECONDS,
+  newMailNotification,
+  shouldNotifyNewMail,
+} from "./new-mail-notifications";
 import { createSyncQueue, type SyncTrigger } from "./sync-queue";
 import { DesktopUpdater, type UpdateClient } from "./updater";
 import { WindowCloseState } from "./window-close";
@@ -136,20 +142,8 @@ let quitAfterWindowClose = false;
 let installUpdateOnExit = false;
 let shutdownStarted = false;
 let inboxPerformanceCaptured = false;
-let attachmentGeneration = 0;
 let startupError: unknown;
-const pendingAttachments = new Map<
-  string,
-  {
-    path?: string;
-    content?: Buffer;
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    contentId?: string;
-    disposition?: "inline" | "attachment";
-  }
->();
+const pendingAttachments = new PendingAttachments(requireRuntime);
 
 if (!app.isPackaged && process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR) {
   app.setPath("userData", process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR);
@@ -159,10 +153,28 @@ if (!app.isPackaged && process.env.FLUXMAIL_DESKTOP_TEST_DATA_DIR) {
 const headless = process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1";
 if (headless) app.dock?.hide();
 
-if (!app.requestSingleInstanceLock()) {
+// Take Electron's lock before checking the GPUI shell's, which checks in the opposite order.
+const singleInstance = app.requestSingleInstanceLock();
+const nativeShellOpen = singleInstance && nativeShellHoldsProfile(app.getPath("userData"));
+if (!singleInstance || nativeShellOpen) {
+  // Let go first: a GPUI shell starting at the same moment waits for this lock, and the dialog
+  // below stays up until the user closes it.
+  if (nativeShellOpen) app.releaseSingleInstanceLock();
   if (!app.isPackaged) {
+    const holder = nativeShellOpen
+      ? "Fluxmail Native is using"
+      : "another instance is already using";
+    const quit = nativeShellOpen ? "Quit it" : "Quit that instance";
     console.error(
-      `Fluxmail could not start because another instance is already using ${app.getPath("userData")}. Quit that instance, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
+      `Fluxmail could not start because ${holder} ${app.getPath("userData")}. ${quit}, or set FLUXMAIL_DESKTOP_TEST_DATA_DIR and FLUXMAIL_DATA_DIR to start this one with its own profile and data.`,
+    );
+  }
+  // Another copy of this app shows its own window, but the GPUI shell can't be asked to, so say why
+  // nothing opened.
+  if (nativeShellOpen && !headless) {
+    dialog.showErrorBox(
+      "Fluxmail is already open",
+      "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
     );
   }
   app.quit();
@@ -261,7 +273,11 @@ function startUpdater(): void {
 
 async function createServices(): Promise<void> {
   const fluxmailDataDir = process.env.FLUXMAIL_DATA_DIR!;
-  analytics = new DesktopAnalytics({ dataDir: fluxmailDataDir });
+  analytics = new DesktopAnalytics({
+    dataDir: fluxmailDataDir,
+    packaged: app.isPackaged,
+    appVersion: app.getVersion(),
+  });
   prepareFluxmailConfiguration(
     fluxmail,
     __FLUXMAIL_GOOGLE_CLIENT_ID__,
@@ -285,7 +301,7 @@ async function createServices(): Promise<void> {
           cache,
           analytics,
           openExternal: openTrustedExternal,
-          resolveAttachment,
+          resolveAttachment: (attachment) => pendingAttachments.resolve(attachment),
           onNewMessages: showNewMail,
           onCacheChanged,
           onViewSyncChanged: sendViewSyncStatus,
@@ -319,7 +335,7 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
-  resetPendingAttachments();
+  pendingAttachments.reset();
   windowClose.open(window);
   window.once("ready-to-show", () => {
     analytics?.capturePerformance({
@@ -342,14 +358,14 @@ function createWindow(): void {
   window.on("closed", () => {
     // A replaced window can report `closed` after `activate` opened the next one.
     if (windowClose.closed(window)) {
-      resetPendingAttachments();
+      pendingAttachments.reset();
       mainWindow = null;
     }
     if (quitAfterWindowClose) void shutdownAndExit();
   });
   window.webContents.on("did-finish-load", () => windowClose.rendererLoaded(window));
   window.webContents.on("render-process-gone", () => {
-    if (windowClose.rendererGone(window)) resetPendingAttachments();
+    if (windowClose.rendererGone(window)) pendingAttachments.reset();
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     void openTrustedExternal(url).catch(() => undefined);
@@ -596,11 +612,11 @@ function registerIpc(): void {
     IPC.attachmentPrepare,
     attachmentPrepareInputSchema,
     z.array(composeAttachmentSchema),
-    prepareAttachments,
+    (input) => pendingAttachments.prepare(input),
   );
-  handle(IPC.attachmentRelease, attachmentReleaseInputSchema, z.void(), (tokens) => {
-    for (const token of tokens) pendingAttachments.delete(token);
-  });
+  handle(IPC.attachmentRelease, attachmentReleaseInputSchema, z.void(), (tokens) =>
+    pendingAttachments.release(tokens),
+  );
   handle(IPC.attachmentSave, attachmentSaveInputSchema, z.boolean(), saveAttachment);
   handle(IPC.attachmentInline, attachmentInlineInputSchema, z.string(), async (input) => {
     const result = await requireRuntime().attachment(
@@ -826,13 +842,8 @@ function showNewMail(
   const idleState = powerMonitor.getSystemIdleState(NEW_MAIL_IDLE_SECONDS);
   if (!shouldNotifyNewMail(windowFocused, idleState)) return;
   const count = messages.length;
-  const latest = messages[0]!;
   const notification = new Notification({
-    title:
-      count === 1
-        ? latest.from?.name || latest.from?.email || account.email
-        : `${count} new messages`,
-    body: count === 1 ? latest.subject || "(no subject)" : `New mail in ${account.email}`,
+    ...newMailNotification(messages, account.email),
     silent: false,
   });
   notification.on("click", () => {
@@ -854,16 +865,6 @@ function updateDockBadge(): void {
   app.dock.setBadge(count > 0 ? String(count) : "");
 }
 
-function mailboxRefreshInput(input: ThreadListInput): ThreadListInput {
-  return {
-    view: input.view,
-    ...(input.accountIds?.length ? { accountIds: input.accountIds } : {}),
-    ...(input.label ? { label: input.label } : {}),
-    ...(input.query?.trim() ? { query: input.query.trim() } : {}),
-    pageSize: input.pageSize ?? 100,
-  };
-}
-
 function windowBackgroundColor(): string {
   return nativeTheme.shouldUseDarkColors ? "#28292c" : "#f8f7f3";
 }
@@ -874,7 +875,7 @@ function updateWindowBackground(): void {
 }
 
 async function pickAttachments(): Promise<ComposeAttachment[]> {
-  const generation = attachmentGeneration;
+  const generation = pendingAttachments.generation;
   const options: Electron.OpenDialogOptions = {
     properties: ["openFile", "multiSelections"],
     title: "Attach files",
@@ -883,99 +884,7 @@ async function pickAttachments(): Promise<ComposeAttachment[]> {
     ? await dialog.showOpenDialog(mainWindow, options)
     : await dialog.showOpenDialog(options);
   if (result.canceled) return [];
-  if (result.filePaths.length > 20) throw new Error("You can attach up to 20 files at a time.");
-  const attachments = await Promise.all(
-    result.filePaths.map(async (filePath) => {
-      const file = await stat(filePath);
-      const maximum = requireRuntime().maxAttachmentBytes();
-      if (file.size > maximum)
-        throw new Error(`This attachment is larger than Fluxmail's ${formatBytes(maximum)} limit.`);
-      return {
-        path: filePath,
-        filename: path.basename(filePath),
-        mimeType: mimeTypeFor(filePath),
-        sizeBytes: file.size,
-      };
-    }),
-  );
-  if (generation !== attachmentGeneration) return [];
-  return attachments.map((attachment) => {
-    const token = randomUUID();
-    pendingAttachments.set(token, attachment);
-    return {
-      token,
-      filename: attachment.filename,
-      mimeType: attachment.mimeType,
-      sizeBytes: attachment.sizeBytes,
-    };
-  });
-}
-
-async function resolveAttachment(attachment: ComposeAttachment): Promise<AttachmentInput> {
-  const pending = pendingAttachments.get(attachment.token);
-  if (!pending || pending.filename !== attachment.filename)
-    throw new Error("One of the attachments is no longer available.");
-  const content = pending.content ?? (pending.path ? await readFile(pending.path) : undefined);
-  if (!content) throw new Error("One of the attachments is no longer available.");
-  if (content.byteLength > requireRuntime().maxAttachmentBytes())
-    throw new Error("One of the attachments is now too large to send.");
-  return {
-    filename: pending.filename,
-    mimeType: pending.mimeType,
-    content: content.toString("base64"),
-    ...(pending.contentId ? { contentId: pending.contentId } : {}),
-    ...(pending.disposition ? { disposition: pending.disposition } : {}),
-  };
-}
-
-async function prepareAttachments(input: {
-  accountId: string;
-  messageId: string;
-  attachments: Array<{
-    id: string;
-    filename: string;
-    mimeType: string;
-    sizeBytes: number;
-    contentId?: string;
-    disposition?: "inline" | "attachment";
-  }>;
-}): Promise<ComposeAttachment[]> {
-  const generation = attachmentGeneration;
-  const downloaded = await Promise.all(
-    input.attachments.map(async (attachment) => {
-      const result = await requireRuntime().attachment(
-        input.accountId,
-        input.messageId,
-        attachment.id,
-      );
-      return {
-        content: result.content,
-        filename: result.meta.filename,
-        mimeType: result.meta.mimeType,
-        sizeBytes: result.content.byteLength,
-        ...(attachment.contentId ? { contentId: attachment.contentId } : {}),
-        ...(attachment.disposition ? { disposition: attachment.disposition } : {}),
-      };
-    }),
-  );
-  if (generation !== attachmentGeneration) return [];
-  return downloaded.map((pending) => {
-    const token = randomUUID();
-    pendingAttachments.set(token, pending);
-    return {
-      token,
-      filename: pending.filename,
-      mimeType: pending.mimeType,
-      sizeBytes: pending.sizeBytes,
-      ...(pending.contentId ? { contentId: pending.contentId } : {}),
-      ...(pending.disposition ? { disposition: pending.disposition } : {}),
-    };
-  });
-}
-
-function resetPendingAttachments(): void {
-  attachmentGeneration += 1;
-  pendingAttachments.clear();
+  return pendingAttachments.addFiles(result.filePaths, generation);
 }
 
 async function saveAttachment(input: {
@@ -1007,111 +916,14 @@ async function openTrustedExternal(rawUrl: string): Promise<void> {
   await shell.openExternal(url.toString());
 }
 
-function mimeTypeFor(filePath: string): string {
-  const extension = path.extname(filePath).toLowerCase();
-  const types: Record<string, string> = {
-    ".pdf": "application/pdf",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".txt": "text/plain",
-    ".csv": "text/csv",
-    ".html": "text/html",
-    ".zip": "application/zip",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  };
-  return types[extension] ?? "application/octet-stream";
-}
-
-function safeMimeType(value: string): string {
-  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(value) ? value : "application/octet-stream";
-}
-
-function formatBytes(bytes: number): string {
-  return bytes >= 1024 * 1024
-    ? `${Math.floor(bytes / 1024 / 1024)} MB`
-    : `${Math.floor(bytes / 1024)} KB`;
-}
-
 function publicError(error: unknown): Error {
   const payload = publicErrorPayload(error);
   return new Error(`FLUXMAIL_APP_ERROR:${JSON.stringify(payload)}`);
 }
 
-function publicErrorPayload(error: unknown): z.infer<typeof appErrorSchema> {
-  const providerMessage = isEmailError(error) ? emailErrorMessage(error.code) : undefined;
-  const compatibility = (error as { compatibility?: Record<string, unknown> } | null)
-    ?.compatibility;
-  const incompatibleMessage = compatibilityMessage(compatibility);
-  const rawMessage =
-    incompatibleMessage ??
-    providerMessage ??
-    (error instanceof Error ? error.message : "Fluxmail could not complete that request.");
-  const message = rawMessage
-    .replace(/(?:token|secret|password|key|code)\s*[=:]\s*\S+/gi, "credential=[hidden]")
-    .replace(/https?:\/\/\S+/gi, "the mail provider");
-  const rawCode = isEmailError(error) ? error.code : (error as { code?: unknown } | null)?.code;
-  const code =
-    typeof rawCode === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(rawCode)
-      ? rawCode.toLowerCase()
-      : "desktop_error";
-  const retryable = ![
-    "auth_expired",
-    "invalid_request",
-    "not_found",
-    "entitlement_exceeded",
-    "permission_denied",
-    "unsupported_capability",
-    "incompatible_store",
-  ].includes(code);
-  const details = compatibility
-    ? Object.fromEntries(
-        Object.entries(compatibility).filter(
-          (entry): entry is [string, string | number | boolean] =>
-            ["string", "number", "boolean"].includes(typeof entry[1]),
-        ),
-      )
-    : undefined;
-  const payload = appErrorSchema.parse({
-    code,
-    message,
-    retryable,
-    ...(details ? { details } : {}),
-  });
-  return payload;
-}
-
-function compatibilityMessage(compatibility?: Record<string, unknown>): string | undefined {
-  if (!compatibility) return undefined;
-  const storeFormat = compatibility.storeFormat;
-  const maximum = compatibility.maximumSupportedFormat;
-  const minimum = compatibility.minimumSupportedFormat;
-  if (typeof storeFormat !== "number" || typeof maximum !== "number" || typeof minimum !== "number")
-    return undefined;
-  if (storeFormat > maximum) {
-    return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports up to format ${maximum}. Update Fluxmail Desktop to continue. Your data was not changed.`;
-  }
-  return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports formats ${minimum} through ${maximum}. Use a compatible Fluxmail version to update the shared data, then reopen Desktop. Your data was not changed.`;
-}
-
 function showFatalError(error: unknown): void {
   dialog.showErrorBox("Fluxmail could not start", publicErrorPayload(error).message);
   app.quit();
-}
-
-function emailErrorMessage(code: string): string {
-  const messages: Record<string, string> = {
-    auth_expired: "Gmail access has expired. Reconnect the account in Settings.",
-    rate_limited: "Gmail is busy. Try again in a moment.",
-    not_found: "That item is no longer available. Refresh your mailbox.",
-    invalid_request: "Gmail could not use that request. Check the details and try again.",
-    provider_unavailable: "Gmail is unavailable right now. Try again in a moment.",
-    entitlement_exceeded: "Your Fluxmail plan has reached its current limit.",
-    permission_denied: "This account does not allow that action.",
-    unsupported_capability: "This account does not support that action.",
-  };
-  return messages[code] ?? "Fluxmail could not complete that request.";
 }
 
 function requireRuntime(): FluxmailRuntime | FakeFluxmailRuntime {

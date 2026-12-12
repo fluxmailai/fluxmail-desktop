@@ -2,7 +2,8 @@
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { Editor } from "@tiptap/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { emailHtmlFromEditor, useMailEditor } from "../src/renderer/components/MailEditor";
+import { useMailEditor } from "../src/renderer/components/MailEditor";
+import { emailHtmlFromEditor } from "../src/renderer/email/editor-html";
 
 const signOff =
   '<p style="margin: 0px;">Best,</p><p style="margin: 0px;"><br></p><p style="margin: 0px;">Richard</p>';

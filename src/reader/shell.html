@@ -1,0 +1,229 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; frame-src about:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <style>
+      :root {
+        --background: #ffffff;
+        --ink: #232323;
+        --muted: #777777;
+        --hairline: #ececec;
+        --accent-deep: #24469f;
+        --accent-faint: #f0f3fc;
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          "Inter",
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      html,
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--ink);
+      }
+      #conversation {
+        padding: 4px 12px 32px;
+      }
+      .message {
+        padding: 12px 0 16px;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .message:last-child {
+        border-bottom: 0;
+      }
+      .message-header {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      .message.collapsed {
+        padding-bottom: 12px;
+      }
+      .message.collapsed .message-header {
+        margin-bottom: 0;
+      }
+      .message-header > :not(.message-header-toggle) {
+        position: relative;
+        pointer-events: none;
+      }
+      .message-header-toggle {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        width: 100%;
+        border: 0;
+        padding: 0;
+        background: transparent;
+        cursor: default;
+      }
+      .message-header-toggle:focus-visible {
+        outline: 2px solid var(--accent-deep);
+        outline-offset: 2px;
+        border-radius: 7px;
+      }
+      .folded-messages {
+        display: flex;
+        width: 100%;
+        min-height: 52px;
+        align-items: center;
+        gap: 12px;
+        border: 0;
+        border-bottom: 1px solid var(--hairline);
+        padding: 8px 0;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: default;
+      }
+      .folded-messages-count {
+        display: grid;
+        width: 36px;
+        height: 36px;
+        flex: none;
+        place-items: center;
+        border: 1px solid var(--hairline);
+        border-radius: 50%;
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .folded-messages:hover .folded-messages-label {
+        color: var(--ink);
+      }
+      .avatar {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--accent-faint);
+        color: var(--accent-deep);
+        font-weight: 600;
+        text-transform: uppercase;
+      }
+      .meta {
+        flex: 1;
+        min-width: 0;
+      }
+      .from {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .from strong {
+        font-weight: 600;
+      }
+      .email,
+      .to,
+      .date {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .date {
+        flex: none;
+      }
+      .remote-images {
+        display: block;
+        width: 100%;
+        margin: 0 0 12px;
+        padding: 8px 12px;
+        border: 0;
+        border-radius: 7px;
+        background: var(--accent-faint);
+        color: var(--accent-deep);
+        font: inherit;
+        font-weight: 500;
+        text-align: left;
+        cursor: default;
+      }
+      .remote-images:disabled {
+        color: var(--muted);
+      }
+      iframe.body {
+        display: block;
+        width: 100%;
+        height: 40px;
+        border: 0;
+      }
+      .quoted-history {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 22px;
+        margin: 4px 0 0;
+        padding: 0;
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        background: transparent;
+        color: var(--muted);
+        cursor: default;
+      }
+      .quoted-history[hidden] {
+        display: none;
+      }
+      .quoted-history:hover {
+        background: var(--accent-faint);
+        color: var(--ink);
+      }
+      .message-header-toggle:disabled {
+        cursor: default;
+      }
+      .attachments {
+        margin: 12px 0 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .attachment {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 280px;
+        padding: 6px 10px;
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        background: transparent;
+        color: var(--ink);
+        font: inherit;
+        font-size: 13px;
+        cursor: default;
+      }
+      .attachment:hover {
+        background: var(--accent-faint);
+      }
+      .attachment svg {
+        flex: none;
+        color: var(--muted);
+      }
+      .attachment .name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .attachment .size {
+        flex: none;
+        color: var(--muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="conversation"></main>
+  </body>
+</html>

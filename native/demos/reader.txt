@@ -1,0 +1,16 @@
+# The reading pane: keys pressed while the web view has keyboard input, as after a click in a
+# message, reach the shortcuts once each, and the pane recovers when WebKit's content process ends.
+wait 1500
+open 0
+wait 2500
+focus-reader
+wait 500
+press j
+wait 2000
+press s
+wait 2000
+kill-reader
+wait 3000
+next
+wait 2500
+quit

@@ -1,0 +1,44 @@
+# Multi-select on fake mail. A click on a row's checkbox checks it without opening it, the header
+# checkbox checks the rest, More actions opens and closes with Escape and a click outside, then
+# u marks the checked conversations read, which clears their checks as in the Electron app, e
+# archives two others, and ⌘Z brings them back. Last, Mark as spam from More actions. Run with RUST_LOG=fluxmail=debug to log each state.
+wait 1500
+click 252 110
+wait 600
+click 252 198
+wait 600
+click 400 286
+wait 1500
+click 252 61
+wait 800
+click 252 61
+wait 600
+check 0
+check 1
+check 2
+wait 800
+click 607 61
+wait 800
+keys escape
+wait 600
+click 607 61
+wait 800
+click 1000 500
+wait 600
+keys u
+wait 1500
+check 0
+check 1
+wait 600
+keys e
+wait 2000
+keys cmd-z
+wait 2000
+check 0
+check 1
+wait 600
+click 607 61
+wait 800
+click 520 101
+wait 2000
+quit

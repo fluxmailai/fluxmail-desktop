@@ -1,0 +1,17 @@
+# Starts a reply and quits from the Dock twice: keeping the reply keeps the app open, dropping it
+# quits.
+wait 3000
+open 0
+wait 2500
+reply reply
+wait 2500
+compose-body Not sent yet.
+wait 500
+answer 1
+terminate
+wait 1500
+dump-compose
+answer 0
+terminate
+wait 5000
+quit

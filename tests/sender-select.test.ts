@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultSender } from "../src/renderer/components/SenderSelect";
+import { defaultSender } from "../src/shared/senders";
 import type { MailMessage } from "../src/shared/contracts";
 
 const identities = [

@@ -1,5 +1,4 @@
 import { mkdirSync } from "node:fs";
-import { app } from "electron";
 import {
   createTelemetry,
   isTelemetryEnabled,
@@ -30,7 +29,10 @@ export type PerformanceMetric =
 
 interface AnalyticsOptions {
   dataDir: string;
-  packaged?: boolean;
+  packaged: boolean;
+  appVersion: string;
+  /** Which desktop app sends the events: the Electron app, or the GPUI shell's mail service. */
+  shell?: "electron" | "gpui";
   createClient?: typeof createTelemetry;
   testClient?: boolean;
 }
@@ -42,7 +44,7 @@ export class DesktopAnalytics {
 
   constructor(private readonly options: AnalyticsOptions) {
     mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
-    this.packaged = options.packaged ?? app.isPackaged;
+    this.packaged = options.packaged;
     this.createClient = options.createClient ?? createTelemetry;
     this.client = this.createClient({
       dataDir: options.dataDir,
@@ -138,7 +140,8 @@ export class DesktopAnalytics {
         product_surface: "mail_app",
         client_platform: "desktop",
         deployment_environment: "production",
-        desktop_app_version: app.getVersion(),
+        desktop_app_version: this.options.appVersion,
+        desktop_shell: this.options.shell ?? "electron",
         mcp_version: VERSION,
         electron_version: process.versions.electron,
         operating_system: process.platform,

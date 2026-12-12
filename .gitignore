@@ -13,6 +13,7 @@ src/main/generated-release-config.ts
 THIRD_PARTY_NOTICES.md
 licenses/
 .context/
+native/target/
 
 # Claude Code worktrees
 .claude/worktrees/

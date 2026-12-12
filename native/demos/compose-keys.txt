@@ -1,0 +1,28 @@
+# Opens the composer with C over an open conversation, checks that E and # don't act on mail
+# while it is open, tries real clicks and typing in the message, closes it with Escape, then sends
+# with Command-Enter and undoes the send.
+wait 3000
+open 0
+wait 1500
+keys c
+wait 1500
+compose-body x
+wait 300
+keys e #
+wait 1000
+click 1000 400
+wait 500
+press hello
+wait 500
+keys escape
+wait 2500
+keys c
+wait 1500
+compose-field to ada@example.com
+compose-body Hi there
+wait 300
+keys cmd-enter
+wait 1500
+undo-send
+wait 2000
+quit

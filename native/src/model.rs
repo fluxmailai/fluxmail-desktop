@@ -1,0 +1,266 @@
+//! The parts of `src/shared/contracts.ts` that the shell reads. Fields the shell doesn't use are
+//! left out, and serde ignores them.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: String,
+    pub email: String,
+    pub display_name: Option<String>,
+    /// `gmail`, `outlook` or `imap`.
+    #[serde(default)]
+    pub provider: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preferences {
+    pub appearance: String,
+    pub dock_badge: bool,
+    pub open_next_after_archive: bool,
+    pub block_remote_images: bool,
+    pub image_relay: bool,
+    pub undo_send_delay_seconds: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct License {
+    pub plan: String,
+    pub max_members: u32,
+    pub max_accounts: u32,
+    pub can_use_private_image_relay: bool,
+    pub warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Telemetry {
+    pub enabled: bool,
+    pub locked_by_environment: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Engine {
+    pub version: String,
+    pub store_format: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseActivation {
+    pub outcome: String,
+    pub license: License,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    pub desktop_version: String,
+    pub engine: Engine,
+    pub accounts: Vec<Account>,
+    pub unread_count: u32,
+    pub draft_count: u32,
+    pub scheduled_count: u32,
+    pub preferences: Preferences,
+    pub license: License,
+    pub telemetry: Telemetry,
+    pub folders: Vec<Folder>,
+}
+
+/// A mailbox or label. Labels are the folders with no role.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub name: String,
+    pub role: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Participant {
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSummary {
+    pub id: String,
+    pub account_id: String,
+    pub subject: String,
+    pub sender_name: String,
+    pub participants: Option<Vec<Participant>>,
+    pub snippet: String,
+    pub date: String,
+    pub unread: bool,
+    pub starred: bool,
+    pub draft: bool,
+    pub has_attachments: bool,
+    pub message_count: u32,
+    pub labels: Vec<String>,
+    /// The scheduled message's draft, in the Scheduled view.
+    pub draft_id: Option<String>,
+    /// The schedule of a message in the Scheduled view. Opening it cancels the schedule.
+    pub schedule_id: Option<String>,
+    /// Set on a message waiting out its undo delay, which opens without canceling.
+    #[serde(default)]
+    pub pending_send: bool,
+}
+
+impl ThreadSummary {
+    /// The row's identity in the list, as `threadKey` in the Electron renderer builds it. Each
+    /// account has its own thread IDs, and each scheduled message in a conversation has its own
+    /// row in Scheduled.
+    pub fn key(&self) -> String {
+        let id = match &self.schedule_id {
+            Some(schedule_id) if !self.pending_send => schedule_id,
+            _ => &self.id,
+        };
+        format!("{}:{id}", self.account_id)
+    }
+}
+
+/// A clicked mailto link's fields, with its body as editor HTML (`linkMessage` in
+/// `src/renderer/email/link-message.ts`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct MailtoFields {
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub html: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadPage {
+    pub items: Vec<ThreadSummary>,
+    pub next_cursor: Option<String>,
+    pub total_count: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModifyResult {
+    pub undo_token: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadTarget {
+    pub account_id: String,
+    pub thread_id: String,
+}
+
+impl ThreadTarget {
+    pub fn of(thread: &ThreadSummary) -> Self {
+        Self {
+            account_id: thread.account_id.clone(),
+            thread_id: thread.id.clone(),
+        }
+    }
+
+    /// Whether `thread` is this conversation, in any of its rows.
+    pub fn names(&self, thread: &ThreadSummary) -> bool {
+        self.thread_id == thread.id && self.account_id == thread.account_id
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mailbox {
+    Inbox,
+    Starred,
+    Sent,
+    Drafts,
+    Scheduled,
+    All,
+    Spam,
+    Trash,
+}
+
+impl Mailbox {
+    pub const ALL: [Mailbox; 8] = [
+        Mailbox::Inbox,
+        Mailbox::Starred,
+        Mailbox::Sent,
+        Mailbox::Drafts,
+        Mailbox::Scheduled,
+        Mailbox::All,
+        Mailbox::Spam,
+        Mailbox::Trash,
+    ];
+
+    pub fn view(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "inbox",
+            Mailbox::Starred => "starred",
+            Mailbox::Sent => "sent",
+            Mailbox::Drafts => "drafts",
+            Mailbox::Scheduled => "scheduled",
+            Mailbox::All => "all",
+            Mailbox::Spam => "spam",
+            Mailbox::Trash => "trash",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "Inbox",
+            Mailbox::Starred => "Starred",
+            Mailbox::Sent => "Sent",
+            Mailbox::Drafts => "Drafts",
+            Mailbox::Scheduled => "Scheduled",
+            Mailbox::All => "All mail",
+            Mailbox::Spam => "Spam",
+            Mailbox::Trash => "Trash",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Mailbox::Inbox => "icons/inbox.svg",
+            Mailbox::Starred => "icons/star.svg",
+            Mailbox::Sent => "icons/send.svg",
+            Mailbox::Drafts => "icons/file-text.svg",
+            Mailbox::Scheduled => "icons/clock-3.svg",
+            Mailbox::All => "icons/mail.svg",
+            Mailbox::Spam => "icons/shield-exclamation-point.svg",
+            Mailbox::Trash => "icons/trash.svg",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(account: &str, schedule: Option<&str>, pending_send: bool) -> ThreadSummary {
+        serde_json::from_value(json!({
+            "id": "t1", "accountId": account, "subject": "", "senderName": "", "snippet": "",
+            "date": "", "unread": false, "starred": false, "draft": false,
+            "hasAttachments": false, "messageCount": 1, "labels": [],
+            "scheduleId": schedule, "pendingSend": pending_send,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn keys_rows_as_the_electron_renderer_does() {
+        assert_eq!(row("a", None, false).key(), "a:t1");
+        assert_eq!(row("b", None, false).key(), "b:t1");
+        assert_eq!(row("a", Some("s1"), false).key(), "a:s1");
+        assert_eq!(row("a", Some("s2"), false).key(), "a:s2");
+        assert_eq!(row("a", Some("s1"), true).key(), "a:t1");
+    }
+
+    #[test]
+    fn names_a_conversation_by_account_and_thread() {
+        let target = ThreadTarget::of(&row("a", None, false));
+        assert!(target.names(&row("a", Some("s1"), false)));
+        assert!(!target.names(&row("b", None, false)));
+    }
+}

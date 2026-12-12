@@ -1,0 +1,27 @@
+# Search on fake mail, typed through the keymap: / focuses the field, so j and k type letters
+# instead of moving the selection. Then archive inside results, Escape, ⌘K and an empty search.
+# Last, a search from Starred, whose results show Archive and Trash like any other results.
+wait 1500
+keys / r e c e i p t enter
+wait 2500
+open 0
+wait 2000
+archive
+wait 2500
+keys cmd-a j a m i e enter
+wait 2500
+keys escape
+wait 800
+keys j
+wait 1500
+keys cmd-k k n o w n - n o t h i n g enter
+wait 2000
+keys cmd-a backspace enter
+wait 2500
+mailbox starred
+wait 2000
+search jamie
+wait 2500
+open 0
+wait 2500
+quit

@@ -1,0 +1,13 @@
+# The buttons over a hovered row act on it without opening it: unstar, mark read and archive the
+# fifth row (Jamie Park) in turn, clicking each button where it is drawn.
+wait 1500
+hover 4
+click 615 486
+wait 1500
+hover 4
+click 589 486
+wait 1500
+hover 4
+click 563 486
+wait 1500
+quit

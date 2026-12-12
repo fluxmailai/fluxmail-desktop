@@ -1,0 +1,31 @@
+# Sends a new message from the account's other address, then opens a reply, whose From menu
+# offers the same two addresses, and logs which one it starts with.
+wait 3000
+setting undo-send 0
+wait 800
+compose
+wait 1500
+dump-compose
+sender 1
+compose-field to grace@example.com
+compose-field subject From the alias
+compose-body Sent from the other address.
+wait 1500
+dump-compose
+send
+wait 2500
+mailbox sent
+wait 1500
+open 0
+wait 2000
+dump-thread
+mailbox inbox
+wait 1500
+open 0
+wait 2000
+reply
+wait 1500
+dump-compose
+keys escape
+wait 500
+quit

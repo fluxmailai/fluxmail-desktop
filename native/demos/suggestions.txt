@@ -1,0 +1,30 @@
+# Search suggestions on fake mail. ⌘K opens the filter list, typing narrows it, Enter inserts the
+# highlighted filter, and Enter with none highlighted searches. Then a click on a suggestion keeps
+# the field focused, arrows move the highlight, and Escape closes the list before it leaves the
+# field. Run with RUST_LOG=fluxmail=debug to log each state.
+wait 1500
+keys cmd-k
+wait 800
+keys s u
+wait 800
+keys enter
+wait 500
+keys b r a n d
+wait 500
+keys enter
+wait 2500
+keys cmd-k backspace
+wait 1000
+click 400 100
+wait 800
+keys cmd-a backspace i s :
+wait 800
+keys down down
+wait 800
+keys enter
+wait 800
+keys escape
+wait 600
+keys escape
+wait 1000
+quit

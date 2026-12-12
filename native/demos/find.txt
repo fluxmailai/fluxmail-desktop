@@ -1,0 +1,26 @@
+# Finds in a conversation as the Electron reading pane does: ⌘F opens the find bar, typing counts
+# matches across every message, which all show expanded, Enter and Shift-Enter step through
+# them, and Escape closes find and collapses the read messages again.
+wait 3000
+search Northwind
+wait 2500
+open 0
+wait 3500
+dump-reader
+keys cmd-f p r i c i n g
+wait 2000
+dump-reader
+keys enter
+wait 500
+keys shift-enter shift-enter
+wait 500
+keys x y z
+wait 1000
+keys escape
+wait 1500
+dump-reader
+keys cmd-f
+wait 500
+open 1
+wait 2500
+quit

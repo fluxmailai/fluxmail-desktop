@@ -54,3 +54,28 @@ function dedupe(addresses: ReceivedAddress[]): ReceivedAddress[] {
 function sameAddress(left: ReceivedAddress, right: ReceivedAddress): boolean {
   return left.email.trim().toLowerCase() === right.email.trim().toLowerCase();
 }
+
+/** True when Reply all would reach someone Reply would not. */
+export function shouldOfferReplyAll(accountEmail: string, message: MailMessage): boolean {
+  const ownAddress = normalizeAddress(accountEmail);
+  const targets = replyTargets(message);
+  const replyToTargets = uniqueAddresses(targets).filter((address) => address !== ownAddress);
+  const normalRecipients = new Set(
+    replyToTargets.length ? replyToTargets : uniqueAddresses(message.to),
+  );
+  const replyAllRecipients = uniqueAddresses([
+    ...targets,
+    ...message.to,
+    ...(message.cc ?? []),
+  ]).filter((address) => address !== ownAddress);
+  if (!replyAllRecipients.length) replyAllRecipients.push(ownAddress);
+  return replyAllRecipients.some((address) => !normalRecipients.has(address));
+}
+
+function uniqueAddresses(addresses: Array<{ email: string }>): string[] {
+  return [...new Set(addresses.map((address) => normalizeAddress(address.email)).filter(Boolean))];
+}
+
+function normalizeAddress(address: string): string {
+  return address.trim().toLowerCase();
+}

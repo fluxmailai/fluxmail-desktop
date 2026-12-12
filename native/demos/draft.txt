@@ -1,0 +1,26 @@
+# Opens the saved draft in Drafts, changes it, moves away and opens it again, then sends it and
+# takes the send back, then discards it.
+wait 3000
+mailbox drafts
+wait 1500
+open 0
+wait 2500
+compose-body  Extra words.
+wait 400
+mailbox inbox
+wait 2500
+mailbox drafts
+wait 1500
+open 0
+wait 2500
+send
+wait 1500
+undo-send
+wait 2000
+mailbox drafts
+wait 1500
+open 0
+wait 2500
+discard-compose
+wait 2000
+quit

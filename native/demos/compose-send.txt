@@ -1,0 +1,28 @@
+# Sends with no undo delay, then discards a saved draft, then opens the composer in dark mode.
+wait 3000
+setting undo-send 0
+wait 1000
+mailbox sent
+wait 1500
+compose
+wait 1000
+compose-field to grace@example.com
+compose-field cc lin@example.com
+compose-field subject Notes
+compose-body Here are the notes.
+wait 300
+send
+wait 2000
+mailbox drafts
+wait 1000
+compose
+wait 1000
+compose-field subject Throwaway
+compose-body Not needed
+wait 2500
+discard-compose
+wait 2000
+appearance dark
+compose
+wait 1500
+quit

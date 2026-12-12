@@ -1,0 +1,60 @@
+# Checks on fake mail: a draft's fields survive moving away and back, trashing the open draft
+# saves it before it goes, and a reply and a forward with the undo delay can be taken back.
+wait 3000
+mailbox drafts
+wait 1500
+open 0
+wait 2500
+dump-compose
+compose-body  More.
+wait 300
+mailbox inbox
+wait 2500
+mailbox drafts
+wait 1500
+open 0
+wait 2500
+dump-compose
+compose-body  Again.
+wait 300
+trash
+wait 2500
+mailbox inbox
+wait 1500
+mailbox drafts
+wait 1500
+open 0
+wait 1500
+dump-thread
+mailbox inbox
+wait 1500
+open 0
+wait 2000
+reply
+wait 1500
+compose-body A delayed reply.
+wait 400
+send
+wait 1500
+undo-send
+wait 2000
+forward
+wait 2000
+compose-field to grace@example.com
+compose-body A delayed forward.
+wait 400
+send
+wait 1500
+undo-send
+wait 2000
+setting undo-send 0
+wait 1000
+dump-thread
+reply
+wait 1500
+compose-body Sent at once.
+wait 400
+send
+wait 3000
+dump-thread
+quit

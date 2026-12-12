@@ -1,0 +1,159 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src about:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <style>
+      /* The GPUI shell's compose editor. The shell injects src/editor/main.ts and sets the
+         colors from its theme. The rest follows the Electron composer's .mail-editor styles. */
+      :root {
+        --background: #ffffff;
+        --ink: #232323;
+        --muted: #777777;
+        --muted-faint: #999999;
+        --accent: #315ece;
+        --hairline: #e3e3e3;
+        --field: #f5f5f5;
+        font:
+          13px/1.62 -apple-system,
+          BlinkMacSystemFont,
+          "Inter",
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: var(--background);
+        color: var(--ink);
+      }
+      body {
+        position: relative;
+        box-sizing: border-box;
+        padding: 18px 21px;
+        overflow-y: auto;
+        cursor: text;
+      }
+      #placeholder {
+        position: absolute;
+        color: var(--muted-faint);
+        font-size: 12px;
+        pointer-events: none;
+      }
+      #editor {
+        position: relative;
+        min-height: 100%;
+      }
+      .tiptap {
+        min-height: 100%;
+        outline: 0;
+        white-space: pre-wrap;
+        word-wrap: break-word;
+      }
+      .tiptap p {
+        margin: 0;
+      }
+      .tiptap ul,
+      .tiptap ol {
+        margin: 0.5em 0;
+        padding-left: 1.5rem;
+      }
+      .tiptap > ul:first-child,
+      .tiptap > ol:first-child {
+        margin-top: 0;
+      }
+      .tiptap ul {
+        list-style: disc;
+      }
+      .tiptap ol {
+        list-style: decimal;
+      }
+      .tiptap li {
+        margin: 0.2em 0;
+      }
+      .tiptap a {
+        color: var(--accent);
+        text-decoration: underline;
+      }
+      /* The original under a reply or draft, as the Electron composer's .quoted-reply. With it,
+         the text takes only the room it needs, so the toggle sits under it. */
+      body.quoting #editor,
+      body.quoting .tiptap {
+        min-height: 4.9em;
+      }
+      #quoted {
+        padding-top: 12px;
+        cursor: auto;
+      }
+      #quoted-toggle {
+        display: grid;
+        width: 30px;
+        height: 22px;
+        padding: 0;
+        place-items: center;
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        background: var(--field);
+        color: var(--muted);
+        cursor: default;
+      }
+      #quoted-toggle:hover {
+        color: var(--ink);
+      }
+      #quoted-content {
+        max-height: 240px;
+        overflow: auto;
+        margin-top: 8px;
+        padding: 4px 0;
+        color: var(--muted);
+      }
+      #quoted-meta {
+        margin-bottom: 8px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      #quoted-body {
+        border-left: 2px solid var(--hairline);
+        padding-left: 12px;
+      }
+      #quoted-body iframe {
+        display: block;
+        width: 100%;
+        height: 40px;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <span id="placeholder">Write a message</span>
+    <div id="editor"></div>
+    <div id="quoted" hidden>
+      <button id="quoted-toggle" type="button" title="Show quoted message">
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="1" />
+          <circle cx="19" cy="12" r="1" />
+          <circle cx="5" cy="12" r="1" />
+        </svg>
+      </button>
+      <div id="quoted-content" hidden>
+        <div id="quoted-meta"></div>
+        <div id="quoted-body"></div>
+      </div>
+    </div>
+  </body>
+</html>

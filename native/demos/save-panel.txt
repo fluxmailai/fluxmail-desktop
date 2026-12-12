@@ -1,0 +1,10 @@
+# Opens the save panel from a file's button. macOS draws the panel in its own process, so it shows
+# on the real screen even in a hidden or captured window: run this only on purpose.
+wait 1500
+search brand
+wait 2500
+open 0
+wait 3000
+save 0
+wait 3500
+quit

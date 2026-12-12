@@ -1,0 +1,18 @@
+# Starts a reply, then opens Drafts and keeps the reply when asked. The list, the open
+# conversation and the mailbox that the toolbar's actions go by all stay on the Inbox, so Trash,
+# after dropping the reply, moves the conversation to Trash instead of discarding it as a draft.
+wait 3000
+open 0
+wait 2500
+reply reply
+wait 2500
+compose-body Not sent yet.
+wait 800
+answer 1
+mailbox drafts
+wait 1500
+dump-thread
+answer 0
+trash
+wait 2000
+quit

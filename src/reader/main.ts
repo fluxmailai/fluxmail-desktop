@@ -1,0 +1,673 @@
+/**
+ * Renders a conversation inside the GPUI shell's WKWebView. The shell injects this script into
+ * an empty page and calls `window.fluxmailReader.render(payload)` with the thread to show.
+ *
+ * Each message body goes through the Electron reading pane's `buildEmailDocument`, so it is
+ * sanitized, themed and stripped of tracking pixels the same way, and is shown in a sandboxed
+ * frame without scripts. Link clicks and other requests go back to the shell as messages.
+ *
+ * As in the Electron reading pane, read messages open collapsed to their header, the newest and
+ * unread ones open expanded, and a long conversation folds runs of collapsed messages behind a
+ * count row. Clicking a header or the row changes only that part of the page. Every message after
+ * the first hides its quoted history behind a button, unless it was forwarded.
+ *
+ * Find in the conversation highlights matches with the Electron reading pane's
+ * `highlightEmailMatches`. While it is open, every message shows expanded with its quotes open,
+ * and the page reports the number of matches to the shell.
+ */
+import type { MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
+import {
+  applyContentScaling,
+  buildEmailDocument,
+  FIND_MATCH_ATTRIBUTE,
+  hasRemoteImages,
+  highlightEmailMatches,
+  setQuotedHistoryVisibility,
+  textToHtml,
+} from "../renderer/components/EmailHtml";
+import {
+  foldableMessageIds,
+  MIN_FOLDED_MESSAGES,
+  NO_MESSAGE_IDS,
+  withUnreadMessageIds,
+} from "../renderer/conversation-folding";
+import {
+  isForwardedSubject,
+  isReplySubject,
+  QUOTED_HISTORY_ATTRIBUTE,
+} from "../renderer/email/quoted-reply";
+import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
+import { collectRemoteImageUrls } from "../renderer/email/remote-images";
+
+interface RenderPayload {
+  thread: MailThread;
+  darkMode: boolean;
+  blockRemoteImages: boolean;
+  /** The saved "load images through the relay" preference. */
+  imageRelay: boolean;
+  /** Whether the license includes the relay. */
+  imageRelayAvailable: boolean;
+  /** `cid:` images the shell has loaded: data URLs by content ID, by message ID. */
+  inlineImages?: Record<string, Record<string, string>>;
+}
+
+/** Remote images for one message, as in the Electron reading pane's `EmailHtml`. */
+type RemoteImages =
+  | { status: "blocked" }
+  | { status: "loading"; requestId: number }
+  | { status: "loaded"; relayUrls?: Record<string, string> };
+
+type ShellMessage =
+  | LinkMessage
+  | { type: "proxy"; requestId: number; urls: string[] }
+  | { type: "ready"; threadId: string }
+  | { type: "error"; message: string }
+  | { type: "save"; messageId: string; attachmentId: string }
+  /** What the page shows, for the shell's demos. */
+  | { type: "log"; text: string }
+  /** How many matches find shows, and which of them is current. */
+  | { type: "find"; total: number; active: number }
+  | ShellKey;
+
+/** A key press for the shell's shortcuts. `code` names the physical key, as in `KeyboardEvent`. */
+export interface ShellKey {
+  type: "key";
+  key: string;
+  code: string;
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+/** Keys a message keeps for itself: scrolling, moving between links, and selecting or copying. */
+const MESSAGE_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+  "Tab",
+  "Shift",
+  "Meta",
+  "Control",
+  "Alt",
+  "CapsLock",
+]);
+
+/**
+ * The key to hand to the shell, as the Electron reader forwards keys out of the email frame. Once
+ * the reading pane has keyboard input, the shell sees no keys but these.
+ */
+export function forwardedKey(event: KeyboardEvent): ShellKey | undefined {
+  if (event.isComposing || MESSAGE_KEYS.has(event.key)) return undefined;
+  // Enter on a message header or a count row presses it, as Space does.
+  const target = event.target as Element | null;
+  if (event.key === "Enter" && typeof target?.closest === "function" && target.closest("button")) {
+    return undefined;
+  }
+  const command = event.metaKey || event.ctrlKey;
+  if (command && ["a", "c"].includes(event.key.toLowerCase())) return undefined;
+  return {
+    type: "key",
+    key: event.key,
+    code: event.code,
+    meta: event.metaKey,
+    ctrl: event.ctrlKey,
+    alt: event.altKey,
+    shift: event.shiftKey,
+  };
+}
+
+function forwardKey(event: KeyboardEvent): void {
+  const key = forwardedKey(event);
+  if (!key) return;
+  event.preventDefault();
+  post(key);
+}
+
+/**
+ * Whether WebKit's context menu has anything useful here. Like the Electron app's menu, it does on
+ * a selection, a link or an image. Elsewhere it would only offer Reload and Back.
+ */
+export function keepsContextMenu(event: MouseEvent): boolean {
+  // The target can belong to a message frame, whose `Element` differs from this page's.
+  const target = event.target as Element | null;
+  if (typeof target?.closest === "function" && target.closest("a[href], img")) return true;
+  const selection = target?.ownerDocument?.getSelection();
+  return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
+}
+
+function limitContextMenu(event: MouseEvent): void {
+  if (!keepsContextMenu(event)) event.preventDefault();
+}
+
+declare global {
+  interface Window {
+    fluxmailReader: {
+      render(payload: RenderPayload): void;
+      setDarkMode(dark: boolean): void;
+      relayed(requestId: number, relayUrls: Record<string, string> | null): void;
+      describe(): void;
+      find(query: string): void;
+      /** A link the user clicked in a message, which the shell's web view reports. */
+      openLink(url: string): void;
+      findStep(direction: 1 | -1): void;
+    };
+    webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
+  }
+}
+
+const PALETTE = {
+  light: {
+    background: "#ffffff",
+    ink: "#232323",
+    muted: "#777777",
+    hairline: "#ececec",
+    accentDeep: "#24469f",
+    accentFaint: "#f0f3fc",
+  },
+  dark: {
+    background: "#28292c",
+    ink: "#eeeeee",
+    muted: "#a0a0a0",
+    hairline: "#3a3b3e",
+    accentDeep: "#aec0f5",
+    accentFaint: "#2b3246",
+  },
+};
+
+let current: RenderPayload | undefined;
+/** Messages whose "Load remote images" button was pressed in the open conversation. */
+const requestedImages = new Set<string>();
+const remoteImages = new Map<string, { policy: string; state: RemoteImages }>();
+let nextRequestId = 1;
+let cleanups: Array<() => void> = [];
+/** Messages reported unread since the conversation opened, which stay expanded. */
+let unreadIds: ReadonlySet<string> = NO_MESSAGE_IDS;
+/** Messages the reader expanded or collapsed in the open conversation. */
+const expandedOverrides = new Map<string, boolean>();
+/** Messages folded behind a count row, chosen when the conversation opens. */
+let foldedIds: ReadonlySet<string> = NO_MESSAGE_IDS;
+let latestMessageId: string | undefined;
+/** Messages whose quoted history the reader opened. */
+const openQuotes = new Set<string>();
+/** Each shown message's frame, by message ID. */
+const frames = new Map<string, HTMLIFrameElement>();
+/** What find looks for, or nothing while it is closed. */
+let findQuery = "";
+/** The current match, counted across the whole conversation. */
+let activeFind = 0;
+/** Matches in each message whose frame has loaded. */
+const findCounts = new Map<string, number>();
+
+function isExpanded(message: MailMessage): boolean {
+  return (
+    expandedOverrides.get(message.id) ??
+    (message.id === latestMessageId || unreadIds.has(message.id))
+  );
+}
+
+/** Find searches every message's whole body, so while it is open nothing is collapsed. */
+function shownExpanded(message: MailMessage): boolean {
+  return Boolean(findQuery) || isExpanded(message);
+}
+
+function unfold(messageIds: readonly string[]): void {
+  if (!messageIds.some((id) => foldedIds.has(id))) return;
+  foldedIds = new Set([...foldedIds].filter((id) => !messageIds.includes(id)));
+}
+
+/** The shell reads messages as JSON strings. */
+function post(message: ShellMessage): void {
+  window.webkit?.messageHandlers?.fluxmail?.postMessage(JSON.stringify(message));
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function addressLabel(address: ReceivedAddress): string {
+  return address.name ? address.name : address.email;
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function applyTheme(dark: boolean): void {
+  const palette = dark ? PALETTE.dark : PALETTE.light;
+  const root = document.documentElement.style;
+  root.setProperty("--background", palette.background);
+  root.setProperty("--ink", palette.ink);
+  root.setProperty("--muted", palette.muted);
+  root.setProperty("--hairline", palette.hairline);
+  root.setProperty("--accent-deep", palette.accentDeep);
+  root.setProperty("--accent-faint", palette.accentFaint);
+  document.documentElement.style.colorScheme = dark ? "dark" : "light";
+}
+
+function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElement {
+  const expanded = shownExpanded(message);
+  const section = element("section", expanded ? "message" : "message collapsed");
+  section.dataset.messageId = message.id;
+  const header = element("header", "message-header");
+  const toggle = element("button", "message-header-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-label", expanded ? "Collapse message" : "Expand message");
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.disabled = Boolean(findQuery);
+  toggle.addEventListener("click", () => {
+    expandedOverrides.set(message.id, !expanded);
+    // A folded message the reader can toggle is on screen, so collapsing it keeps its card.
+    unfold([message.id]);
+    if (current) section.replaceWith(renderMessage(message, current));
+  });
+  header.append(toggle);
+  const sender = message.from;
+  const avatar = element("div", "avatar", (sender?.name || sender?.email || "?").slice(0, 1));
+  const meta = element("div", "meta");
+  const from = element("div", "from");
+  from.append(element("strong", undefined, sender ? addressLabel(sender) : "Unknown sender"));
+  if (sender?.name) from.append(element("span", "email", ` <${sender.email}>`));
+  meta.append(from);
+  if (message.to.length) {
+    meta.append(element("div", "to", `to ${message.to.map(addressLabel).join(", ")}`));
+  }
+  header.append(avatar, meta, element("time", "date", formatDate(message.date)));
+  section.append(header);
+  if (!expanded) return section;
+
+  // As in the Electron reading pane, the first message shows in full, and so does a forwarded
+  // one, which is what the sender wants read.
+  const collapseQuotes =
+    payload.thread.messages[0]?.id !== message.id && !isForwardedSubject(message.subject);
+  const rawHtml =
+    message.body?.html ||
+    textToHtml(
+      message.body?.text || message.snippet || "",
+      collapseQuotes ? { reply: isReplySubject(message.subject) } : undefined,
+    );
+  const images = remoteImageState(message.id, rawHtml, payload);
+  const loadImages = images.status === "loaded";
+  if (!loadImages && hasRemoteImages(rawHtml)) {
+    const unavailable = payload.imageRelay && !payload.imageRelayAvailable;
+    const label = unavailable
+      ? "Image relay unavailable"
+      : images.status === "loading"
+        ? "Loading images…"
+        : "Load remote images";
+    const banner = element("button", "remote-images", label);
+    banner.type = "button";
+    banner.disabled = unavailable || images.status === "loading";
+    banner.addEventListener("click", () => {
+      requestedImages.add(message.id);
+      remoteImages.delete(message.id);
+      if (current) render(current);
+    });
+    section.append(banner);
+  }
+
+  const frame = element("iframe", "body");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.title = message.subject || "Message";
+  frame.srcdoc = buildEmailDocument(
+    rawHtml,
+    payload.inlineImages?.[message.id] ?? {},
+    loadImages,
+    payload.darkMode,
+    images.status === "loaded" ? images.relayUrls : undefined,
+    collapseQuotes,
+  );
+  frames.set(message.id, frame);
+  const quotes = element("button", "quoted-history");
+  quotes.type = "button";
+  quotes.title = "Show quoted text";
+  quotes.setAttribute("aria-label", "Show quoted text");
+  quotes.innerHTML = ELLIPSIS;
+  quotes.hidden = true;
+  quotes.addEventListener("click", () => {
+    openQuotes.add(message.id);
+    showQuotes(message.id, frame, quotes);
+  });
+  frame.addEventListener("load", () => {
+    attachFrame(frame);
+    showQuotes(message.id, frame, quotes);
+    if (findQuery) {
+      highlightFrame(message.id, frame);
+      updateFind();
+    }
+  });
+  section.append(frame, quotes);
+
+  // As in the Electron reading pane, inline parts show in the body, not as files.
+  const files = (message.attachments ?? []).filter(
+    (attachment) => attachment.disposition !== "inline",
+  );
+  if (files.length) {
+    const list = element("div", "attachments");
+    for (const attachment of files) {
+      const button = element("button", "attachment");
+      button.type = "button";
+      button.title = `Save ${attachment.filename}`;
+      button.innerHTML = PAPERCLIP;
+      button.append(
+        element("span", "name", attachment.filename),
+        element("small", "size", formatBytes(attachment.sizeBytes)),
+      );
+      button.addEventListener("click", () =>
+        post({ type: "save", messageId: message.id, attachmentId: attachment.id }),
+      );
+      list.append(button);
+    }
+    section.append(list);
+  }
+  return section;
+}
+
+/** The row standing in for a run of folded messages. Clicking it shows their cards, collapsed. */
+function renderFolded(messages: readonly MailMessage[], payload: RenderPayload): HTMLElement {
+  const row = element("button", "folded-messages");
+  row.type = "button";
+  row.setAttribute("aria-label", `Show ${messages.length} collapsed messages`);
+  row.append(
+    element("span", "folded-messages-count", String(messages.length)),
+    element("span", "folded-messages-label", "collapsed messages"),
+  );
+  row.addEventListener("click", () => {
+    unfold(messages.map((message) => message.id));
+    const cards = messages.map((message) => renderMessage(message, current ?? payload));
+    row.replaceWith(...cards);
+    cards[0]?.querySelector<HTMLElement>(".message-header-toggle")?.focus();
+  });
+  return row;
+}
+
+/** The cards and count rows for the open conversation, as the Electron reading pane lists them. */
+function renderConversation(
+  messages: readonly MailMessage[],
+  payload: RenderPayload,
+): HTMLElement[] {
+  const items: HTMLElement[] = [];
+  let run: MailMessage[] = [];
+  const endRun = () => {
+    if (run.length >= MIN_FOLDED_MESSAGES) items.push(renderFolded(run, payload));
+    else for (const message of run) items.push(renderMessage(message, payload));
+    run = [];
+  };
+  for (const message of messages) {
+    if (foldedIds.has(message.id) && !shownExpanded(message)) {
+      run.push(message);
+      continue;
+    }
+    endRun();
+    items.push(renderMessage(message, payload));
+  }
+  endRun();
+  return items;
+}
+
+/** Shows the message's quoted history if the reader opened it or find is open, and the button. */
+function showQuotes(messageId: string, frame: HTMLIFrameElement, button: HTMLElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) return;
+  const shown = openQuotes.has(messageId) || Boolean(findQuery);
+  setQuotedHistoryVisibility(frameDocument, shown);
+  button.hidden = shown || !frameDocument.querySelector(`[${QUOTED_HISTORY_ATTRIBUTE}]`);
+}
+
+/** Lucide's ellipsis, as on the Electron app's quoted text button. */
+const ELLIPSIS =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>';
+
+/** Lucide's paperclip, as on the Electron app's attachment buttons. */
+const PAPERCLIP =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg>';
+
+/** Matches `formatBytes` in the Electron reading pane. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * Decides whether a message's remote images load, and through what. With the relay on, images
+ * only load through relay URLs the shell asks the mail service to sign; if the relay is
+ * unavailable or signing fails, they stay blocked rather than loading from the sender.
+ */
+function remoteImageState(
+  messageId: string,
+  rawHtml: string,
+  payload: RenderPayload,
+): RemoteImages {
+  const policy = `${payload.blockRemoteImages}:${payload.imageRelay}:${payload.imageRelayAvailable}`;
+  const saved = remoteImages.get(messageId);
+  if (saved?.policy === policy) return saved.state;
+  let state: RemoteImages;
+  if (payload.blockRemoteImages && !requestedImages.has(messageId)) state = { status: "blocked" };
+  else if (!payload.imageRelay) state = { status: "loaded" };
+  else if (!payload.imageRelayAvailable) state = { status: "blocked" };
+  else {
+    const urls = collectRemoteImageUrls(rawHtml);
+    if (!urls.length) state = { status: "loaded", relayUrls: {} };
+    else {
+      const requestId = nextRequestId++;
+      state = { status: "loading", requestId };
+      post({ type: "proxy", requestId, urls });
+    }
+  }
+  remoteImages.set(messageId, { policy, state });
+  return state;
+}
+
+function relayed(requestId: number, relayUrls: Record<string, string> | null): void {
+  for (const [messageId, saved] of remoteImages) {
+    if (saved.state.status !== "loading" || saved.state.requestId !== requestId) continue;
+    saved.state = relayUrls ? { status: "loaded", relayUrls } : { status: "blocked" };
+    if (!relayUrls) requestedImages.delete(messageId);
+    if (current) render(current);
+    return;
+  }
+}
+
+function attachFrame(frame: HTMLIFrameElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) return;
+  const resize = () => {
+    const scale = applyContentScaling(frameDocument, frame.clientWidth);
+    const root = frameDocument.getElementById("email-root");
+    const height = root
+      ? Math.max(root.scrollHeight, root.offsetHeight) * scale
+      : frameDocument.documentElement.scrollHeight;
+    frame.style.height = `${Math.max(40, Math.ceil(height))}px`;
+  };
+  resize();
+  const observer = new ResizeObserver(() => requestAnimationFrame(resize));
+  observer.observe(frameDocument.documentElement);
+  observer.observe(frame);
+  frameDocument.addEventListener("load", resize, true);
+  const openLink = (event: MouseEvent) => {
+    const link = (event.target as Element | null)?.closest("a");
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute("href");
+    if (href) post(linkMessage(href));
+  };
+  frameDocument.addEventListener("click", openLink);
+  frameDocument.addEventListener("keydown", forwardKey);
+  frameDocument.addEventListener("contextmenu", limitContextMenu);
+  cleanups.push(() => {
+    observer.disconnect();
+    frameDocument.removeEventListener("click", openLink);
+    frameDocument.removeEventListener("keydown", forwardKey);
+    frameDocument.removeEventListener("contextmenu", limitContextMenu);
+  });
+}
+
+function render(payload: RenderPayload): void {
+  const opened = current?.thread.id !== payload.thread.id;
+  const messages = payload.thread.messages;
+  if (opened) {
+    requestedImages.clear();
+    remoteImages.clear();
+    unreadIds = NO_MESSAGE_IDS;
+    expandedOverrides.clear();
+    openQuotes.clear();
+    findQuery = "";
+  }
+  frames.clear();
+  findCounts.clear();
+  current = payload;
+  for (const cleanup of cleanups) cleanup();
+  cleanups = [];
+  applyTheme(payload.darkMode);
+  unreadIds = withUnreadMessageIds(unreadIds, messages);
+  latestMessageId = messages.at(-1)?.id;
+  if (opened) foldedIds = foldableMessageIds(messages, isExpanded);
+  // The first message and the two newest keep their cards even when the conversation changed
+  // since the fold was chosen. Once shown, they stay shown.
+  unfold([...messages.slice(0, 1), ...messages.slice(-2)].map((message) => message.id));
+  const root = document.getElementById("conversation") ?? document.body;
+  root.replaceChildren(...renderConversation(messages, payload));
+  // Loading images or switching themes renders again; only a new conversation starts at the top.
+  if (opened) window.scrollTo(0, 0);
+  post({ type: "ready", threadId: payload.thread.id });
+}
+
+/** Highlights find's matches in a loaded message, and counts them. */
+function highlightFrame(messageId: string, frame: HTMLIFrameElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument?.getElementById("email-root")) return;
+  findCounts.set(messageId, highlightEmailMatches(frameDocument, findQuery).length);
+}
+
+/** Marks the current match, scrolls to it, and tells the shell where find stands. */
+/** The matches in every loaded message. */
+function findTotal(): number {
+  return [...findCounts.values()].reduce((sum, count) => sum + count, 0);
+}
+
+function updateFind(): void {
+  const messages = current?.thread.messages ?? [];
+  const total = findTotal();
+  if (activeFind >= total) activeFind = 0;
+  let offset = 0;
+  for (const message of messages) {
+    const frame = frames.get(message.id);
+    const marks = frame?.contentDocument?.querySelectorAll<HTMLElement>(
+      `mark[${FIND_MATCH_ATTRIBUTE}]`,
+    );
+    for (const mark of marks ?? []) {
+      const active =
+        total > 0 && offset + Number(mark.getAttribute(FIND_MATCH_ATTRIBUTE)) === activeFind;
+      mark.classList.toggle("active", active);
+      if (active && frame) scrollToMatch(frame, mark);
+    }
+    offset += findCounts.get(message.id) ?? 0;
+  }
+  post({ type: "find", total, active: activeFind });
+}
+
+/** Scrolls the page so the match is in the middle, unless it is already in view. */
+function scrollToMatch(frame: HTMLIFrameElement, match: HTMLElement): void {
+  const rect = match.getBoundingClientRect();
+  const top = frame.getBoundingClientRect().top + rect.top;
+  const height = rect.height;
+  if (top >= 0 && top + height <= window.innerHeight) return;
+  const target = window.scrollY + top - Math.max(0, (window.innerHeight - height) / 2);
+  window.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+}
+
+function find(query: string): void {
+  if (!current) return;
+  const changesLayout = Boolean(query) !== Boolean(findQuery);
+  // A match the reader stepped to stays readable once find closes.
+  if (!query) openQuoteOfActiveMatch();
+  findQuery = query;
+  activeFind = 0;
+  findCounts.clear();
+  if (changesLayout) {
+    render(current);
+    if (!query) post({ type: "find", total: 0, active: 0 });
+    return;
+  }
+  for (const [messageId, frame] of frames) highlightFrame(messageId, frame);
+  updateFind();
+}
+
+function openQuoteOfActiveMatch(): void {
+  for (const [messageId, frame] of frames) {
+    const active = frame.contentDocument?.querySelector(`mark[${FIND_MATCH_ATTRIBUTE}].active`);
+    if (active?.closest(`[${QUOTED_HISTORY_ATTRIBUTE}]`)) openQuotes.add(messageId);
+  }
+}
+
+function findStep(direction: 1 | -1): void {
+  const total = findTotal();
+  if (!findQuery || !total) return;
+  activeFind = (activeFind + direction + total) % total;
+  updateFind();
+}
+
+window.addEventListener("error", (event) =>
+  post({ type: "error", message: String(event.message) }),
+);
+
+// Keys pressed outside a message, such as on its header, go to the shell too.
+document.addEventListener("keydown", forwardKey);
+document.addEventListener("contextmenu", limitContextMenu);
+
+/** Runs a call from the shell, which never sees the page's exceptions, reporting any failure. */
+function reported<A extends unknown[]>(run: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      run(...args);
+    } catch (error) {
+      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  };
+}
+
+window.fluxmailReader = {
+  render: reported(render),
+  relayed: reported(relayed),
+  find: reported(find),
+  findStep: reported(findStep),
+  openLink: reported((url: string) => post(linkMessage(url))),
+  describe() {
+    const items = [...(document.getElementById("conversation")?.children ?? [])].map((item) => {
+      if (item.classList.contains("folded-messages")) {
+        return `folded ${item.querySelector(".folded-messages-count")?.textContent}`;
+      }
+      const state = item.classList.contains("collapsed") ? "collapsed" : "expanded";
+      const quote = item.querySelector(".quoted-history:not([hidden])") ? " (quote hidden)" : "";
+      return `${state} ${item.querySelector(".from strong")?.textContent ?? ""}${quote}`;
+    });
+    post({ type: "log", text: items.join(" | ") });
+  },
+  setDarkMode(dark) {
+    if (current && current.darkMode !== dark) render({ ...current, darkMode: dark });
+    else applyTheme(dark);
+  },
+};

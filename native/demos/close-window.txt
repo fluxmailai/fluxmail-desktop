@@ -1,0 +1,17 @@
+# Starts a reply and clicks the close button: keeping the reply keeps the window, dropping it
+# closes the window.
+wait 3000
+open 0
+wait 2500
+reply reply
+wait 2500
+compose-body Not sent yet.
+wait 500
+answer 1
+close-window
+wait 1500
+dump-compose
+answer 0
+close-window
+wait 5000
+quit

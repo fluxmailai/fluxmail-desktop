@@ -1,0 +1,15 @@
+# A clicked mailto link opens a new message in Fluxmail's composer with the link's recipients,
+# subject and body, from the open conversation's account. The web view reports a click on a link
+# as a navigation, which a hidden window can't receive, so this passes the link to the page as
+# the web view does. A web link then asks the mail service to open the browser.
+wait 3000
+open 0
+wait 2500
+reader-eval window.fluxmailReader.openLink("mailto:grace@example.com?cc=ada@example.com&subject=Hello%20from%20a%20link&body=First%20line%0ASecond%20line")
+wait 2500
+dump-compose
+close-compose
+wait 1500
+reader-eval window.fluxmailReader.openLink("javascript:alert(1)")
+wait 1500
+quit

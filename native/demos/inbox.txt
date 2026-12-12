@@ -1,0 +1,9 @@
+# The same flow as the Electron recording: open two conversations, then Starred.
+wait 1500
+open 0
+wait 2500
+open 1
+wait 2500
+mailbox starred
+wait 2500
+quit

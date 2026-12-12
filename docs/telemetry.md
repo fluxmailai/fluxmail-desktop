@@ -8,16 +8,17 @@ Development, Vitest, and Electron end-to-end runs are disabled unless a test sup
 
 Every event includes the common properties below.
 
-| Property                 | Value                                          |
-| ------------------------ | ---------------------------------------------- |
-| `product_surface`        | `mail_app`                                     |
-| `client_platform`        | `desktop`                                      |
-| `deployment_environment` | `production`                                   |
-| `desktop_app_version`    | Packaged desktop app version                   |
-| `mcp_version`            | Pinned Fluxmail service version                |
-| `electron_version`       | Electron runtime version                       |
-| `operating_system`       | Node platform name, such as `darwin`           |
-| `architecture`           | Runtime architecture, such as `arm64` or `x64` |
+| Property                 | Value                                             |
+| ------------------------ | ------------------------------------------------- |
+| `product_surface`        | `mail_app`                                        |
+| `client_platform`        | `desktop`                                         |
+| `deployment_environment` | `production`                                      |
+| `desktop_app_version`    | Packaged desktop app version                      |
+| `desktop_shell`          | `electron`, or `gpui` for the GPUI shell          |
+| `mcp_version`            | Pinned Fluxmail service version                   |
+| `electron_version`       | Electron runtime version, unset in the GPUI shell |
+| `operating_system`       | Node platform name, such as `darwin`              |
+| `architecture`           | Runtime architecture, such as `arm64` or `x64`    |
 
 The shared Fluxmail transport also adds `fluxmail_version`, `node_version`, `platform`, and `arch`. It sets `$process_person_profile` to `false` and sends each request with GeoIP disabled.
 

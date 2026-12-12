@@ -1,0 +1,39 @@
+# Checks the open conversation after its row leaves the list: sending a scheduled message
+# opened from Scheduled, and trashing one.
+wait 3000
+setting undo-send 0
+wait 800
+compose
+wait 1200
+compose-field to grace@example.com
+compose-field subject Later one
+compose-body Scheduled one.
+wait 400
+schedule-send
+wait 2000
+compose
+wait 1200
+compose-field to grace@example.com
+compose-field subject Later two
+compose-body Scheduled two.
+wait 400
+schedule-send
+wait 2000
+mailbox scheduled
+wait 2000
+open 0
+wait 3000
+dump-thread
+send
+wait 3000
+dump-thread
+mailbox scheduled
+wait 2000
+open 0
+wait 3000
+trash
+wait 2500
+dump-thread
+mailbox trash
+wait 2000
+quit

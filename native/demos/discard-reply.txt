@@ -1,0 +1,19 @@
+# Starts a reply, declines to drop it when moving to the next conversation, then drops it.
+wait 3000
+open 0
+wait 2500
+reply reply
+wait 2500
+compose-body Not sent yet.
+wait 800
+answer 1
+next
+wait 1500
+dump-compose
+dump-thread
+answer 0
+next
+wait 2500
+dump-compose
+dump-thread
+quit

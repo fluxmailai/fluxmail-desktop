@@ -1,0 +1,22 @@
+# Removes the only account from Settings, connects Gmail from the first-run screen, and checks
+# what the window shows and which shortcuts work afterwards.
+wait 3000
+settings
+wait 800
+answer 0
+remove-account 0
+wait 2500
+dump-accounts
+connect gmail
+wait 3000
+dump-accounts
+keys j
+wait 1500
+dump-thread
+keys escape
+wait 800
+dump-accounts
+keys j
+wait 1500
+dump-thread
+quit

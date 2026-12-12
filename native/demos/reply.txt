@@ -1,0 +1,37 @@
+# Replies to the open conversation and sends at once, then opens Reply all and Forward and sends
+# the forward, then opens a reply with `r` and a forward with `f`, and drops each with Escape.
+wait 3000
+setting undo-send 0
+wait 1000
+open 0
+wait 2000
+reply
+wait 1500
+compose-body Thanks, sounds good.
+wait 400
+send
+wait 3000
+reply-all
+wait 1200
+forward
+wait 2000
+compose-field to grace@example.com
+compose-body Passing this along.
+wait 400
+send
+wait 3000
+mailbox sent
+wait 2000
+mailbox inbox
+wait 1500
+open 1
+wait 2000
+keys r
+wait 1200
+keys escape
+wait 500
+keys f
+wait 1200
+keys escape
+wait 500
+quit

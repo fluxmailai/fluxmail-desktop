@@ -548,7 +548,7 @@ function hashString(value: string): string {
   return (hash >>> 0).toString(36);
 }
 
-const FIND_MATCH_ATTRIBUTE = "data-fluxmail-find-match";
+export const FIND_MATCH_ATTRIBUTE = "data-fluxmail-find-match";
 const FIND_TEXT_BOUNDARY = "\u0000";
 const BLOCK_TEXT_ELEMENTS = new Set([
   "ADDRESS",
@@ -870,12 +870,12 @@ function normalizePreformattedText(document: Document): void {
   }
 }
 
-function setQuotedHistoryVisibility(document: Document, visible: boolean): void {
+export function setQuotedHistoryVisibility(document: Document, visible: boolean): void {
   document.getElementById("email-root")?.toggleAttribute(SHOW_QUOTED_ATTRIBUTE, visible);
 }
 
 /** Converts a plain-text body, wrapping its quoted history when `quotes` asks for it. */
-function textToHtml(value: string, quotes?: { reply: boolean }): string {
+export function textToHtml(value: string, quotes?: { reply: boolean }): string {
   const split = quotes && splitQuotedText(value, quotes);
   if (!split) return preformatted(value);
   // A line break between the parts keeps a blank line around the quote once it is open, without
