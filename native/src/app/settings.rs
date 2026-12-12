@@ -571,11 +571,9 @@ impl MailWindow {
         let license = &bootstrap.license;
         let settings = &self.settings;
         section("Plan", theme)
+            // In a card like the account and update rows, so its text lines up with theirs.
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.))
+                row(theme)
                     .child(label(
                         format_plan(&license.plan),
                         format_plan_offer(license.max_members, license.max_accounts),
@@ -893,30 +891,35 @@ impl MailWindow {
         let theme = self.theme;
         section("About", theme)
             .child(self.render_update_row(cx))
+            // Each version is a card, as in the Electron app, so its text lines up with the
+            // other cards' text.
             .child(
                 div()
                     .flex()
-                    .gap(px(24.))
-                    .child(label(
+                    .gap(px(10.))
+                    .child(row(theme).flex_1().child(label(
                         "Fluxmail Desktop version",
                         bootstrap.desktop_version.clone(),
                         theme,
-                    ))
-                    .child(label(
+                    )))
+                    .child(row(theme).flex_1().child(label(
                         "Fluxmail engine version",
                         bootstrap.engine.version.clone(),
                         theme,
-                    ))
-                    .child(label(
+                    )))
+                    .child(row(theme).flex_1().child(label(
                         "Shared data format",
                         bootstrap.engine.store_format.to_string(),
                         theme,
-                    )),
+                    ))),
             )
+            // The links' hover background reaches past their text, so the row moves left by
+            // that inset to start the first link's text at the section's edge.
             .child(
                 div()
                     .flex()
-                    .gap(px(4.))
+                    .ml(px(-8.))
+                    .gap(px(6.))
                     .children(ABOUT_LINKS.map(|(name, link)| {
                         text_button(
                             name,
