@@ -278,6 +278,7 @@ mod tests {
             id: id.into(),
             email: email.into(),
             display_name: None,
+            provider: "gmail".into(),
         }
     }
 

@@ -2,7 +2,7 @@
 //! quick reply. The sidecar works out each one's subject and whether it names its recipients.
 //! A reply keeps no draft, so leaving one with anything written in it asks first.
 
-use gpui::{AppContext as _, Context, Entity, PromptLevel, Subscription, Window};
+use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -311,15 +311,14 @@ impl MailWindow {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let answer = window.prompt(
-            PromptLevel::Warning,
+        let answer = self.ask(
             "Discard this unsent message?",
-            None,
             &["Discard", "Cancel"],
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await != Ok(0) {
+            if answer.await != Some(0) {
                 return;
             }
             this.update_in(cx, |this, window, cx| {

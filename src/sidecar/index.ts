@@ -33,6 +33,9 @@ import {
   featureEventSchema,
   imageRelayInputSchema,
   imageRelayResultSchema,
+  imapConnectInputSchema,
+  imapConnectResultSchema,
+  imapSettingsSchema,
   IPC,
   mailForwardInputSchema,
   messageSchema,
@@ -42,6 +45,9 @@ import {
   mailModifyResultSchema,
   mailUndoInputSchema,
   mailUndoResultSchema,
+  oauthProviderSchema,
+  outlookAppInputSchema,
+  outlookSetupSchema,
   scheduledSendCancelInputSchema,
   scheduledSendCancelResultSchema,
   scheduledSendInputSchema,
@@ -184,8 +190,14 @@ async function dispatch(line: string): Promise<void> {
     const result = await handler(request.params ?? undefined);
     send({ id, result: result ?? null });
   } catch (error) {
-    send({ id: typeof id === "number" ? id : null, error: publicErrorPayload(error) });
+    send({ id: typeof id === "number" ? id : null, error: publicErrorPayload(readable(error)) });
   }
+}
+
+/** A validation error's first message, such as "Enter a server name such as imap.example.com." */
+function readable(error: unknown): unknown {
+  if (!(error instanceof z.ZodError)) return error;
+  return new Error(error.issues[0]?.message ?? "Fluxmail could not read that request.");
 }
 
 function requireRuntime(): Runtime {
@@ -272,6 +284,17 @@ async function runSync(trigger: SyncTrigger, input = activeMailboxInput): Promis
   }
 }
 
+/**
+ * Syncs after an account is added, as the Electron main process does. The request waits only for
+ * its own sync, not one already running ahead of it, because loading the list afterwards fetches
+ * the new account's Inbox on demand.
+ */
+function refreshAfterAccountAdded(): Promise<void> {
+  const behindRunningSync = syncQueue.isBusy();
+  const sync = syncQueue.request("mutation");
+  return behindRunningSync ? Promise.resolve() : sync;
+}
+
 function schedulePolling(): void {
   clearTimeout(pollTimer);
   if (!runtime || shuttingDown) return;
@@ -324,6 +347,42 @@ function registerHandlers(): void {
   handle(IPC.accountsList, z.undefined(), z.array(accountSchema), () =>
     requireRuntime().accounts(),
   );
+  // Sign-in waits for the browser, so these requests can take minutes. Requests run side by
+  // side, and the shell sets no timeout, so the rest of the window keeps working meanwhile.
+  handle(IPC.accountsConnect, oauthProviderSchema, accountSchema, async (provider) => {
+    const runtime = requireRuntime();
+    const account =
+      provider === "outlook" ? await runtime.connectOutlook() : await runtime.connectGmail();
+    sendEvent({ type: "accounts-changed" });
+    await refreshAfterAccountAdded();
+    return account;
+  });
+  handle(
+    IPC.accountsConnectImap,
+    imapConnectInputSchema,
+    imapConnectResultSchema,
+    async (input) => {
+      const result = await requireRuntime().connectImap(input);
+      sendEvent({ type: "accounts-changed" });
+      await refreshAfterAccountAdded();
+      return result;
+    },
+  );
+  handle(IPC.accountsImapSettings, z.string(), imapSettingsSchema, async (accountId) =>
+    requireRuntime().imapSettings(accountId),
+  );
+  handle(IPC.accountsOutlookSetup, z.undefined(), outlookSetupSchema, async () =>
+    requireRuntime().outlookSetup(),
+  );
+  handle(IPC.accountsOutlookConfigure, outlookAppInputSchema, outlookSetupSchema, async (input) =>
+    requireRuntime().configureOutlook(input),
+  );
+  handle(IPC.accountsReconnect, z.string(), accountSchema, async (accountId) => {
+    const account = await requireRuntime().reconnect(accountId);
+    sendEvent({ type: "accounts-changed" });
+    await syncQueue.request("mutation");
+    return account;
+  });
   handle(IPC.mailList, threadListInputSchema, threadPageSchema, (input) => {
     setActiveMailbox(input);
     return requireRuntime().listThreads(input);

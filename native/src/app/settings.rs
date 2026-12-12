@@ -1,6 +1,6 @@
 //! Settings, drawn over the mail window as the Electron renderer's `SettingsDialog.tsx` is. Each
-//! change saves through the mail service as soon as it is made. Account setup and updates are not
-//! ported yet, so the accounts list is read-only and there is no update row.
+//! change saves through the mail service as soon as it is made. Accounts are added, reconnected
+//! and removed through `accounts.rs`. Updates are not ported yet, so there is no update row.
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable as _, FontWeight,
@@ -9,7 +9,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::MailWindow;
+use super::{MailWindow, account_setup::Provider};
 use crate::{
     model::{Bootstrap, LicenseActivation, Telemetry},
     text_field::{TextField, TextFieldEvent},
@@ -221,13 +221,21 @@ impl Settings {
 }
 
 impl MailWindow {
+    pub(super) fn settings_open(&self) -> bool {
+        self.settings.open
+    }
+
+    pub(super) fn focus_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.settings.focus, cx);
+    }
+
     pub(super) fn open_settings(
         &mut self,
         _: &OpenSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.bootstrap.is_none() {
+        if self.bootstrap.is_none() || self.onboarding() {
             return;
         }
         self.settings.open = true;
@@ -499,7 +507,7 @@ impl MailWindow {
             .flex_col()
             .gap(px(26.))
             .child(self.render_plan(bootstrap, cx))
-            .child(self.render_accounts(bootstrap))
+            .child(self.render_accounts(bootstrap, cx))
             .child(self.render_appearance(bootstrap, cx))
             .child(section("Behavior", theme).child(self.toggle_row(
                 Control::OpenNextAfterArchive,
@@ -657,24 +665,117 @@ impl MailWindow {
             }))
     }
 
-    fn render_accounts(&self, bootstrap: &Bootstrap) -> impl IntoElement {
+    fn render_accounts(&self, bootstrap: &Bootstrap, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let connecting = self.connecting;
+        let rows = bootstrap
+            .accounts
+            .iter()
+            .enumerate()
+            .map(|(index, account)| {
+                let reconnect = account.clone();
+                let remove = account.clone();
+                div()
+                    .min_h(px(54.))
+                    .pl(px(13.))
+                    .pr(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(theme.hairline_soft)
+                    })
+                    .child(label(
+                        account
+                            .display_name
+                            .clone()
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| account.email.clone()),
+                        account.email.clone(),
+                        theme,
+                    ))
+                    .child(
+                        super::icon_button(
+                            "reconnect-account",
+                            "icons/refresh-cw.svg",
+                            theme.ink_soft,
+                            theme,
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                if !this.connecting {
+                                    this.reconnect_account(&reconnect, window, cx)
+                                }
+                            }),
+                        )
+                        .id(SharedString::from(format!("reconnect-{index}")))
+                        .when(connecting, |button| button.opacity(0.5)),
+                    )
+                    .child(
+                        super::icon_button(
+                            "remove-account",
+                            "icons/trash.svg",
+                            theme.danger,
+                            theme,
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.remove_account(&remove, window, cx)
+                            }),
+                        )
+                        .id(SharedString::from(format!("remove-{index}"))),
+                    )
+            });
         section("Accounts", theme)
             .child(help(
                 "Fluxmail uses the same connected accounts as the local Fluxmail MCP server.",
                 theme,
             ))
-            .children(bootstrap.accounts.iter().map(|account| {
-                row(theme).child(label(
-                    account
-                        .display_name
-                        .clone()
-                        .filter(|name| !name.is_empty())
-                        .unwrap_or_else(|| account.email.clone()),
-                    account.email.clone(),
-                    theme,
-                ))
-            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(theme.hairline_soft)
+                    .rounded(px(12.))
+                    .bg(theme.panel)
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(button(
+                        "add-gmail",
+                        if connecting {
+                            "Waiting for Google..."
+                        } else {
+                            "Add Gmail"
+                        },
+                        None,
+                        connecting,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.connect_gmail(None, cx)),
+                    ))
+                    .child(button(
+                        "add-outlook",
+                        "Add Outlook",
+                        None,
+                        connecting,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_account_setup(Provider::Outlook, None, window, cx)
+                        }),
+                    ))
+                    .child(button(
+                        "add-imap",
+                        "Add IMAP account",
+                        None,
+                        connecting,
+                        theme,
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_account_setup(Provider::Imap, None, window, cx)
+                        }),
+                    )),
+            )
     }
 
     fn render_appearance(&self, bootstrap: &Bootstrap, cx: &mut Context<Self>) -> impl IntoElement {
@@ -907,7 +1008,7 @@ fn help(text: &'static str, theme: Theme) -> gpui::Div {
         .child(text)
 }
 
-fn checkbox(checked: bool, disabled: bool, theme: Theme) -> gpui::Div {
+pub(super) fn checkbox(checked: bool, disabled: bool, theme: Theme) -> gpui::Div {
     div()
         .size(px(18.))
         .flex_none()

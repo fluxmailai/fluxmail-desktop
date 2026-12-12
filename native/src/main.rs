@@ -56,6 +56,9 @@ impl AssetSource for Assets {
                 }
             };
         }
+        if path == "brand/icon.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../../build/icon.png"))));
+        }
         let bytes: &'static [u8] = icons!(
             "archive",
             "bold",
@@ -254,8 +257,10 @@ fn main() -> Result<()> {
         .run(move |cx: &mut App| {
             // Shortcuts that would type into a text field are off while it has focus, and the
             // mail window's shortcuts are off while Settings or the composer is open.
-            let list = Some("MailWindow && !TextInput && !Settings && !Composer");
-            let mail = Some("MailWindow && !Settings && !Composer");
+            let list = Some(
+                "MailWindow && !TextInput && !Settings && !Composer && !Onboarding && !AccountSetup",
+            );
+            let mail = Some("MailWindow && !Settings && !Composer && !Onboarding && !AccountSetup");
             cx.bind_keys([
                 KeyBinding::new("j", SelectNext, list),
                 KeyBinding::new("down", SelectNext, list),
@@ -274,7 +279,11 @@ fn main() -> Result<()> {
                 KeyBinding::new("r", app::Reply, list),
                 KeyBinding::new("a", app::ReplyAll, list),
                 KeyBinding::new("f", app::Forward, list),
-                KeyBinding::new("cmd-,", OpenSettings, Some("MailWindow && !Composer")),
+                KeyBinding::new(
+                    "cmd-,",
+                    OpenSettings,
+                    Some("MailWindow && !Composer && !Onboarding && !AccountSetup"),
+                ),
                 KeyBinding::new(
                     "cmd-enter",
                     app::SendMessage,
@@ -286,6 +295,11 @@ fn main() -> Result<()> {
                     Some(app::COMPOSER_KEY_CONTEXT),
                 ),
                 KeyBinding::new("escape", CloseSettings, Some("Settings")),
+                KeyBinding::new(
+                    "escape",
+                    app::CloseAccountSetup,
+                    Some(app::ACCOUNT_SETUP_KEY_CONTEXT),
+                ),
                 KeyBinding::new("escape", CloseMenu, Some(app::MENU_KEY_CONTEXT)),
                 KeyBinding::new("cmd-q", Quit, None),
             ]);

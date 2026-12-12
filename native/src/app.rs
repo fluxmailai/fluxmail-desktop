@@ -2,21 +2,25 @@
 //! the right, as in the Electron renderer's `App.tsx`.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
 use chrono::{DateTime, Local};
+use futures::{FutureExt as _, future::LocalBoxFuture};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window, WindowAppearance, WindowControlArea, actions, div, prelude::*, px, svg, uniform_list,
+    MouseButton, PromptLevel, Render, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, div, prelude::*,
+    px, svg, uniform_list,
 };
 use serde_json::{Value, json};
 
+mod account_setup;
+mod accounts;
 mod actions;
 mod compose;
 mod delivery;
@@ -28,6 +32,9 @@ mod search;
 mod selection;
 mod settings;
 
+pub use account_setup::{
+    CloseAccountSetup, Field as SetupField, KEY_CONTEXT as ACCOUNT_SETUP_KEY_CONTEXT,
+};
 use compose::Composer;
 pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind, SendMessage};
 use menu::Menu;
@@ -139,6 +146,14 @@ pub struct MailWindow {
     after_draft: Option<draft::Then>,
     /// A reply or forward being written under the open conversation.
     reply: Option<reply::OpenReply>,
+    /// The Outlook or IMAP setup dialog.
+    account_setup: Option<accounts::OpenSetup>,
+    /// Waiting for a Google sign-in in the browser.
+    connecting: bool,
+    /// Why the onboarding screen's last Gmail sign-in failed.
+    onboarding_error: Option<SharedString>,
+    /// Answers a demo gave for the prompts to come, in order.
+    demo_answers: VecDeque<usize>,
     /// What replies to the open conversation answer, once the sidecar has said.
     reply_context: Option<reply::ReplyContext>,
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
@@ -271,6 +286,10 @@ impl MailWindow {
             draft: None,
             after_draft: None,
             reply: None,
+            account_setup: None,
+            connecting: false,
+            onboarding_error: None,
+            demo_answers: VecDeque::new(),
             reply_context: None,
             finished_draft: None,
             window: window.window_handle(),
@@ -336,7 +355,32 @@ impl MailWindow {
         {
             composer.update(cx, |composer, cx| composer.set_theme(theme, cx));
         }
+        if let Some(setup) = &self.account_setup {
+            setup
+                .dialog
+                .update(cx, |dialog, cx| dialog.set_theme(theme, cx));
+        }
         cx.notify();
+    }
+
+    /// Asks a question in a sheet over the window, or takes the answer a demo gave for it.
+    /// Resolves to the index of the answer chosen, or `None` if the sheet went away.
+    fn ask(
+        &mut self,
+        message: &str,
+        answers: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LocalBoxFuture<'static, Option<usize>> {
+        if let Some(answer) = self.demo_answers.pop_front() {
+            log::debug!(
+                "prompt {message:?} answered {:?} by the demo",
+                answers.get(answer)
+            );
+            return futures::future::ready(Some(answer)).boxed_local();
+        }
+        let answer = window.prompt(PromptLevel::Warning, message, None, answers, cx);
+        async move { answer.await.ok() }.boxed_local()
     }
 
     /// Shows the unread count on the Dock icon when that setting is on, as Electron does.
@@ -486,6 +530,13 @@ impl MailWindow {
                     }
                     Step::Check(index) => this.toggle_checked(index, cx),
                     Step::CheckAll => this.toggle_check_all(cx),
+                    step @ (Step::Connect(_)
+                    | Step::ReconnectAccount(_)
+                    | Step::RemoveAccount(_)
+                    | Step::SetupField(..)
+                    | Step::SetupClick(_)
+                    | Step::DumpAccounts) => this.demo_accounts(step, window, cx),
+                    Step::Answer(answer) => this.demo_answers.push_back(answer),
                     step @ (Step::Compose
                     | Step::Reply(_)
                     | Step::ComposeField(..)
@@ -657,6 +708,7 @@ impl MailWindow {
                 Ok(bootstrap) => {
                     let before = this.reader_options();
                     this.bootstrap = Some(bootstrap);
+                    this.close_removed_accounts(cx);
                     this.status = Status::Ready;
                     // The saved appearance and image settings arrive with the bootstrap.
                     this.update_theme(cx);
@@ -1170,6 +1222,12 @@ impl MailWindow {
             .selected_index()
             .map_or(0, |index| index.saturating_sub(1));
         self.select_index(previous, cx);
+    }
+
+    /// The account of the conversation the pane shows or is loading.
+    fn open_account_id(&self) -> Option<String> {
+        let summary = self.open_summary.as_ref()?;
+        (self.selected.as_ref() == Some(&summary.id)).then(|| summary.account_id.clone())
     }
 
     /// The conversation the pane shows, if it has finished loading.
@@ -2088,14 +2146,22 @@ fn draw_now(cx: &mut gpui::AsyncWindowContext) {
 impl Render for MailWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
+        let onboarding = self.onboarding();
+        let account_setup = self
+            .account_setup
+            .as_ref()
+            .map(|setup| setup.dialog.clone());
         let root = div()
-            // The composer is modal, so the window's shortcuts are off while it is open, wherever
-            // focus is.
-            .key_context(match (self.menu_open(), self.composer.is_some()) {
-                (true, _) => "MailWindow Menu",
-                (false, true) => "MailWindow Composer",
-                (false, false) => "MailWindow",
-            })
+            // The composer and the onboarding screen are modal, so the window's shortcuts are off
+            // while one shows, wherever focus is.
+            .key_context(
+                match (onboarding, self.menu_open(), self.composer.is_some()) {
+                    (true, _, _) => "MailWindow Onboarding",
+                    (false, true, _) => "MailWindow Menu",
+                    (false, false, true) => "MailWindow Composer",
+                    (false, false, false) => "MailWindow",
+                },
+            )
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close_menu))
             .on_action(cx.listener(Self::select_next))
@@ -2147,11 +2213,16 @@ impl Render for MailWindow {
                             .child(message.clone()),
                     ),
             ),
+            Status::Ready if onboarding => root
+                .child(self.render_onboarding(cx))
+                .children(account_setup)
+                .children(self.render_toasts(cx)),
             _ => root
                 .child(self.render_sidebar(cx))
                 .child(self.render_list(window, cx))
                 .child(self.render_reading_pane(cx))
                 .children(self.render_settings(window, cx))
+                .children(account_setup)
                 .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
                 .children(self.render_toasts(cx))
                 .children(self.render_menu(cx)),

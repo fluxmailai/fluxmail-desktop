@@ -1,0 +1,69 @@
+# Removes the fake account (declining once), checks that the onboarding screen holds the mail
+# shortcuts, adds an IMAP account with a folder warning, then adds Outlook and IMAP accounts and
+# reconnects Gmail from Settings. Fake mail only: no real sign-in starts.
+wait 3000
+dump-accounts
+settings
+wait 800
+answer 1
+remove-account 0
+wait 1200
+dump-accounts
+open 0
+wait 2500
+reply reply
+wait 2500
+answer 0
+remove-account 0
+wait 2500
+dump-thread
+dump-accounts
+keys cmd-, c
+wait 800
+dump-accounts
+connect imap
+wait 1000
+setup-field email no-archive@example.com
+setup-field password app-password
+dump-accounts
+setup-click submit
+wait 2500
+dump-accounts
+setup-click done
+wait 3000
+dump-accounts
+connect outlook
+wait 1500
+dump-accounts
+setup-field client-id not-a-client-id
+setup-click submit
+wait 1500
+dump-accounts
+setup-field client-id 11111111-2222-3333-4444-555555555555
+setup-click submit
+wait 2500
+dump-accounts
+connect outlook
+wait 2500
+dump-accounts
+connect imap
+wait 800
+setup-field email me@icloud.com
+setup-field imap-port 0
+setup-field password app-password
+setup-click submit
+wait 800
+dump-accounts
+setup-field imap-port 143
+setup-click advanced
+setup-click separate-password
+setup-click submit
+wait 800
+dump-accounts
+keys escape
+wait 800
+dump-accounts
+reconnect-account 0
+wait 2500
+dump-accounts
+quit

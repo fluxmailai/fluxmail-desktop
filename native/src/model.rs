@@ -9,6 +9,9 @@ pub struct Account {
     pub id: String,
     pub email: String,
     pub display_name: Option<String>,
+    /// `gmail`, `outlook` or `imap`.
+    #[serde(default)]
+    pub provider: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

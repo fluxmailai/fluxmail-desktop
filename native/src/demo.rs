@@ -79,6 +79,20 @@ pub enum Step {
     ScheduleSend(String),
     /// Logs the delivery notices.
     DumpDeliveries,
+    /// Starts adding an account: `gmail` signs in at once, `outlook` and `imap` open the dialog.
+    Connect(String),
+    /// Reconnects the nth account, as its Settings button does.
+    ReconnectAccount(usize),
+    /// Removes the nth account, as its Settings button does.
+    RemoveAccount(usize),
+    /// Types into a field of the account setup dialog.
+    SetupField(crate::app::SetupField, String),
+    /// Clicks a button or checkbox of the account setup dialog.
+    SetupClick(String),
+    /// Logs the accounts and the account setup dialog.
+    DumpAccounts,
+    /// Answers the next prompt with its nth button, as a click in the sheet would.
+    Answer(usize),
     Quit,
 }
 
@@ -144,6 +158,18 @@ fn parse(line: &str) -> Result<Step> {
         "undo-send" if argument.is_empty() => Step::UndoSend(None),
         "undo-send" => Step::UndoSend(Some(argument.parse()?)),
         "dump-deliveries" => Step::DumpDeliveries,
+        "connect" => Step::Connect(argument.to_string()),
+        "reconnect-account" => Step::ReconnectAccount(argument.parse()?),
+        "remove-account" => Step::RemoveAccount(argument.parse()?),
+        "setup-field" => {
+            let (name, text) = argument.split_once(' ').unwrap_or((argument, ""));
+            let field = crate::app::SetupField::from_name(name)
+                .with_context(|| format!("unknown setup field {name}"))?;
+            Step::SetupField(field, text.to_string())
+        }
+        "setup-click" => Step::SetupClick(argument.to_string()),
+        "dump-accounts" => Step::DumpAccounts,
+        "answer" => Step::Answer(argument.parse()?),
         "sender" => Step::Sender(argument.parse()?),
         "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),
