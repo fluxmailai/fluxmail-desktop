@@ -96,6 +96,17 @@ pub fn set_dock_badge(count: Option<u32>) {
     }
 }
 
+/// Takes the app out of the Dock and the app switcher, for a headless run.
+pub fn hide_dock_icon() {
+    // NSApplicationActivationPolicyAccessory
+    const ACCESSORY: isize = 1;
+    // SAFETY: GPUI has started NSApplication on this, the main thread.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: Bool = msg_send![app, setActivationPolicy: ACCESSORY];
+    }
+}
+
 /// The Dock badge's label, for logs in demos.
 pub fn dock_badge() -> String {
     // SAFETY: As in `set_dock_badge`. `badgeLabel` is an NSString or nil.

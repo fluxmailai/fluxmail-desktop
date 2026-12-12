@@ -119,6 +119,16 @@ fn user_data_dir() -> Result<PathBuf> {
     Ok(Path::new(&home).join("Library/Application Support/Fluxmail"))
 }
 
+/// Whether to keep the window off the screen: a debug build that tests or a scripted demo run
+/// with `FLUXMAIL_DESKTOP_E2E_HEADLESS=1`, as the Electron app hides its window and Dock icon for
+/// them. The window still draws, and demo clicks reach it. A capture sets the same variable but
+/// shows the window on its own virtual display, out of the way.
+fn headless() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
+        && std::env::var_os("FLUXMAIL_CAPTURE_DISPLAY_WIDTH").is_none()
+}
+
 /// Holds the profile, so two copies of Fluxmail never write the same cache. The lock lasts while
 /// the returned file stays open here or in the mail service, which inherits it: the service
 /// writes the cache, and can still be finishing after this process has ended.
@@ -365,6 +375,7 @@ fn main() -> Result<()> {
             .detach();
             cx.on_window_closed(|cx, _| termination::leave(cx)).detach();
 
+            let hidden = headless();
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let window = cx.open_window(
                 WindowOptions {
@@ -375,6 +386,8 @@ fn main() -> Result<()> {
                         traffic_light_position: Some(point(px(16.), px(16.))),
                     }),
                     window_min_size: Some(size(px(900.), px(560.))),
+                    show: !hidden,
+                    focus: !hidden,
                     ..Default::default()
                 },
                 move |window, cx| cx.new(|cx| MailWindow::new(bridge, notices, demo, window, cx)),
@@ -401,7 +414,11 @@ fn main() -> Result<()> {
                 });
             })
             .detach();
-            cx.activate(true);
+            if hidden {
+                system::hide_dock_icon();
+            } else {
+                cx.activate(true);
+            }
         });
     Ok(())
 }

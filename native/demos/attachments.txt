@@ -1,5 +1,6 @@
 # Attachments on fake mail: an inline cid: image in the body, a file written through the mail
-# service, the same conversation in dark mode, and the save panel the file button opens.
+# service, and the same conversation in dark mode. native/demos/save-panel.txt opens the save
+# panel, which appears on the real screen.
 wait 1500
 search brand
 wait 2500
@@ -11,6 +12,4 @@ appearance dark
 wait 2000
 appearance light
 wait 1000
-save 0
-wait 3500
 quit

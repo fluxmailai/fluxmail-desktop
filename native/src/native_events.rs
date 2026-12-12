@@ -1,7 +1,9 @@
 //! AppKit key and mouse events for scripted demos. They go to the window with `sendEvent:`, as if
 //! the user typed or clicked, so a recording covers the path through the responder chain and
 //! AppKit's hit testing, such as keys typed while the reading pane has keyboard input or a click
-//! over the reading pane.
+//! over the reading pane. AppKit drops clicks sent to a window that isn't on screen, as in a
+//! headless run, so there a click goes straight to the view under the point, found by the same
+//! hit test.
 
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
@@ -88,6 +90,14 @@ pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
         y: content_height - y,
     };
     unsafe {
+        let visible: bool = msg_send![window, isVisible];
+        let target: Option<Retained<AnyObject>> = if visible {
+            None
+        } else {
+            // The content view's superview, the frame view, measures points as the window does.
+            let content: Retained<AnyObject> = msg_send![window, contentView];
+            msg_send![&*content, hitTest: location]
+        };
         for kind in [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP] {
             let event: Option<Retained<AnyObject>> = msg_send![
                 class!(NSEvent),
@@ -101,8 +111,18 @@ pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
                 clickCount: 1isize,
                 pressure: 1f32
             ];
-            if let Some(event) = event {
-                let _: () = msg_send![window, sendEvent: &*event];
+            let Some(event) = event else { continue };
+            match &target {
+                Some(view) if kind == LEFT_MOUSE_DOWN => {
+                    let _: () = msg_send![&**view, mouseDown: &*event];
+                }
+                Some(view) => {
+                    let _: () = msg_send![&**view, mouseUp: &*event];
+                }
+                None if !visible => {}
+                None => {
+                    let _: () = msg_send![window, sendEvent: &*event];
+                }
             }
         }
     }
