@@ -95,6 +95,10 @@ pub enum Step {
     Answer(usize),
     /// Clicks the window's close button, which waits for the drafts to save.
     CloseWindow,
+    /// Logs the reader's message cards and count rows.
+    DumpReader,
+    /// Runs a script in the reader page, such as a click on a message header.
+    ReaderEval(String),
     Quit,
 }
 
@@ -173,6 +177,8 @@ fn parse(line: &str) -> Result<Step> {
         "dump-accounts" => Step::DumpAccounts,
         "answer" => Step::Answer(argument.parse()?),
         "close-window" => Step::CloseWindow,
+        "dump-reader" => Step::DumpReader,
+        "reader-eval" => Step::ReaderEval(argument.to_string()),
         "sender" => Step::Sender(argument.parse()?),
         "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),

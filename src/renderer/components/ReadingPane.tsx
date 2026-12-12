@@ -76,6 +76,12 @@ import { SendControls } from "./SendControls";
 import { defaultSender } from "../../shared/senders";
 import { SenderSelect, useSendAsIdentities } from "./SenderSelect";
 import type { MailtoFields } from "../../shared/mailto";
+import {
+  foldableMessageIds,
+  MIN_FOLDED_MESSAGES,
+  NO_MESSAGE_IDS,
+  withUnreadMessageIds,
+} from "../conversation-folding";
 
 interface Props {
   view: MailboxView;
@@ -129,7 +135,6 @@ const SENT_COMPOSER_HANDOFF_MS = 2_000;
 
 const OPENED_THREAD_CACHE_SIZE = 30;
 const ignoreDirtyChange = () => undefined;
-const NO_MESSAGE_IDS: ReadonlySet<string> = new Set();
 const NO_EXPANDED_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
 function paintedContent(thread: MailThread): string {
@@ -164,39 +169,6 @@ export function keepDeliveredReplyCard(
       message.from?.email.toLowerCase() === pending.from?.email.toLowerCase(),
   );
   if (arrived.length === 1) cardKeys.set(arrived[0]!.id, cardKeys.get(pending.id) ?? pending.id);
-}
-
-function withUnreadMessageIds(
-  current: ReadonlySet<string>,
-  messages: readonly MailMessage[],
-): ReadonlySet<string> {
-  const added = messages.filter((message) => !message.flags.read && !current.has(message.id));
-  return added.length ? new Set([...current, ...added.map((message) => message.id)]) : current;
-}
-
-// The fewest collapsed messages worth replacing with a count row.
-const MIN_FOLDED_MESSAGES = 2;
-
-/**
- * The collapsed messages a long conversation folds behind a count row when it opens. The first
- * message and the two newest always keep their own cards, as do expanded messages.
- */
-function foldableMessageIds(
-  messages: readonly MailMessage[],
-  expanded: (message: MailMessage) => boolean,
-): ReadonlySet<string> {
-  const ids = new Set<string>();
-  let run: string[] = [];
-  const endRun = () => {
-    if (run.length >= MIN_FOLDED_MESSAGES) for (const id of run) ids.add(id);
-    run = [];
-  };
-  for (const message of messages.slice(1, -2)) {
-    if (expanded(message)) endRun();
-    else run.push(message.id);
-  }
-  endRun();
-  return ids.size ? ids : NO_MESSAGE_IDS;
 }
 
 type ConversationItem =

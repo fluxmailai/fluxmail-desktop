@@ -38,6 +38,10 @@ pub enum ReaderMessage {
     Error {
         message: String,
     },
+    /// What the page shows, for demos.
+    Log {
+        text: String,
+    },
     /// A key pressed while the reading pane has keyboard input, for the window's shortcuts.
     Key(ReaderKey),
     /// The user clicked an attachment to save it.

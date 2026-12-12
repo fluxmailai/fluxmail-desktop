@@ -5,6 +5,10 @@
  * Each message body goes through the Electron reading pane's `buildEmailDocument`, so it is
  * sanitized, themed and stripped of tracking pixels the same way, and is shown in a sandboxed
  * frame without scripts. Link clicks and other requests go back to the shell as messages.
+ *
+ * As in the Electron reading pane, read messages open collapsed to their header, the newest and
+ * unread ones open expanded, and a long conversation folds runs of collapsed messages behind a
+ * count row. Clicking a header or the row changes only that part of the page.
  */
 import type { MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
 import {
@@ -13,6 +17,12 @@ import {
   hasRemoteImages,
   textToHtml,
 } from "../renderer/components/EmailHtml";
+import {
+  foldableMessageIds,
+  MIN_FOLDED_MESSAGES,
+  NO_MESSAGE_IDS,
+  withUnreadMessageIds,
+} from "../renderer/conversation-folding";
 import { isReplySubject } from "../renderer/email/quoted-reply";
 import { collectRemoteImageUrls } from "../renderer/email/remote-images";
 
@@ -40,6 +50,8 @@ type ShellMessage =
   | { type: "ready"; threadId: string }
   | { type: "error"; message: string }
   | { type: "save"; messageId: string; attachmentId: string }
+  /** What the page shows, for the shell's demos. */
+  | { type: "log"; text: string }
   | ShellKey;
 
 /** A key press for the shell's shortcuts. `code` names the physical key, as in `KeyboardEvent`. */
@@ -78,6 +90,11 @@ const MESSAGE_KEYS = new Set([
  */
 export function forwardedKey(event: KeyboardEvent): ShellKey | undefined {
   if (event.isComposing || MESSAGE_KEYS.has(event.key)) return undefined;
+  // Enter on a message header or a count row presses it, as Space does.
+  const target = event.target as Element | null;
+  if (event.key === "Enter" && typeof target?.closest === "function" && target.closest("button")) {
+    return undefined;
+  }
   const command = event.metaKey || event.ctrlKey;
   if (command && ["a", "c"].includes(event.key.toLowerCase())) return undefined;
   return {
@@ -120,6 +137,7 @@ declare global {
       render(payload: RenderPayload): void;
       setDarkMode(dark: boolean): void;
       relayed(requestId: number, relayUrls: Record<string, string> | null): void;
+      describe(): void;
     };
     webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
   }
@@ -150,6 +168,25 @@ const requestedImages = new Set<string>();
 const remoteImages = new Map<string, { policy: string; state: RemoteImages }>();
 let nextRequestId = 1;
 let cleanups: Array<() => void> = [];
+/** Messages reported unread since the conversation opened, which stay expanded. */
+let unreadIds: ReadonlySet<string> = NO_MESSAGE_IDS;
+/** Messages the reader expanded or collapsed in the open conversation. */
+const expandedOverrides = new Map<string, boolean>();
+/** Messages folded behind a count row, chosen when the conversation opens. */
+let foldedIds: ReadonlySet<string> = NO_MESSAGE_IDS;
+let latestMessageId: string | undefined;
+
+function isExpanded(message: MailMessage): boolean {
+  return (
+    expandedOverrides.get(message.id) ??
+    (message.id === latestMessageId || unreadIds.has(message.id))
+  );
+}
+
+function unfold(messageIds: readonly string[]): void {
+  if (!messageIds.some((id) => foldedIds.has(id))) return;
+  foldedIds = new Set([...foldedIds].filter((id) => !messageIds.includes(id)));
+}
 
 /** The shell reads messages as JSON strings. */
 function post(message: ShellMessage): void {
@@ -196,8 +233,21 @@ function applyTheme(dark: boolean): void {
 }
 
 function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElement {
-  const section = element("section", "message");
+  const expanded = isExpanded(message);
+  const section = element("section", expanded ? "message" : "message collapsed");
+  section.dataset.messageId = message.id;
   const header = element("header", "message-header");
+  const toggle = element("button", "message-header-toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-label", expanded ? "Collapse message" : "Expand message");
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.addEventListener("click", () => {
+    expandedOverrides.set(message.id, !expanded);
+    // A folded message the reader can toggle is on screen, so collapsing it keeps its card.
+    unfold([message.id]);
+    if (current) section.replaceWith(renderMessage(message, current));
+  });
+  header.append(toggle);
   const sender = message.from;
   const avatar = element("div", "avatar", (sender?.name || sender?.email || "?").slice(0, 1));
   const meta = element("div", "meta");
@@ -210,6 +260,7 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   }
   header.append(avatar, meta, element("time", "date", formatDate(message.date)));
   section.append(header);
+  if (!expanded) return section;
 
   const rawHtml =
     message.body?.html ||
@@ -273,6 +324,48 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
     section.append(list);
   }
   return section;
+}
+
+/** The row standing in for a run of folded messages. Clicking it shows their cards, collapsed. */
+function renderFolded(messages: readonly MailMessage[], payload: RenderPayload): HTMLElement {
+  const row = element("button", "folded-messages");
+  row.type = "button";
+  row.setAttribute("aria-label", `Show ${messages.length} collapsed messages`);
+  row.append(
+    element("span", "folded-messages-count", String(messages.length)),
+    element("span", "folded-messages-label", "collapsed messages"),
+  );
+  row.addEventListener("click", () => {
+    unfold(messages.map((message) => message.id));
+    const cards = messages.map((message) => renderMessage(message, current ?? payload));
+    row.replaceWith(...cards);
+    cards[0]?.querySelector<HTMLElement>(".message-header-toggle")?.focus();
+  });
+  return row;
+}
+
+/** The cards and count rows for the open conversation, as the Electron reading pane lists them. */
+function renderConversation(
+  messages: readonly MailMessage[],
+  payload: RenderPayload,
+): HTMLElement[] {
+  const items: HTMLElement[] = [];
+  let run: MailMessage[] = [];
+  const endRun = () => {
+    if (run.length >= MIN_FOLDED_MESSAGES) items.push(renderFolded(run, payload));
+    else for (const message of run) items.push(renderMessage(message, payload));
+    run = [];
+  };
+  for (const message of messages) {
+    if (foldedIds.has(message.id) && !isExpanded(message)) {
+      run.push(message);
+      continue;
+    }
+    endRun();
+    items.push(renderMessage(message, payload));
+  }
+  endRun();
+  return items;
 }
 
 /** Lucide's paperclip, as on the Electron app's attachment buttons. */
@@ -362,17 +455,25 @@ function attachFrame(frame: HTMLIFrameElement): void {
 
 function render(payload: RenderPayload): void {
   const opened = current?.thread.id !== payload.thread.id;
+  const messages = payload.thread.messages;
   if (opened) {
     requestedImages.clear();
     remoteImages.clear();
+    unreadIds = NO_MESSAGE_IDS;
+    expandedOverrides.clear();
   }
   current = payload;
   for (const cleanup of cleanups) cleanup();
   cleanups = [];
   applyTheme(payload.darkMode);
+  unreadIds = withUnreadMessageIds(unreadIds, messages);
+  latestMessageId = messages.at(-1)?.id;
+  if (opened) foldedIds = foldableMessageIds(messages, isExpanded);
+  // The first message and the two newest keep their cards even when the conversation changed
+  // since the fold was chosen. Once shown, they stay shown.
+  unfold([...messages.slice(0, 1), ...messages.slice(-2)].map((message) => message.id));
   const root = document.getElementById("conversation") ?? document.body;
-  const messages = payload.thread.messages.map((message) => renderMessage(message, payload));
-  root.replaceChildren(...messages);
+  root.replaceChildren(...renderConversation(messages, payload));
   // Loading images or switching themes renders again; only a new conversation starts at the top.
   if (opened) window.scrollTo(0, 0);
   post({ type: "ready", threadId: payload.thread.id });
@@ -400,6 +501,16 @@ window.fluxmailReader = {
     } catch (error) {
       post({ type: "error", message: error instanceof Error ? error.message : String(error) });
     }
+  },
+  describe() {
+    const items = [...(document.getElementById("conversation")?.children ?? [])].map((item) => {
+      if (item.classList.contains("folded-messages")) {
+        return `folded ${item.querySelector(".folded-messages-count")?.textContent}`;
+      }
+      const state = item.classList.contains("collapsed") ? "collapsed" : "expanded";
+      return `${state} ${item.querySelector(".from strong")?.textContent ?? ""}`;
+    });
+    post({ type: "log", text: items.join(" | ") });
   },
   setDarkMode(dark) {
     if (current && current.darkMode !== dark) render({ ...current, darkMode: dark });

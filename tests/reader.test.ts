@@ -31,6 +31,7 @@ function thread(id = "thread-1"): MailThread {
         to: [{ email: "john@acme.example.com" }],
         date: "2026-12-11T23:00:00.000Z",
         snippet: "Your desktop inbox is ready.",
+        flags: { read: true, starred: false, draft: false },
         body: {
           html: `<p>Your desktop inbox is ready.</p><img src="https://tracker.invalid/pixel" width="1"><img src="${IMAGE}" width="320" height="180">`,
         },
@@ -163,6 +164,109 @@ describe("reader remote images", () => {
   });
 });
 
+/** A conversation of `count` messages, the first `unread` of the newest ones unread. */
+function conversation(id: string, count: number, unread = 0): MailThread {
+  const base = thread(id).messages[0]!;
+  const messages = Array.from({ length: count }, (_, index) => ({
+    ...base,
+    id: `${id}-${index}`,
+    from: { name: `Sender ${index}`, email: `sender${index}@fluxmail.test` },
+    body: { text: `Message ${index}` },
+    flags: { read: index < count - unread, starred: false, draft: false },
+  }));
+  return { ...thread(id), messages } as MailThread;
+}
+
+/** The page's cards and count rows, as `expanded 3`, `collapsed 1` or `folded 4`. */
+function conversationItems(): string[] {
+  return [...document.querySelectorAll("section.message, button.folded-messages")].map((item) =>
+    item.matches("button")
+      ? `folded ${item.querySelector(".folded-messages-count")?.textContent}`
+      : `${item.classList.contains("collapsed") ? "collapsed" : "expanded"} ${(item as HTMLElement).dataset.messageId?.split("-").at(-1)}`,
+  );
+}
+
+function toggle(messageId: string): void {
+  document
+    .querySelector<HTMLButtonElement>(`[data-message-id="${messageId}"] .message-header-toggle`)!
+    .click();
+}
+
+describe("reader folding", () => {
+  it("collapses read messages and expands the newest and unread ones", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("short", 3) }));
+    expect(conversationItems()).toEqual(["collapsed 0", "collapsed 1", "expanded 2"]);
+    expect(document.querySelectorAll("iframe.body")).toHaveLength(1);
+
+    toggle("short-0");
+    expect(conversationItems()).toEqual(["expanded 0", "collapsed 1", "expanded 2"]);
+    expect(document.querySelectorAll("iframe.body")).toHaveLength(2);
+  });
+
+  it("keeps unread messages expanded once the conversation is marked read", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("unread", 3, 2) }));
+    expect(conversationItems()).toEqual(["collapsed 0", "expanded 1", "expanded 2"]);
+    reader.render(payload({ thread: conversation("unread", 3) }));
+    expect(conversationItems()).toEqual(["collapsed 0", "expanded 1", "expanded 2"]);
+  });
+
+  it("folds the middle of a long conversation behind a count row", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("long", 7) }));
+    expect(conversationItems()).toEqual(["collapsed 0", "folded 4", "collapsed 5", "expanded 6"]);
+    const row = document.querySelector<HTMLButtonElement>("button.folded-messages")!;
+    expect(row.getAttribute("aria-label")).toBe("Show 4 collapsed messages");
+
+    row.click();
+    expect(conversationItems()).toEqual([
+      "collapsed 0",
+      "collapsed 1",
+      "collapsed 2",
+      "collapsed 3",
+      "collapsed 4",
+      "collapsed 5",
+      "expanded 6",
+    ]);
+    expect(document.activeElement).toBe(
+      document.querySelector('[data-message-id="long-1"] .message-header-toggle'),
+    );
+
+    // Rendering again, as when images load, keeps the revealed messages and the reader's toggles.
+    toggle("long-3");
+    reader.render(payload({ thread: conversation("long", 7) }));
+    expect(conversationItems()).toEqual([
+      "collapsed 0",
+      "collapsed 1",
+      "collapsed 2",
+      "expanded 3",
+      "collapsed 4",
+      "collapsed 5",
+      "expanded 6",
+    ]);
+  });
+
+  it("starts each conversation folded afresh", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("long", 7) }));
+    document.querySelector<HTMLButtonElement>("button.folded-messages")!.click();
+    reader.render(payload({ thread: conversation("other", 7) }));
+    expect(conversationItems()).toEqual(["collapsed 0", "folded 4", "collapsed 5", "expanded 6"]);
+  });
+
+  it("leaves a single collapsed message in the middle unfolded", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("four", 4) }));
+    expect(conversationItems()).toEqual([
+      "collapsed 0",
+      "collapsed 1",
+      "collapsed 2",
+      "expanded 3",
+    ]);
+  });
+});
+
 describe("reader scrolling", () => {
   it("scrolls to the top only when another conversation opens", async () => {
     const reader = await loadReader();
@@ -214,6 +318,26 @@ describe("reader keyboard", () => {
     ]) {
       expect(key(kept)).toBeUndefined();
     }
+  });
+
+  it("keeps Enter on a message header and forwards it elsewhere", async () => {
+    const reader = await loadReader();
+    reader.render(payload());
+    const { forwardedKey } = await import("../src/reader/main");
+    const enter = (target: Element) => {
+      let forwarded: unknown;
+      target.addEventListener(
+        "keydown",
+        (event) => (forwarded = forwardedKey(event as KeyboardEvent)),
+        {
+          once: true,
+        },
+      );
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      return forwarded;
+    };
+    expect(enter(document.querySelector(".message-header-toggle")!)).toBeUndefined();
+    expect(enter(document.querySelector(".message-header")!)).toMatchObject({ key: "Enter" });
   });
 
   it("posts a forwarded key and keeps the page from handling it", async () => {

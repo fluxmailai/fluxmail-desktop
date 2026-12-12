@@ -1,0 +1,24 @@
+# Opens a conversation whose older messages were read, which open collapsed, expands one, then a
+# long conversation, whose middle folds behind a count row, and shows the folded messages.
+wait 3000
+search Northwind
+wait 2500
+open 0
+wait 3500
+dump-reader
+reader-eval document.querySelectorAll('.message-header-toggle')[0].click()
+wait 1500
+dump-reader
+search Globex contract
+wait 2500
+open 0
+wait 3500
+dump-reader
+reader-eval document.querySelector('.folded-messages').click()
+wait 1500
+dump-reader
+reader-eval document.querySelectorAll('.message-header-toggle')[1].click()
+wait 1500
+dump-reader
+wait 1500
+quit

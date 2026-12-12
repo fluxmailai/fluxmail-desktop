@@ -508,6 +508,16 @@ impl MailWindow {
                             this.write_attachment(request, &path, cx);
                         }
                     }
+                    Step::DumpReader => {
+                        if let Some(reader) = &mut this.reader {
+                            reader.run("window.fluxmailReader.describe();".to_string());
+                        }
+                    }
+                    Step::ReaderEval(script) => {
+                        if let Some(reader) = &mut this.reader {
+                            reader.run(script);
+                        }
+                    }
                     Step::KillReader => {
                         if let Some(reader) = &this.reader {
                             reader.kill_content_process();
@@ -655,6 +665,7 @@ impl MailWindow {
             }
             ReaderMessage::Ready => log::info!("the reader showed a conversation"),
             ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
+            ReaderMessage::Log { text } => log::info!("reader: {text}"),
             ReaderMessage::Key(_) => {}
             ReaderMessage::Save {
                 message_id,
