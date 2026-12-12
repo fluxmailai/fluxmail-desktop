@@ -1,0 +1,233 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  feedRelease,
+  INSTALL_SCRIPT,
+  isNewerVersion,
+  NativeUpdateClient,
+  type Runner,
+} from "../src/sidecar/native-updater";
+import { updateFeedUrl } from "../src/main/updater";
+
+const FEED_URL = updateFeedUrl("arm64", "native");
+const ZIP_URL =
+  "https://github.com/fluxmailai/fluxmail-desktop/releases/download/v1.3.0/Fluxmail-Native-darwin-arm64-1.3.0.zip";
+const REQUIREMENT =
+  'identifier "ai.fluxmail.native" and anchor apple generic and certificate leaf[subject.OU] = TEAM1234';
+
+function feed(version = "1.3.0") {
+  return {
+    currentRelease: version,
+    releases: [{ version, updateTo: { version, name: version, url: ZIP_URL } }],
+  };
+}
+
+function response(body: unknown, status = 200): Response {
+  return new Response(typeof body === "string" ? body : JSON.stringify(body), { status });
+}
+
+describe("native updates", () => {
+  let root: string;
+  let appPath: string;
+  let workDir: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "fluxmail-native-update-"));
+    appPath = path.join(root, "Applications", "Fluxmail Native.app");
+    mkdirSync(appPath, { recursive: true });
+    workDir = path.join(root, "update");
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  /** Fetches the feed, then the ZIP. `ditto` unpacks a bundle, and `codesign` reports and checks. */
+  function client(options: {
+    feedBody?: unknown;
+    feedStatus?: number;
+    requirement?: string;
+    verifyFails?: boolean;
+    version?: string;
+  }) {
+    const fetch = vi.fn(async (url: string | URL | Request) =>
+      String(url) === FEED_URL
+        ? response(options.feedBody ?? feed(), options.feedStatus)
+        : response("zip bytes"),
+    );
+    const run = vi.fn<Runner>(async (command, args) => {
+      if (command.endsWith("ditto")) {
+        mkdirSync(path.join(args[3]!, "Fluxmail Native.app"), { recursive: true });
+        return { stdout: "" };
+      }
+      if (args[0] === "--display") {
+        return { stdout: `# designated => ${options.requirement ?? REQUIREMENT}\n` };
+      }
+      if (options.verifyFails && args[1]?.startsWith("-R=")) {
+        throw new Error("failed to satisfy specified code requirement(s)");
+      }
+      return { stdout: "" };
+    });
+    const startInstaller = vi.fn();
+    const updates = new NativeUpdateClient({
+      appPath,
+      version: options.version ?? "1.2.0",
+      workDir,
+      shellPid: 4242,
+      fetch: fetch as typeof globalThis.fetch,
+      run,
+      startInstaller,
+    });
+    updates.setFeedURL({ url: FEED_URL });
+    const events: string[] = [];
+    const errors: string[] = [];
+    let downloadedName: unknown;
+    updates.on("update-available", () => events.push("available"));
+    updates.on("update-not-available", () => events.push("not-available"));
+    updates.on("update-downloaded", (_event, _notes, name) => {
+      events.push("downloaded");
+      downloadedName = name;
+    });
+    updates.on("error", (error: Error) => errors.push(error.message));
+    const settled = () =>
+      vi.waitFor(() => {
+        if (!events.some((event) => event !== "available") && !errors.length) {
+          throw new Error("still checking");
+        }
+      });
+    return {
+      updates,
+      fetch,
+      run,
+      startInstaller,
+      events,
+      errors,
+      settled,
+      name: () => downloadedName,
+    };
+  }
+
+  it("reads the native feed, not the Electron app's", () => {
+    expect(FEED_URL).toBe(
+      "https://github.com/fluxmailai/fluxmail-desktop/releases/latest/download/RELEASES-native-darwin-arm64.json",
+    );
+  });
+
+  it("compares release versions by number", () => {
+    expect(isNewerVersion("1.10.0", "1.9.9")).toBe(true);
+    expect(isNewerVersion("1.2.0", "1.2.0")).toBe(false);
+    expect(isNewerVersion("1.2.0", "1.3.0")).toBe(false);
+    expect(isNewerVersion("2.0", "1.99.99")).toBe(true);
+    expect(isNewerVersion("1.2.1-beta.1", "1.2.0")).toBe(true);
+  });
+
+  it("refuses a feed without an HTTPS download", () => {
+    expect(() => feedRelease({ currentRelease: "1.3.0", releases: [] })).toThrow();
+    expect(() =>
+      feedRelease({
+        currentRelease: "1.3.0",
+        releases: [{ version: "1.3.0", updateTo: { url: "http://example.com/a.zip" } }],
+      }),
+    ).toThrow();
+    expect(feedRelease(feed())).toEqual({ version: "1.3.0", name: "1.3.0", url: ZIP_URL });
+  });
+
+  it("reports no update when the feed's release isn't newer", async () => {
+    const check = client({ version: "1.3.0" });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.events).toEqual(["not-available"]);
+    expect(check.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports no update before any release has the feed", async () => {
+    const check = client({ feedBody: "Not Found", feedStatus: 404 });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.events).toEqual(["not-available"]);
+  });
+
+  it("downloads a newer release, checks its signature, and installs it after the shell quits", async () => {
+    const check = client({});
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.errors).toEqual([]);
+    expect(check.events).toEqual(["available", "downloaded"]);
+    expect(check.name()).toBe("1.3.0");
+    expect(check.fetch).toHaveBeenCalledWith(ZIP_URL, { redirect: "follow" });
+    const verify = check.run.mock.calls.filter(([, args]) => args[0] === "--verify");
+    expect(verify.map(([, args]) => args.slice(1, -1))).toEqual([
+      ["--deep", "--strict"],
+      [`-R=${REQUIREMENT}`],
+    ]);
+
+    check.updates.quitAndInstall();
+    const [script, args] = check.startInstaller.mock.calls[0]!;
+    expect(script).toBe(INSTALL_SCRIPT);
+    expect(args[0]).toBe("4242");
+    expect(args[1]).toBe(appPath);
+    expect(args[2]).toMatch(/Fluxmail Native\.app$/);
+    expect(existsSync(args[2])).toBe(true);
+  });
+
+  it("refuses an update for an ad hoc signed app", async () => {
+    const check = client({ requirement: 'cdhash H"430e12123872160c1b4f38bb5260fbdd23de5e0e"' });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.events).toEqual(["available"]);
+    expect(check.errors).toEqual([
+      "This build isn't signed in a way that lets it install updates.",
+    ]);
+    expect(() => check.updates.quitAndInstall()).toThrow();
+  });
+
+  it("refuses an update signed by someone else", async () => {
+    const check = client({ verifyFails: true });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.errors).toEqual(["failed to satisfy specified code requirement(s)"]);
+    expect(() => check.updates.quitAndInstall()).toThrow();
+  });
+
+  it("swaps the bundles once the shell has quit, then opens the new one", async () => {
+    const current = appPath;
+    writeFileSync(path.join(current, "version"), "old");
+    const update = path.join(workDir, "1.3.0-x", "unpacked", "Fluxmail Native.app");
+    mkdirSync(update, { recursive: true });
+    writeFileSync(path.join(update, "version"), "new");
+    // `open` is looked up on PATH, so the test records it instead of launching anything.
+    const bin = path.join(root, "bin");
+    mkdirSync(bin);
+    const opened = path.join(root, "opened");
+    writeFileSync(path.join(bin, "open"), `#!/bin/sh\nprintf '%s' "$1" > "${opened}"\n`);
+    chmodSync(path.join(bin, "open"), 0o755);
+    // The shell stand-in runs in the background of a shell that exits, so launchd reaps it
+    // when it ends, as it reaps the real shell. A child of this test would linger as a zombie.
+    const shellPid = spawnSync("/bin/sh", ["-c", "sleep 0.5 >/dev/null 2>&1 & echo $!"], {
+      encoding: "utf8",
+    }).stdout.trim();
+
+    const result = spawnSync(
+      "/bin/sh",
+      ["-c", INSTALL_SCRIPT, "fluxmail-update", shellPid, current, update],
+      { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" },
+    );
+
+    expect(result.status).toBe(0);
+    expect(readFileSync(path.join(current, "version"), "utf8")).toBe("new");
+    expect(existsSync(update)).toBe(false);
+    expect(existsSync(path.join(path.dirname(update), "previous.app"))).toBe(false);
+    expect(readFileSync(opened, "utf8")).toBe(current);
+  });
+});

@@ -36,7 +36,7 @@ The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, 
 - Accounts, as in the Electron app. With no account, the window shows only the first-run screen, with Connect Gmail, Connect Outlook and Connect with IMAP. Settings lists each account with Reconnect and Remove, which asks first, and offers Add Gmail, Add Outlook and Add IMAP account. Gmail signs in through the browser at once. Outlook asks for a Microsoft Entra app the first time, then signs in through the browser. IMAP takes the address, password and servers, suggests the servers from the address, sets security from the port, and lists any folder warnings before it closes. Reconnecting fills the form from the saved settings and keeps a password left blank. Removing the open conversation's account closes it. The mail shortcuts are off on the first-run screen and in the setup dialog, and Escape closes the dialog (`native/demos/accounts.txt`).
 - Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r`, `cmd-,` and `cmd-q`. The single-key shortcuts are off while a text field has focus, and Escape leaves the search field. The mail window's shortcuts are off while Settings is open, and Escape closes it. They also work after you click into a message: the reading pane passes them to the window, but keeps arrow keys, Space and Page Up/Down for scrolling, and `cmd-a` and `cmd-c` for selecting and copying text.
 
-Installing updates, signing and notarizing are not ported yet. The bare development binary also needs `node` on your `PATH` or in Homebrew's `bin` folder. The app bundle carries its own. If the shell can't start, for example because it can't find `node` or another copy has the profile open, it says why in an alert when opened from Finder and on stderr when started from a terminal.
+The bare development binary also needs `node` on your `PATH` or in Homebrew's `bin` folder. The app bundle carries its own. If the shell can't start, for example because it can't find `node` or another copy has the profile open, it says why in an alert when opened from Finder and on stderr when started from a terminal.
 
 ## Run it
 
@@ -66,15 +66,22 @@ This generates the third-party notices, builds the sidecar, the reader and the c
 
 `native/scripts/bundle.sh` makes both bundles. A bundle holds everything the shell needs, so it runs without the repository or a Node install:
 
-- `Contents/MacOS/node`, the Node binary the sidecar runs on. The script takes it as its second argument, or from `FLUXMAIL_NODE` or `PATH`. It refuses a Node without the shell's architecture or one that links libraries outside macOS, such as Homebrew's. An official build from nodejs.org passes and keeps its own signature.
+- `Contents/MacOS/node`, the Node binary the sidecar runs on. The script takes it as its second argument, or from `FLUXMAIL_NODE` or `PATH`. It refuses a Node without the shell's architecture or one that links libraries outside macOS, such as Homebrew's. An official build from nodejs.org passes. `make.sh` signs it again with the bundle.
 - `Contents/Resources/sidecar`, the sidecar build, with the native modules the packaged Electron app ships: `better-sqlite3`'s prebuilt Node-API binary and `@node-rs/argon2` for the bundle's architecture. The script builds one architecture at a time.
 - The license files the Electron app's resources hold, which Settings opens, and Node's license as `NODE_LICENSE`.
+- The license notices: the bundle's `THIRD_PARTY_NOTICES.md`, which Settings opens, lists the npm packages and then the shell's Rust crates. `scripts/native-notices.mjs` collects the crates from `cargo metadata` with their license files, and stops on a license it doesn't know. A crate with no license file is listed under the MIT license it offers, with its authors as the copyright holders.
 
-Before a release, the bundle still needs:
+To sign it and make the files a release carries:
 
-- Notices for the shell's Rust crates. Their licenses are MIT, Apache-2.0, BSD, Zlib, Unicode, Unlicense, CC0, BSL-1.0 and MPL-2.0 alternatives, with no GPL, but nothing collects their license texts yet. `DISTRIBUTION_NOTICES.md` still describes the Electron and Chromium notices.
-- Signing and notarizing. The bundle is unsigned, and `node` needs the JIT entitlements in `build/entitlements.mac.plist` when it is signed again.
-- An updater. The sidecar runs the Electron app's update logic, but Electron's `autoUpdater` isn't there to download and install a release.
+```bash
+bash native/scripts/make.sh
+```
+
+It signs the bundle as `createMacPackagingConfig` in `forge.config.ts` signs the Electron app, from the same variables. Without `APPLE_SIGNING_IDENTITY` the signature is ad hoc. With it alone, the bundle is signed with that identity and no hardened runtime. With the three `APPLE_API_*` variables as well, it gets the hardened runtime, a timestamp and `build/entitlements.mac.plist` for Node's JIT, then notarization and a stapled ticket. It writes `native/out/make/Fluxmail-Native-darwin-<arch>-<version>.zip` and a DMG with the same name.
+
+The release workflow makes both for each architecture on every `v*` tag. It adds them to the GitHub release, with `RELEASES-native-darwin-<arch>.json` update feeds beside the Electron app's, only when the repository variable `PUBLISH_NATIVE` is `true`.
+
+A bundle in `/Applications` or `~/Applications` updates itself. The sidecar runs the Electron app's updater with `src/sidecar/native-updater.ts` in place of Squirrel.Mac. It reads the native feed, downloads the ZIP and checks the new bundle as Squirrel.Mac does: `codesign --verify --deep --strict`, and the running app's designated requirement, so only a build signed by the same identity installs. An ad hoc signature names its own code hash, so an ad hoc build never updates. Restart to update saves the drafts, quits, and a detached script swaps the bundles and opens the new one. Elsewhere, Settings asks you to move the app to Applications, as the Electron app does.
 
 On Apple silicon the release bundle is about 170 MB, against about 270 MB for the packaged Electron app. Node is 141 MB of it.
 
