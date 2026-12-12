@@ -474,7 +474,7 @@ impl MailWindow {
                     cx.background_executor().timer(duration).await;
                     continue;
                 }
-                if let Step::Click(x, y) = step {
+                if let Step::Click(x, y) | Step::Point(x, y) = step {
                     draw_now(cx);
                     let Ok(Some((window, height))) = this.update_in(cx, |this, window, _| {
                         let ns_window = this.reader.as_ref()?.ns_window()?;
@@ -483,7 +483,13 @@ impl MailWindow {
                         return;
                     };
                     // SAFETY: `window` is the live window this view is in, on the main thread.
-                    unsafe { crate::native_events::click(&window, x, y, height) };
+                    unsafe {
+                        if matches!(step, Step::Click(..)) {
+                            crate::native_events::click(&window, x, y, height);
+                        } else {
+                            crate::native_events::point(&window, x, y, height);
+                        }
+                    }
                     draw_now(cx);
                     continue;
                 }
@@ -526,7 +532,11 @@ impl MailWindow {
                     continue;
                 }
                 let ran = this.update_in(cx, |this, window, cx| match step {
-                    Step::Wait(_) | Step::Keys(_) | Step::Press(_) | Step::Click(..) => {}
+                    Step::Wait(_)
+                    | Step::Keys(_)
+                    | Step::Press(_)
+                    | Step::Click(..)
+                    | Step::Point(..) => {}
                     Step::OpenSettings => this.open_settings(&OpenSettings, window, cx),
                     Step::Setting(control, value) => this.change_setting(control, value, cx),
                     Step::License(key) => this.demo_license(&key, window, cx),
@@ -1963,8 +1973,10 @@ impl MailWindow {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .border_b_1()
-                    .border_color(theme.hairline_soft)
+                    // An empty pane has no toolbar to set apart.
+                    .when(open.is_some() || self.draft.is_some(), |bar| {
+                        bar.border_b_1().border_color(theme.hairline_soft)
+                    })
                     .window_control_area(WindowControlArea::Drag)
                     // The Electron app's reading pane toolbar, which always acts on the open
                     // conversation, even while others are checked.

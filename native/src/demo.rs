@@ -46,6 +46,9 @@ pub enum Step {
     SaveTo(usize, std::path::PathBuf),
     Press(String),
     Click(f64, f64),
+    /// Moves the pointer to a point in the window without clicking, showing hover styles and
+    /// tooltips there.
+    Point(f64, f64),
     OpenSettings,
     Setting(Control, serde_json::Value),
     License(String),
@@ -235,6 +238,12 @@ fn parse(line: &str) -> Result<Step> {
                 .split_once(' ')
                 .context("click takes an x and a y")?;
             Step::Click(x.parse()?, y.trim().parse()?)
+        }
+        "point" => {
+            let (x, y) = argument
+                .split_once(' ')
+                .context("point takes an x and a y")?;
+            Step::Point(x.parse()?, y.trim().parse()?)
         }
         "settings" => Step::OpenSettings,
         "setting" => {

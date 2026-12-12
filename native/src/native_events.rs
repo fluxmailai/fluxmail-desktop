@@ -11,6 +11,7 @@ use crate::web_view::ns_string;
 
 const LEFT_MOUSE_DOWN: usize = 1;
 const LEFT_MOUSE_UP: usize = 2;
+const MOUSE_MOVED: usize = 5;
 const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 
@@ -77,6 +78,38 @@ pub unsafe fn press(window: &AnyObject, character: char) -> bool {
         }
     }
     true
+}
+
+/// Moves the pointer, as far as the window knows, to a point in its content, in points from its
+/// top left corner. The event goes to the view under the point, as AppKit's tracking would send
+/// it, so hover styles and tooltips appear there.
+///
+/// # Safety
+/// `window` must be a live `NSWindow`, used on the main thread.
+pub unsafe fn point(window: &AnyObject, x: f64, y: f64, content_height: f64) {
+    let location = CGPoint {
+        x,
+        y: content_height - y,
+    };
+    unsafe {
+        let content: Retained<AnyObject> = msg_send![window, contentView];
+        let view: Option<Retained<AnyObject>> = msg_send![&*content, hitTest: location];
+        let event: Option<Retained<AnyObject>> = msg_send![
+            class!(NSEvent),
+            mouseEventWithType: MOUSE_MOVED,
+            location: location,
+            modifierFlags: 0usize,
+            timestamp: 0f64,
+            windowNumber: window_number(window),
+            context: std::ptr::null::<AnyObject>(),
+            eventNumber: 0isize,
+            clickCount: 0isize,
+            pressure: 0f32
+        ];
+        if let (Some(view), Some(event)) = (view, event) {
+            let _: () = msg_send![&*view, mouseMoved: &*event];
+        }
+    }
 }
 
 /// Clicks at a point in the window's content, in points from its top left corner.
