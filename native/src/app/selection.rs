@@ -75,8 +75,12 @@ impl MailWindow {
     }
 
     pub(super) fn act_on_checked(&mut self, action: Value, cx: &mut Context<Self>) {
-        let rows = self.checked_rows();
-        self.act_on(rows, action, cx);
+        let threads = self
+            .checked_rows()
+            .into_iter()
+            .map(|index| self.threads[index].clone())
+            .collect();
+        self.act_on(threads, action, cx);
     }
 
     /// The header checkbox, then either the mailbox title and Refresh or, while rows are checked,

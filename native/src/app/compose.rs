@@ -1209,27 +1209,35 @@ impl Composer {
         let request = self
             .bridge
             .request::<Vec<Value>>("fluxmail:native:attachment:add", json!(paths));
+        let bridge = self.bridge.clone();
         cx.spawn(async move |this, cx| {
-            let added = request.await;
-            this.update(cx, |this, cx| match added {
-                Err(error) => cx.emit(ComposerEvent::Error(error.to_string())),
+            let added = match request.await {
+                Ok(added) => added,
+                Err(error) => {
+                    this.update(cx, |_, cx| cx.emit(ComposerEvent::Error(error.to_string())))
+                        .ok();
+                    return;
+                }
+            };
+            let kept = this.update(cx, |this, cx| {
                 // Counted once the files are added, since more may have come in meanwhile.
-                Ok(added) if this.attachments.len() + added.len() > MAX_ATTACHMENTS => {
+                if this.attachments.len() + added.len() > MAX_ATTACHMENTS {
                     release_attachments(&this.bridge, &added);
-                    cx.emit(ComposerEvent::Error(
+                    return cx.emit(ComposerEvent::Error(
                         "You can attach up to 20 files to a message.".to_string(),
                     ));
                 }
-                Ok(added) => {
-                    log::debug!("attached {} files", added.len());
-                    this.attachments.extend(added);
-                    if let Some(reply) = &mut this.reply {
-                        reply.attachments_changed = true;
-                    }
-                    this.changed(cx);
+                log::debug!("attached {} files", added.len());
+                this.attachments.extend(added.iter().cloned());
+                if let Some(reply) = &mut this.reply {
+                    reply.attachments_changed = true;
                 }
-            })
-            .ok();
+                this.changed(cx);
+            });
+            // The composer closed while the sidecar read the files.
+            if kept.is_err() {
+                release_attachments(&bridge, &added);
+            }
         })
         .detach();
     }

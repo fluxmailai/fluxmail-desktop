@@ -110,6 +110,10 @@ pub struct MailWindow {
     loading_list: bool,
     list_generation: u64,
     selected: Option<String>,
+    /// The open conversation's row as it was when it opened, so actions still reach it once a
+    /// background reload takes the row out of the list, as the Electron app keeps
+    /// `selectedThread`.
+    open_summary: Option<ThreadSummary>,
     /// Counts the lists shown, so an action that finishes after another mailbox or search opens
     /// leaves that list alone.
     list_context: u64,
@@ -251,6 +255,7 @@ impl MailWindow {
             loading_list: false,
             list_generation: 0,
             selected: None,
+            open_summary: None,
             list_context: 0,
             checked: HashSet::new(),
             menu: None,
@@ -1038,6 +1043,7 @@ impl MailWindow {
         self.reply_context = None;
         self.finished_draft = None;
         self.selected = None;
+        self.open_summary = None;
         self.open_thread = None;
         self.thread_generation += 1;
         cx.notify();
@@ -1081,6 +1087,7 @@ impl MailWindow {
                 )
             });
         self.selected = Some(thread.id.clone());
+        self.open_summary = Some(summary.clone());
         self.list_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
         self.thread_generation += 1;
@@ -1190,21 +1197,17 @@ impl MailWindow {
 
     /// `s`: stars or unstars the open conversation, never the checked ones.
     fn toggle_star(&mut self, _: &ToggleStar, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.open_row() else {
+        let Some(thread) = self.open_target() else {
             return;
         };
-        let action = if self.threads[index].starred {
-            "unstar"
-        } else {
-            "star"
-        };
-        self.act_on(vec![index], json!({ "type": action }), cx);
+        let action = if thread.starred { "unstar" } else { "star" };
+        self.act_on(vec![thread], json!({ "type": action }), cx);
     }
 
     /// `u`: marks the conversations read if any of them is unread, and unread otherwise.
     fn toggle_read(&mut self, _: &ToggleRead, _: &mut Window, cx: &mut Context<Self>) {
         let rows = self.key_targets();
-        let action = if rows.iter().any(|&index| self.threads[index].unread) {
+        let action = if rows.iter().any(|thread| thread.unread) {
             "markRead"
         } else {
             "markUnread"

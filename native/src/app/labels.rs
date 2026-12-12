@@ -119,11 +119,11 @@ impl MailWindow {
     pub(super) fn render_label_chips(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let theme = self.theme;
         let available = self.available_labels();
-        let labels: Vec<String> = self.threads[self.open_row()?]
+        let labels: Vec<String> = self
+            .open_target()?
             .labels
-            .iter()
+            .into_iter()
             .filter(|label| available.contains(label))
-            .cloned()
             .collect();
         if labels.is_empty() {
             return None;

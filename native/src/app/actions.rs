@@ -10,7 +10,7 @@ use gpui::Context;
 use serde_json::{Value, json};
 
 use super::MailWindow;
-use crate::model::{ModifyResult, ThreadTarget};
+use crate::model::{ModifyResult, ThreadSummary, ThreadTarget};
 
 /// What Archive does in a mailbox, as Electron's `mailboxMoveAction` says: Trash restores, Spam
 /// moves to the archive, and everywhere else archives.
@@ -118,54 +118,63 @@ impl MailWindow {
         (self.open_thread_id() == Some(self.threads[index].id.as_str())).then_some(index)
     }
 
+    /// The open conversation, once it has loaded: its row, or the row as it was when it opened
+    /// if a background reload has since taken it out of the list.
+    pub(super) fn open_target(&self) -> Option<ThreadSummary> {
+        if let Some(index) = self.open_row() {
+            return Some(self.threads[index].clone());
+        }
+        let summary = self.open_summary.as_ref()?;
+        (self.selected.as_ref() == Some(&summary.id)
+            && self.open_thread_id() == Some(summary.id.as_str()))
+        .then(|| summary.clone())
+    }
+
     /// The checked rows, or the open conversation when none are checked, as the Electron app's
     /// keyboard shortcuts pick them.
-    pub(super) fn key_targets(&self) -> Vec<usize> {
+    pub(super) fn key_targets(&self) -> Vec<ThreadSummary> {
         let checked = self.checked_rows();
         if checked.is_empty() {
-            self.open_row().into_iter().collect()
+            self.open_target().into_iter().collect()
         } else {
             checked
+                .into_iter()
+                .map(|index| self.threads[index].clone())
+                .collect()
         }
     }
 
     pub(super) fn act_on_open(&mut self, action: Value, cx: &mut Context<Self>) {
-        let rows = self.open_row().into_iter().collect();
-        self.act_on(rows, action, cx);
+        let threads = self.open_target().into_iter().collect();
+        self.act_on(threads, action, cx);
     }
 
-    /// Acts on `rows` as the Electron renderer's `modify` does. Some actions take the rows out of
-    /// the list at once, and archiving the open conversation opens the next one if Settings ask
-    /// for it. Once the mail service answers, the toast offers Undo, the rows are unchecked, the
-    /// open conversation closes if the action moved it away, and the list reloads. If it fails,
-    /// the removed rows come back.
-    pub(super) fn act_on(&mut self, rows: Vec<usize>, action: Value, cx: &mut Context<Self>) {
-        if rows.is_empty() {
+    /// Acts on `threads` as the Electron renderer's `modify` does. Some actions take the rows out
+    /// of the list at once, and archiving the open conversation opens the next one if Settings
+    /// ask for it. Once the mail service answers, the toast offers Undo, the rows are unchecked,
+    /// the open conversation closes if the action moved it away, and the list reloads. If it
+    /// fails, the removed rows come back.
+    pub(super) fn act_on(
+        &mut self,
+        threads: Vec<ThreadSummary>,
+        action: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if threads.is_empty() {
             return;
         }
         let kind = action["type"].as_str().unwrap_or_default().to_string();
         let view = self.view();
         let context = self.list_context;
-        let ids: HashSet<String> = rows
-            .iter()
-            .map(|&index| self.threads[index].id.clone())
-            .collect();
-        let count = rows.len();
+        let ids: HashSet<String> = threads.iter().map(|thread| thread.id.clone()).collect();
+        let count = threads.len();
         let open = self.selected.clone().filter(|id| ids.contains(id));
         // An action that closes the open conversation waits for its draft to save, or for the
-        // user to drop an unsent reply, as the Electron app's `modify` does. The rows are found
-        // again afterwards, since the list may have changed.
+        // user to drop an unsent reply, as the Electron app's `modify` does.
         if open.is_some() && closes_open_thread(view, &kind) {
-            let (ids, action) = (ids.clone(), action.clone());
+            let (threads, action) = (threads.clone(), action.clone());
             let act = move |this: &mut Self, cx: &mut Context<Self>| {
-                let rows = this
-                    .threads
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, thread)| ids.contains(&thread.id))
-                    .map(|(index, _)| index)
-                    .collect();
-                this.act_on(rows, action, cx);
+                this.act_on(threads, action, cx);
             };
             if self.wait_to_leave(act, cx) {
                 return;
@@ -182,17 +191,18 @@ impl MailWindow {
                 .iter()
                 .map(|thread| thread.id.as_str())
                 .collect();
-            next_after(&all, rows[0])
+            all.iter()
+                .position(|id| *id == threads[0].id)
+                .and_then(|index| next_after(&all, index))
         } else {
             None
         };
         let request = if view == "scheduled" && kind == "discardDraft" {
             // As in the Electron app, canceling a scheduled message deletes only its draft, not
             // other drafts in the same conversation.
-            let deletes: Option<Vec<_>> = rows
+            let deletes: Option<Vec<_>> = threads
                 .iter()
-                .map(|&index| {
-                    let thread = &self.threads[index];
+                .map(|thread| {
                     let draft_id = thread.draft_id.as_ref()?;
                     Some(self.bridge.request::<Value>(
                         "fluxmail:draft:delete",
@@ -207,11 +217,11 @@ impl MailWindow {
             }
             .boxed_local()
         } else {
-            let targets: Vec<ThreadTarget> = rows
+            let targets: Vec<ThreadTarget> = threads
                 .iter()
-                .map(|&index| ThreadTarget {
-                    account_id: self.threads[index].account_id.clone(),
-                    thread_id: self.threads[index].id.clone(),
+                .map(|thread| ThreadTarget {
+                    account_id: thread.account_id.clone(),
+                    thread_id: thread.id.clone(),
                 })
                 .collect();
             let undoable = !matches!(kind.as_str(), "delete" | "discardDraft");
