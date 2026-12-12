@@ -155,6 +155,20 @@ pub struct ThreadTarget {
     pub thread_id: String,
 }
 
+impl ThreadTarget {
+    pub fn of(thread: &ThreadSummary) -> Self {
+        Self {
+            account_id: thread.account_id.clone(),
+            thread_id: thread.id.clone(),
+        }
+    }
+
+    /// Whether `thread` is this conversation, in any of its rows.
+    pub fn names(&self, thread: &ThreadSummary) -> bool {
+        self.thread_id == thread.id && self.account_id == thread.account_id
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mailbox {
     Inbox,
@@ -241,5 +255,12 @@ mod tests {
         assert_eq!(row("a", Some("s1"), false).key(), "a:s1");
         assert_eq!(row("a", Some("s2"), false).key(), "a:s2");
         assert_eq!(row("a", Some("s1"), true).key(), "a:t1");
+    }
+
+    #[test]
+    fn names_a_conversation_by_account_and_thread() {
+        let target = ThreadTarget::of(&row("a", None, false));
+        assert!(target.names(&row("a", Some("s1"), false)));
+        assert!(!target.names(&row("b", None, false)));
     }
 }

@@ -115,7 +115,7 @@ impl MailWindow {
     /// on a conversation other than the one on screen.
     pub(super) fn open_row(&self) -> Option<usize> {
         let index = self.selected_index()?;
-        (self.open_thread_id() == Some(self.threads[index].id.as_str())).then_some(index)
+        self.shows(&self.threads[index]).then_some(index)
     }
 
     /// The open conversation, once it has loaded: its row, or the row as it was when it opened
@@ -125,9 +125,8 @@ impl MailWindow {
             return Some(self.threads[index].clone());
         }
         let summary = self.open_summary.as_ref()?;
-        (self.selected.as_ref() == Some(&summary.key())
-            && self.open_thread_id() == Some(summary.id.as_str()))
-        .then(|| summary.clone())
+        (self.selected.as_ref() == Some(&summary.key()) && self.shows(summary))
+            .then(|| summary.clone())
     }
 
     /// The checked rows, or the open conversation when none are checked, as the Electron app's
@@ -214,13 +213,7 @@ impl MailWindow {
             }
             .boxed_local()
         } else {
-            let targets: Vec<ThreadTarget> = threads
-                .iter()
-                .map(|thread| ThreadTarget {
-                    account_id: thread.account_id.clone(),
-                    thread_id: thread.id.clone(),
-                })
-                .collect();
+            let targets: Vec<ThreadTarget> = threads.iter().map(ThreadTarget::of).collect();
             let undoable = !matches!(kind.as_str(), "delete" | "discardDraft");
             let request = self.bridge.request::<ModifyResult>(
                 "fluxmail:mail:modify",

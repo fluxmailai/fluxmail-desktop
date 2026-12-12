@@ -1,0 +1,18 @@
+# Opening a conversation with a scheduled reply from the Inbox cancels the schedule. The row
+# keeps its highlight after the list reloads without the schedule, so `j` opens the row below.
+wait 3000
+open 0
+wait 2000
+reply
+wait 1500
+compose-body Replying later.
+wait 400
+schedule-send
+wait 3000
+open 2
+wait 2000
+open 0
+wait 4000
+next
+wait 2000
+quit

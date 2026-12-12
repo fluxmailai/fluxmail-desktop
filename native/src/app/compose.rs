@@ -2070,6 +2070,7 @@ impl super::MailWindow {
             ComposerEvent::Error(message) => {
                 // A failed save keeps the composer open, and the window with it.
                 self.after_composer = None;
+                crate::termination::stay(cx);
                 self.show_toast(message.clone(), None, cx);
                 return;
             }

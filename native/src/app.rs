@@ -166,8 +166,9 @@ pub struct MailWindow {
     demo_answers: VecDeque<usize>,
     /// What replies to the open conversation answer, once the sidecar has said.
     reply_context: Option<reply::ReplyContext>,
-    /// A reply the row menu asked for, which opens once its conversation has loaded.
-    pending_reply: Option<(String, ReplyKind)>,
+    /// A reply the row menu asked for, which opens once its conversation, named by account and
+    /// thread ID, has loaded.
+    pending_reply: Option<(ThreadTarget, ReplyKind)>,
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
     /// delay.
     finished_draft: Option<String>,
@@ -609,14 +610,8 @@ impl MailWindow {
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
-                    Step::Quit => {
-                        crate::termination::allow();
-                        cx.quit()
-                    }
-                    // Outside the update, as AppKit asks when the Dock icon's Quit is chosen.
-                    Step::Terminate => cx
-                        .spawn(async |_, _| crate::termination::terminate())
-                        .detach(),
+                    Step::Quit => crate::termination::leave(cx),
+                    Step::Terminate => crate::termination::terminate(),
                     Step::RowMenu(row) => {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
@@ -783,7 +778,6 @@ impl MailWindow {
                 })
                 .detach();
             }
-            // The service checks that the link is a web or email address before opening it.
             ReaderMessage::Link { url } => {
                 if let Some(reader) = &mut self.reader {
                     reader.open_link(&url);
@@ -800,6 +794,7 @@ impl MailWindow {
                         .ok();
                 });
             }
+            // The service checks that the link is a web or email address before opening it.
             ReaderMessage::Open { url } => {
                 let request = self
                     .bridge
@@ -1224,7 +1219,7 @@ impl MailWindow {
     }
 
     fn select_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(summary) = self.threads.get(index).cloned() else {
+        let Some(mut summary) = self.threads.get(index).cloned() else {
             return;
         };
         let switching = self.selected.as_ref() != Some(&summary.key());
@@ -1240,36 +1235,37 @@ impl MailWindow {
             if self
                 .pending_reply
                 .as_ref()
-                .is_some_and(|(thread_id, _)| *thread_id != summary.id)
+                .is_some_and(|(target, _)| !target.names(&summary))
             {
                 self.pending_reply = None;
             }
-        }
-        let thread = &summary;
-        let target = ThreadTarget {
-            account_id: thread.account_id.clone(),
-            thread_id: thread.id.clone(),
-        };
-        let unread = thread.unread;
-        let key = thread.key();
-        log::debug!("opening row {index}");
-        if switching {
-            self.finished_draft = None;
         }
         // Opening a scheduled message cancels its schedule, so it opens as a draft to edit, as
         // in the Electron app. A message waiting out its undo delay opens as it is, and loading
         // the open conversation again never cancels anything.
         let cancel = summary
             .schedule_id
-            .as_ref()
-            .filter(|_| switching && !summary.pending_send)
+            .take_if(|_| switching && !summary.pending_send)
             .map(|schedule_id| {
                 self.bridge.request::<Value>(
                     "fluxmail:draft:cancel-scheduled",
                     json!({ "scheduleId": schedule_id }),
                 )
             });
-        self.selected = Some(thread.key());
+        // The row is no longer scheduled, so it keeps its key, and its highlight, when the list
+        // reloads without the schedule.
+        if cancel.is_some() {
+            log::debug!("opening row {index} cancels its schedule");
+            self.threads[index].schedule_id = None;
+        }
+        let target = ThreadTarget::of(&summary);
+        let unread = summary.unread;
+        let key = summary.key();
+        log::debug!("opening row {index}");
+        if switching {
+            self.finished_draft = None;
+        }
+        self.selected = Some(key.clone());
         self.open_summary = Some(summary.clone());
         if switching {
             self.schedule_prefetch(cx);
@@ -1295,11 +1291,10 @@ impl MailWindow {
             cx.background_executor().timer(LOADING_DELAY).await;
             this.update(cx, |this, cx| {
                 if generation == this.thread_generation
-                    && this.open_thread_id()
-                        != this
-                            .open_summary
-                            .as_ref()
-                            .map(|summary| summary.id.as_str())
+                    && !this
+                        .open_summary
+                        .as_ref()
+                        .is_some_and(|summary| this.shows(summary))
                 {
                     this.open_thread = None;
                     cx.notify();
@@ -1365,9 +1360,13 @@ impl MailWindow {
         (self.selected.as_ref() == Some(&summary.key())).then(|| summary.account_id.clone())
     }
 
-    /// The conversation the pane shows, if it has finished loading.
-    fn open_thread_id(&self) -> Option<&str> {
-        self.open_thread.as_ref()?.get("id")?.as_str()
+    /// Whether the pane has finished loading `summary`'s conversation. A thread ID can be in
+    /// more than one account, so the account has to match too.
+    fn shows(&self, summary: &ThreadSummary) -> bool {
+        self.open_thread.as_ref().is_some_and(|thread| {
+            thread["id"] == summary.id.as_str()
+                && thread["accountId"] == summary.account_id.as_str()
+        })
     }
 
     /// `e`: archives (or restores, in Trash) the checked conversations or the open one.

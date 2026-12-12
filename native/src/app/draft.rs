@@ -114,8 +114,7 @@ impl MailWindow {
         self.save_before_leaving(
             Box::new(|_, cx| {
                 log::debug!("quitting");
-                crate::termination::allow();
-                cx.quit()
+                crate::termination::leave(cx)
             }),
             cx,
         )
@@ -133,8 +132,7 @@ impl MailWindow {
             Box::new(|this, cx| {
                 log::debug!("the window closes");
                 this.leaving = true;
-                crate::termination::allow();
-                cx.quit();
+                crate::termination::leave(cx);
             }),
             cx,
         );
@@ -324,8 +322,9 @@ impl MailWindow {
         match event {
             ComposerEvent::Mailto(mailto) => return self.open_mailto(mailto.clone(), window, cx),
             ComposerEvent::Error(message) => {
-                // A failed save keeps the reading pane on the draft.
+                // A failed save keeps the reading pane on the draft, and the app open.
                 self.after_draft = None;
+                crate::termination::stay(cx);
                 self.show_toast(message.clone(), None, cx);
                 return;
             }

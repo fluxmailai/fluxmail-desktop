@@ -183,7 +183,6 @@ impl ReaderView {
         ));
     }
 
-    /// Highlights `query` in the conversation, or closes find when it is empty.
     /// Asks the page what a clicked link opens: the browser, or the composer for a mailto link.
     pub fn open_link(&mut self, url: &str) {
         let url = json!(url);
@@ -191,6 +190,7 @@ impl ReaderView {
             .run(format!("window.fluxmailReader.openLink({url});"));
     }
 
+    /// Highlights `query` in the conversation, or closes find when it is empty.
     pub fn find(&mut self, query: &str) {
         let query = serde_json::to_string(query).unwrap_or_default();
         self.web

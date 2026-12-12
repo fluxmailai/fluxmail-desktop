@@ -6,7 +6,7 @@ use gpui::{Context, Pixels, Point, Window};
 use serde_json::{Value, json};
 
 use super::{
-    MailWindow, ThreadSummary,
+    MailWindow, ThreadSummary, ThreadTarget,
     actions::{can_mark_spam, can_move, delete_action, delete_label, move_action, move_label},
     compose::ReplyKind,
     menu::MenuItem,
@@ -173,14 +173,13 @@ impl MailWindow {
         let Some(index) = self.threads.iter().position(|thread| thread.key() == key) else {
             return;
         };
-        let thread_id = self.threads[index].id.clone();
-        if self.reply_ready_for(&thread_id) {
+        if self.reply_ready_for(&self.threads[index]) {
             self.open_reply(kind, window, cx);
             return;
         }
         log::debug!("replying once the conversation opens");
         let open = self.selected.as_deref() == Some(key);
-        self.pending_reply = Some((thread_id, kind));
+        self.pending_reply = Some((ThreadTarget::of(&self.threads[index]), kind));
         if !open {
             self.select_index(index, cx);
         }

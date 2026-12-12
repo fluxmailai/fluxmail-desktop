@@ -2,6 +2,7 @@
 //! quick reply. The sidecar works out each one's subject and whether it names its recipients.
 //! A reply keeps no draft, so leaving one with anything written in it asks first.
 
+use crate::model::ThreadSummary;
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -61,15 +62,14 @@ fn reply_target(thread: &Value) -> Option<&Value> {
 }
 
 impl MailWindow {
-    /// Whether a reply can open under `thread_id` now: it is the open conversation and its reply
-    /// options have loaded.
-    pub(super) fn reply_ready_for(&self, thread_id: &str) -> bool {
-        self.reply_context
-            .as_ref()
-            .is_some_and(|context| context.thread_id == thread_id)
-            && self
-                .open_target()
-                .is_some_and(|thread| thread.id == thread_id)
+    /// Whether a reply can open under `row`'s conversation now: it is the open conversation and
+    /// its reply options have loaded.
+    pub(super) fn reply_ready_for(&self, row: &ThreadSummary) -> bool {
+        self.reply_context.as_ref().is_some_and(|context| {
+            context.thread_id == row.id && context.account_id == row.account_id
+        }) && self
+            .open_target()
+            .is_some_and(|thread| thread.key() == row.key())
     }
 
     /// Asks the sidecar how Reply, Reply all and Forward start for the loaded conversation.
@@ -106,7 +106,9 @@ impl MailWindow {
                         // A reply the row menu asked for opens once its conversation can take it.
                         let pending = this
                             .pending_reply
-                            .take_if(|(pending, _)| *pending == thread_id)
+                            .take_if(|(target, _)| {
+                                target.thread_id == thread_id && target.account_id == account_id
+                            })
                             .map(|(_, kind)| kind);
                         this.reply_context = Some(ReplyContext {
                             thread_id,
@@ -348,6 +350,8 @@ impl MailWindow {
         );
         cx.spawn_in(window, async move |this, cx| {
             if answer.await != Some(0) {
+                // Keeping the reply also keeps the app open if it was quitting.
+                cx.update(|_, cx| crate::termination::stay(cx)).ok();
                 return;
             }
             this.update_in(cx, |this, window, cx| {

@@ -335,7 +335,8 @@ fn main() -> Result<()> {
                 KeyBinding::new("cmd-q", Quit, None),
             ]);
             text_field::bind_keys(cx);
-            cx.on_action(|_: &Quit, cx| cx.quit());
+            // Without the window to save first, Quit goes through the same check as the Dock's.
+            cx.on_action(|_: &Quit, _| termination::terminate());
             cx.set_menus([Menu::new("Fluxmail").items([
                 MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
@@ -348,11 +349,7 @@ fn main() -> Result<()> {
                 async move { bridge.shutdown() }
             })
             .detach();
-            cx.on_window_closed(|cx, _| {
-                termination::allow();
-                cx.quit()
-            })
-            .detach();
+            cx.on_window_closed(|cx, _| termination::leave(cx)).detach();
 
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
             let window = cx.open_window(
@@ -383,8 +380,7 @@ fn main() -> Result<()> {
                                 window.update(&mut app, |this, _, cx| this.quit_after_saving(cx));
                             // Without the window there is nothing left to save.
                             if saving.is_err() {
-                                termination::allow();
-                                app.update(|cx| cx.quit());
+                                app.update(termination::leave);
                             }
                         })
                         .detach();

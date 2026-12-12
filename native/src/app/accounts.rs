@@ -220,6 +220,8 @@ impl MailWindow {
         self.draft = None;
         self.after_draft = None;
         self.reply = None;
+        // Anything waiting on the draft won't run, so a quit in progress ends.
+        crate::termination::stay(cx);
         self.close_thread(cx);
     }
 
