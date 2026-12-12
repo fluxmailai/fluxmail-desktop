@@ -106,6 +106,7 @@ impl MailWindow {
                     window.focus(&self.focus, cx);
                 }
             }
+            TextFieldEvent::SubmitBack => {}
         }
         if log::log_enabled!(log::Level::Debug) {
             let shown = self.visible_suggestions(window, cx);

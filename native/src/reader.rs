@@ -42,6 +42,11 @@ pub enum ReaderMessage {
     Log {
         text: String,
     },
+    /// How many matches find shows, and which of them is current.
+    Find {
+        total: usize,
+        active: usize,
+    },
     /// A key pressed while the reading pane has keyboard input, for the window's shortcuts.
     Key(ReaderKey),
     /// The user clicked an attachment to save it.
@@ -166,6 +171,20 @@ impl ReaderView {
         self.web.run(format!(
             "window.fluxmailReader.relayed({request_id}, {relay_urls});"
         ));
+    }
+
+    /// Highlights `query` in the conversation, or closes find when it is empty.
+    pub fn find(&mut self, query: &str) {
+        let query = serde_json::to_string(query).unwrap_or_default();
+        self.web
+            .run(format!("window.fluxmailReader.find({query});"));
+    }
+
+    /// Moves to the next match, or with a negative `direction` the previous one.
+    pub fn find_step(&mut self, direction: i32) {
+        let direction = direction.signum();
+        self.web
+            .run(format!("window.fluxmailReader.findStep({direction});"));
     }
 
     pub fn set_dark_mode(&mut self, dark_mode: bool) {

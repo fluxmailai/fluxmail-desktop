@@ -38,6 +38,7 @@ actions!(
         Copy,
         ShowCharacterPalette,
         Submit,
+        SubmitBack,
         Cancel,
         Up,
         Down,
@@ -69,6 +70,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-c", Copy, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
         KeyBinding::new("enter", Submit, context),
+        KeyBinding::new("shift-enter", SubmitBack, context),
         KeyBinding::new("escape", Cancel, context),
         KeyBinding::new("up", Up, context),
         KeyBinding::new("down", Down, context),
@@ -78,6 +80,8 @@ pub fn bind_keys(cx: &mut App) {
 
 pub enum TextFieldEvent {
     Submit(String),
+    /// Shift-Enter, which steps back where Enter steps forward, as in a find bar.
+    SubmitBack,
     Cancel,
     Changed,
     Up,
@@ -218,6 +222,12 @@ impl TextField {
     pub fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         if !self.disabled {
             cx.emit(TextFieldEvent::Submit(self.content.to_string()));
+        }
+    }
+
+    fn submit_back(&mut self, _: &SubmitBack, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.disabled {
+            cx.emit(TextFieldEvent::SubmitBack);
         }
     }
 
@@ -859,6 +869,7 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::submit_back))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))

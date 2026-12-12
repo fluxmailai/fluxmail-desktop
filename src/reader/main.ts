@@ -8,13 +8,21 @@
  *
  * As in the Electron reading pane, read messages open collapsed to their header, the newest and
  * unread ones open expanded, and a long conversation folds runs of collapsed messages behind a
- * count row. Clicking a header or the row changes only that part of the page.
+ * count row. Clicking a header or the row changes only that part of the page. Every message after
+ * the first hides its quoted history behind a button, unless it was forwarded.
+ *
+ * Find in the conversation highlights matches with the Electron reading pane's
+ * `highlightEmailMatches`. While it is open, every message shows expanded with its quotes open,
+ * and the page reports the number of matches to the shell.
  */
 import type { MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
 import {
   applyContentScaling,
   buildEmailDocument,
+  FIND_MATCH_ATTRIBUTE,
   hasRemoteImages,
+  highlightEmailMatches,
+  setQuotedHistoryVisibility,
   textToHtml,
 } from "../renderer/components/EmailHtml";
 import {
@@ -23,7 +31,11 @@ import {
   NO_MESSAGE_IDS,
   withUnreadMessageIds,
 } from "../renderer/conversation-folding";
-import { isReplySubject } from "../renderer/email/quoted-reply";
+import {
+  isForwardedSubject,
+  isReplySubject,
+  QUOTED_HISTORY_ATTRIBUTE,
+} from "../renderer/email/quoted-reply";
 import { collectRemoteImageUrls } from "../renderer/email/remote-images";
 
 interface RenderPayload {
@@ -52,6 +64,8 @@ type ShellMessage =
   | { type: "save"; messageId: string; attachmentId: string }
   /** What the page shows, for the shell's demos. */
   | { type: "log"; text: string }
+  /** How many matches find shows, and which of them is current. */
+  | { type: "find"; total: number; active: number }
   | ShellKey;
 
 /** A key press for the shell's shortcuts. `code` names the physical key, as in `KeyboardEvent`. */
@@ -138,6 +152,8 @@ declare global {
       setDarkMode(dark: boolean): void;
       relayed(requestId: number, relayUrls: Record<string, string> | null): void;
       describe(): void;
+      find(query: string): void;
+      findStep(direction: 1 | -1): void;
     };
     webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
   }
@@ -175,12 +191,27 @@ const expandedOverrides = new Map<string, boolean>();
 /** Messages folded behind a count row, chosen when the conversation opens. */
 let foldedIds: ReadonlySet<string> = NO_MESSAGE_IDS;
 let latestMessageId: string | undefined;
+/** Messages whose quoted history the reader opened. */
+const openQuotes = new Set<string>();
+/** Each shown message's frame, by message ID. */
+const frames = new Map<string, HTMLIFrameElement>();
+/** What find looks for, or nothing while it is closed. */
+let findQuery = "";
+/** The current match, counted across the whole conversation. */
+let activeFind = 0;
+/** Matches in each message whose frame has loaded. */
+const findCounts = new Map<string, number>();
 
 function isExpanded(message: MailMessage): boolean {
   return (
     expandedOverrides.get(message.id) ??
     (message.id === latestMessageId || unreadIds.has(message.id))
   );
+}
+
+/** Find searches every message's whole body, so while it is open nothing is collapsed. */
+function shownExpanded(message: MailMessage): boolean {
+  return Boolean(findQuery) || isExpanded(message);
 }
 
 function unfold(messageIds: readonly string[]): void {
@@ -233,7 +264,7 @@ function applyTheme(dark: boolean): void {
 }
 
 function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElement {
-  const expanded = isExpanded(message);
+  const expanded = shownExpanded(message);
   const section = element("section", expanded ? "message" : "message collapsed");
   section.dataset.messageId = message.id;
   const header = element("header", "message-header");
@@ -241,6 +272,7 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   toggle.type = "button";
   toggle.setAttribute("aria-label", expanded ? "Collapse message" : "Expand message");
   toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.disabled = Boolean(findQuery);
   toggle.addEventListener("click", () => {
     expandedOverrides.set(message.id, !expanded);
     // A folded message the reader can toggle is on screen, so collapsing it keeps its card.
@@ -262,11 +294,16 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   section.append(header);
   if (!expanded) return section;
 
+  // As in the Electron reading pane, the first message shows in full, and so does a forwarded
+  // one, which is what the sender wants read.
+  const collapseQuotes =
+    payload.thread.messages[0]?.id !== message.id && !isForwardedSubject(message.subject);
   const rawHtml =
     message.body?.html ||
-    textToHtml(message.body?.text || message.snippet || "", {
-      reply: isReplySubject(message.subject),
-    });
+    textToHtml(
+      message.body?.text || message.snippet || "",
+      collapseQuotes ? { reply: isReplySubject(message.subject) } : undefined,
+    );
   const images = remoteImageState(message.id, rawHtml, payload);
   const loadImages = images.status === "loaded";
   if (!loadImages && hasRemoteImages(rawHtml)) {
@@ -297,9 +334,28 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
     loadImages,
     payload.darkMode,
     images.status === "loaded" ? images.relayUrls : undefined,
+    collapseQuotes,
   );
-  frame.addEventListener("load", () => attachFrame(frame));
-  section.append(frame);
+  frames.set(message.id, frame);
+  const quotes = element("button", "quoted-history");
+  quotes.type = "button";
+  quotes.title = "Show quoted text";
+  quotes.setAttribute("aria-label", "Show quoted text");
+  quotes.innerHTML = ELLIPSIS;
+  quotes.hidden = true;
+  quotes.addEventListener("click", () => {
+    openQuotes.add(message.id);
+    showQuotes(message.id, frame, quotes);
+  });
+  frame.addEventListener("load", () => {
+    attachFrame(frame);
+    showQuotes(message.id, frame, quotes);
+    if (findQuery) {
+      highlightFrame(message.id, frame);
+      updateFind();
+    }
+  });
+  section.append(frame, quotes);
 
   // As in the Electron reading pane, inline parts show in the body, not as files.
   const files = (message.attachments ?? []).filter(
@@ -357,7 +413,7 @@ function renderConversation(
     run = [];
   };
   for (const message of messages) {
-    if (foldedIds.has(message.id) && !isExpanded(message)) {
+    if (foldedIds.has(message.id) && !shownExpanded(message)) {
       run.push(message);
       continue;
     }
@@ -367,6 +423,19 @@ function renderConversation(
   endRun();
   return items;
 }
+
+/** Shows the message's quoted history if the reader opened it or find is open, and the button. */
+function showQuotes(messageId: string, frame: HTMLIFrameElement, button: HTMLElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument) return;
+  const shown = openQuotes.has(messageId) || Boolean(findQuery);
+  setQuotedHistoryVisibility(frameDocument, shown);
+  button.hidden = shown || !frameDocument.querySelector(`[${QUOTED_HISTORY_ATTRIBUTE}]`);
+}
+
+/** Lucide's ellipsis, as on the Electron app's quoted text button. */
+const ELLIPSIS =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>';
 
 /** Lucide's paperclip, as on the Electron app's attachment buttons. */
 const PAPERCLIP =
@@ -461,7 +530,11 @@ function render(payload: RenderPayload): void {
     remoteImages.clear();
     unreadIds = NO_MESSAGE_IDS;
     expandedOverrides.clear();
+    openQuotes.clear();
+    findQuery = "";
   }
+  frames.clear();
+  findCounts.clear();
   current = payload;
   for (const cleanup of cleanups) cleanup();
   cleanups = [];
@@ -479,6 +552,81 @@ function render(payload: RenderPayload): void {
   post({ type: "ready", threadId: payload.thread.id });
 }
 
+/** Highlights find's matches in a loaded message, and counts them. */
+function highlightFrame(messageId: string, frame: HTMLIFrameElement): void {
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument?.getElementById("email-root")) return;
+  findCounts.set(messageId, highlightEmailMatches(frameDocument, findQuery).length);
+}
+
+/** Marks the current match, scrolls to it, and tells the shell where find stands. */
+/** The matches in every loaded message. */
+function findTotal(): number {
+  return [...findCounts.values()].reduce((sum, count) => sum + count, 0);
+}
+
+function updateFind(): void {
+  const messages = current?.thread.messages ?? [];
+  const total = findTotal();
+  if (activeFind >= total) activeFind = 0;
+  let offset = 0;
+  for (const message of messages) {
+    const frame = frames.get(message.id);
+    const marks = frame?.contentDocument?.querySelectorAll<HTMLElement>(
+      `mark[${FIND_MATCH_ATTRIBUTE}]`,
+    );
+    for (const mark of marks ?? []) {
+      const active =
+        total > 0 && offset + Number(mark.getAttribute(FIND_MATCH_ATTRIBUTE)) === activeFind;
+      mark.classList.toggle("active", active);
+      if (active && frame) scrollToMatch(frame, mark);
+    }
+    offset += findCounts.get(message.id) ?? 0;
+  }
+  post({ type: "find", total, active: activeFind });
+}
+
+/** Scrolls the page so the match is in the middle, unless it is already in view. */
+function scrollToMatch(frame: HTMLIFrameElement, match: HTMLElement): void {
+  const rect = match.getBoundingClientRect();
+  const top = frame.getBoundingClientRect().top + rect.top;
+  const height = rect.height;
+  if (top >= 0 && top + height <= window.innerHeight) return;
+  const target = window.scrollY + top - Math.max(0, (window.innerHeight - height) / 2);
+  window.scrollTo({ top: Math.max(0, target), behavior: "smooth" });
+}
+
+function find(query: string): void {
+  if (!current) return;
+  const changesLayout = Boolean(query) !== Boolean(findQuery);
+  // A match the reader stepped to stays readable once find closes.
+  if (!query) openQuoteOfActiveMatch();
+  findQuery = query;
+  activeFind = 0;
+  findCounts.clear();
+  if (changesLayout) {
+    render(current);
+    if (!query) post({ type: "find", total: 0, active: 0 });
+    return;
+  }
+  for (const [messageId, frame] of frames) highlightFrame(messageId, frame);
+  updateFind();
+}
+
+function openQuoteOfActiveMatch(): void {
+  for (const [messageId, frame] of frames) {
+    const active = frame.contentDocument?.querySelector(`mark[${FIND_MATCH_ATTRIBUTE}].active`);
+    if (active?.closest(`[${QUOTED_HISTORY_ATTRIBUTE}]`)) openQuotes.add(messageId);
+  }
+}
+
+function findStep(direction: 1 | -1): void {
+  const total = findTotal();
+  if (!findQuery || !total) return;
+  activeFind = (activeFind + direction + total) % total;
+  updateFind();
+}
+
 window.addEventListener("error", (event) =>
   post({ type: "error", message: String(event.message) }),
 );
@@ -487,28 +635,30 @@ window.addEventListener("error", (event) =>
 document.addEventListener("keydown", forwardKey);
 document.addEventListener("contextmenu", limitContextMenu);
 
+/** Runs a call from the shell, which never sees the page's exceptions, reporting any failure. */
+function reported<A extends unknown[]>(run: (...args: A) => void): (...args: A) => void {
+  return (...args) => {
+    try {
+      run(...args);
+    } catch (error) {
+      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
+    }
+  };
+}
+
 window.fluxmailReader = {
-  render(payload) {
-    try {
-      render(payload);
-    } catch (error) {
-      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
-    }
-  },
-  relayed(requestId, relayUrls) {
-    try {
-      relayed(requestId, relayUrls);
-    } catch (error) {
-      post({ type: "error", message: error instanceof Error ? error.message : String(error) });
-    }
-  },
+  render: reported(render),
+  relayed: reported(relayed),
+  find: reported(find),
+  findStep: reported(findStep),
   describe() {
     const items = [...(document.getElementById("conversation")?.children ?? [])].map((item) => {
       if (item.classList.contains("folded-messages")) {
         return `folded ${item.querySelector(".folded-messages-count")?.textContent}`;
       }
       const state = item.classList.contains("collapsed") ? "collapsed" : "expanded";
-      return `${state} ${item.querySelector(".from strong")?.textContent ?? ""}`;
+      const quote = item.querySelector(".quoted-history:not([hidden])") ? " (quote hidden)" : "";
+      return `${state} ${item.querySelector(".from strong")?.textContent ?? ""}${quote}`;
     });
     post({ type: "log", text: items.join(" | ") });
   },

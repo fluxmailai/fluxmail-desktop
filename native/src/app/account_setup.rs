@@ -405,7 +405,10 @@ impl AccountSetup {
                 }
                 cx.notify();
             }
-            TextFieldEvent::Up | TextFieldEvent::Down | TextFieldEvent::Click => {}
+            TextFieldEvent::Up
+            | TextFieldEvent::Down
+            | TextFieldEvent::Click
+            | TextFieldEvent::SubmitBack => {}
         }
     }
 

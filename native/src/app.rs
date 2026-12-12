@@ -25,6 +25,7 @@ mod actions;
 mod compose;
 mod delivery;
 mod draft;
+mod find;
 mod labels;
 mod menu;
 mod reply;
@@ -39,6 +40,7 @@ pub use account_setup::{
 };
 use compose::Composer;
 pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind, SendMessage};
+pub use find::FindInConversation;
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
 use search::Suggestions;
@@ -180,6 +182,8 @@ pub struct MailWindow {
     _activation: Subscription,
     /// Whether the open mailbox is syncing on its own, outside the app-wide sync.
     view_syncing: bool,
+    /// The find bar, while find in the conversation is open.
+    find: Option<find::FindBar>,
     /// Loads the conversations around the open one, replaced whenever either changes.
     prefetch: Task<()>,
     _search: Subscription,
@@ -328,6 +332,7 @@ impl MailWindow {
             _appearance: appearance,
             _activation: activation,
             view_syncing: false,
+            find: None,
             prefetch: Task::ready(()),
             _search: search_events,
             _tasks: tasks,
@@ -695,11 +700,13 @@ impl MailWindow {
                     if let Some(thread) = &self.open_thread {
                         reader.show(thread, options, &self.inline_images);
                     }
+                    self.restore_find(cx);
                 }
             }
             ReaderMessage::Ready => log::info!("the reader showed a conversation"),
             ReaderMessage::Error { message } => log::warn!("the reader failed: {message}"),
             ReaderMessage::Log { text } => log::info!("reader: {text}"),
+            ReaderMessage::Find { total, active } => self.find_counted(total, active, cx),
             ReaderMessage::Key(_) => {}
             ReaderMessage::Save {
                 message_id,
@@ -1165,6 +1172,7 @@ impl MailWindow {
         }
         self.reply_context = None;
         self.finished_draft = None;
+        self.drop_find(cx);
         self.selected = None;
         self.open_summary = None;
         self.open_thread = None;
@@ -1185,6 +1193,7 @@ impl MailWindow {
         }
         if switching {
             self.reply_context = None;
+            self.drop_find(cx);
             if self
                 .pending_reply
                 .as_ref()
@@ -1909,6 +1918,7 @@ impl MailWindow {
                     .min_h_0()
                     .flex()
                     .flex_col()
+                    .children(self.render_find_bar(cx))
                     .child(
                         div()
                             .px(px(12.))
@@ -2285,6 +2295,7 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::toggle_star))
             .on_action(cx.listener(Self::toggle_read))
             .on_action(cx.listener(Self::refresh))
+            .on_action(cx.listener(Self::find_in_conversation))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::focus_search))
             .on_action(cx.listener(Self::open_settings))

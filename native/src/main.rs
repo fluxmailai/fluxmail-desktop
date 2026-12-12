@@ -275,6 +275,7 @@ fn main() -> Result<()> {
                 KeyBinding::new("/", FocusSearch, list),
                 KeyBinding::new("cmd-k", FocusSearch, mail),
                 KeyBinding::new("cmd-r", Refresh, mail),
+                KeyBinding::new("cmd-f", app::FindInConversation, mail),
                 KeyBinding::new("c", Compose, list),
                 KeyBinding::new("r", app::Reply, list),
                 KeyBinding::new("a", app::ReplyAll, list),

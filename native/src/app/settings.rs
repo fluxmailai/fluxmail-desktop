@@ -199,7 +199,8 @@ impl Settings {
                 TextFieldEvent::Up
                 | TextFieldEvent::Down
                 | TextFieldEvent::Tab
-                | TextFieldEvent::Click => {}
+                | TextFieldEvent::Click
+                | TextFieldEvent::SubmitBack => {}
             });
         Self {
             open: false,

@@ -160,6 +160,29 @@
         height: 40px;
         border: 0;
       }
+      .quoted-history {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 22px;
+        margin: 4px 0 0;
+        padding: 0;
+        border: 1px solid var(--hairline);
+        border-radius: 7px;
+        background: transparent;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .quoted-history[hidden] {
+        display: none;
+      }
+      .quoted-history:hover {
+        background: var(--accent-faint);
+        color: var(--ink);
+      }
+      .message-header-toggle:disabled {
+        cursor: default;
+      }
       .attachments {
         margin: 12px 0 0;
         padding: 0;

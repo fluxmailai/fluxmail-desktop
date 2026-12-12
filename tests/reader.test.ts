@@ -267,6 +267,103 @@ describe("reader folding", () => {
   });
 });
 
+/** Loads each frame's document as WebKit would, since jsdom doesn't load `srcdoc`. */
+function loadFrames(): void {
+  for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.body")) {
+    const frameDocument = frame.contentDocument!;
+    frameDocument.open();
+    frameDocument.write(frame.srcdoc);
+    frameDocument.close();
+    frame.dispatchEvent(new Event("load"));
+  }
+}
+
+/** A reply whose plain-text body quotes the message before it. */
+function quotingThread(id: string, subjects: string[]): MailThread {
+  const base = thread(id).messages[0]!;
+  const messages = subjects.map((subject, index) => ({
+    ...base,
+    id: `${id}-${index}`,
+    subject,
+    body: { text: `Reply ${index}\n\nOn Monday someone wrote:\n> The plan\n> The budget` },
+    flags: { read: false, starred: false, draft: false },
+  }));
+  return { ...thread(id), subject: subjects[0], messages } as MailThread;
+}
+
+function quoteButtons(): boolean[] {
+  return [...document.querySelectorAll<HTMLButtonElement>("button.quoted-history")].map(
+    (button) => !button.hidden,
+  );
+}
+
+describe("reader quoted history", () => {
+  it("hides quoted history after the first message behind a button, except when forwarded", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: quotingThread("quotes", ["Plan", "Re: Plan", "Fwd: Plan"]) }));
+    loadFrames();
+    expect(quoteButtons()).toEqual([false, true, false]);
+
+    document.querySelectorAll<HTMLButtonElement>("button.quoted-history")[1]!.click();
+    expect(quoteButtons()).toEqual([false, false, false]);
+  });
+});
+
+describe("reader find", () => {
+  function findReports() {
+    return posted.filter((message) => message.type === "find");
+  }
+
+  it("counts matches across messages, steps through them and shows every message", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: quotingThread("find", ["Plan", "Re: Plan", "Re: Plan"]) }));
+    loadFrames();
+    expect(quoteButtons()).toEqual([false, true, true]);
+
+    reader.find("budget");
+    loadFrames();
+    // Each message has the word once, in its quote, which find opens.
+    expect(quoteButtons()).toEqual([false, false, false]);
+    expect(findReports().at(-1)).toEqual({ type: "find", total: 3, active: 0 });
+    reader.findStep(-1);
+    expect(findReports().at(-1)).toEqual({ type: "find", total: 3, active: 2 });
+    const active = [...document.querySelectorAll<HTMLIFrameElement>("iframe.body")].map(
+      (frame) => frame.contentDocument!.querySelectorAll("mark.active").length,
+    );
+    expect(active).toEqual([0, 0, 1]);
+
+    reader.find("budgets");
+    expect(findReports().at(-1)).toEqual({ type: "find", total: 0, active: 0 });
+    reader.find("plan");
+    expect(findReports().at(-1)).toMatchObject({ total: 3 });
+  });
+
+  it("collapses again when find closes, keeping open the quote it stepped into", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: quotingThread("close", ["Plan", "Re: Plan", "Re: Plan"]) }));
+    loadFrames();
+    reader.find("budget");
+    loadFrames();
+    reader.findStep(1);
+    reader.find("");
+    loadFrames();
+    expect(findReports().at(-1)).toEqual({ type: "find", total: 0, active: 0 });
+    expect(quoteButtons()).toEqual([false, false, true]);
+    expect(document.querySelectorAll("mark")).toHaveLength(0);
+  });
+
+  it("folds nothing while find is open", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: conversation("long", 7) }));
+    reader.find("message");
+    expect(conversationItems()).toEqual(
+      Array.from({ length: 7 }, (_, index) => `expanded ${index}`),
+    );
+    reader.find("");
+    expect(conversationItems()).toEqual(["collapsed 0", "folded 4", "collapsed 5", "expanded 6"]);
+  });
+});
+
 describe("reader scrolling", () => {
   it("scrolls to the top only when another conversation opens", async () => {
     const reader = await loadReader();

@@ -589,7 +589,10 @@ impl Composer {
                     cx.notify();
                 }
             }
-            TextFieldEvent::Submit(_) | TextFieldEvent::Up | TextFieldEvent::Down => {}
+            TextFieldEvent::Submit(_)
+            | TextFieldEvent::SubmitBack
+            | TextFieldEvent::Up
+            | TextFieldEvent::Down => {}
         }
     }
 
