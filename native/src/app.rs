@@ -29,11 +29,13 @@ mod find;
 mod labels;
 mod menu;
 mod reply;
+mod row_actions;
 mod row_menu;
 mod search;
 mod selection;
 mod settings;
 mod sync;
+mod tooltip;
 mod updates;
 
 pub use account_setup::{
@@ -174,6 +176,8 @@ pub struct MailWindow {
     /// A reply the row menu asked for, which opens once its conversation, named by account and
     /// thread ID, has loaded.
     pending_reply: Option<(ThreadTarget, ReplyKind)>,
+    /// The key of the row under the pointer, which shows its action buttons.
+    hovered_row: Option<String>,
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
     /// delay.
     finished_draft: Option<String>,
@@ -333,6 +337,7 @@ impl MailWindow {
             demo_answers: VecDeque::new(),
             reply_context: None,
             pending_reply: None,
+            hovered_row: None,
             finished_draft: None,
             window: window.window_handle(),
             reader,
@@ -612,6 +617,10 @@ impl MailWindow {
                     Step::Quit => crate::termination::leave(cx),
                     Step::Terminate => crate::termination::terminate(),
                     Step::Restart => crate::termination::restart(cx),
+                    Step::Hover(row) => {
+                        this.hovered_row = this.threads.get(row).map(ThreadSummary::key);
+                        cx.notify();
+                    }
                     Step::RowMenu(row) => {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
@@ -1681,6 +1690,7 @@ impl MailWindow {
         let key = thread.key();
         let selected = self.selected.as_deref() == Some(key.as_str());
         let context_open = self.menu_row() == Some(key.as_str());
+        let hovered = self.hovered_row.as_deref() == Some(key.as_str());
         let senders: String = thread
             .participants
             .as_ref()
@@ -1700,6 +1710,7 @@ impl MailWindow {
         };
         div()
             .id(("thread", index))
+            .relative()
             .h(px(ROW_HEIGHT))
             .w_full()
             .px(px(14.))
@@ -1716,6 +1727,17 @@ impl MailWindow {
                 theme.panel
             })
             .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+            .on_hover(cx.listener({
+                let key = key.clone();
+                move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        this.hovered_row = Some(key.clone());
+                    } else if this.hovered_row.as_ref() == Some(&key) {
+                        this.hovered_row = None;
+                    }
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 window.focus(&this.focus, cx);
                 this.select_index(index, cx);
@@ -1775,14 +1797,6 @@ impl MailWindow {
                                     })
                                     .when(!thread.draft, |name| name.child(senders)),
                             )
-                            .when(thread.starred, |line| {
-                                line.child(
-                                    svg()
-                                        .path("icons/star.svg")
-                                        .size(px(13.))
-                                        .text_color(theme.gold),
-                                )
-                            })
                             .child(
                                 div()
                                     .flex_none()
@@ -1795,6 +1809,8 @@ impl MailWindow {
                         div()
                             .flex()
                             .gap(px(6.))
+                            // Room for the star, which sits at the end of this line.
+                            .when(thread.starred, |line| line.pr(px(row_actions::STAR_ROOM)))
                             .text_size(px(13.))
                             .text_color(theme.ink)
                             .font_weight(weight)
@@ -1844,6 +1860,10 @@ impl MailWindow {
                             }),
                     ),
             )
+            .when(hovered, |row| row.child(self.render_row_actions(index, cx)))
+            .when(thread.starred && !hovered, |row| {
+                row.child(row_actions::resting_star(theme))
+            })
             .into_any_element()
     }
 

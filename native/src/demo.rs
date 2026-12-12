@@ -97,6 +97,9 @@ pub enum Step {
     CloseWindow,
     /// Right-clicks the nth row, opening its menu.
     RowMenu(usize),
+    /// Puts the pointer over the nth row as far as the list knows, which shows its buttons. A
+    /// demo can't move the real pointer.
+    Hover(usize),
     /// Logs the open menu's entries.
     DumpMenu,
     /// Presses Check for updates in Settings.
@@ -194,6 +197,7 @@ fn parse(line: &str) -> Result<Step> {
         "answer" => Step::Answer(argument.parse()?),
         "close-window" => Step::CloseWindow,
         "row-menu" => Step::RowMenu(argument.parse()?),
+        "hover" => Step::Hover(argument.parse()?),
         "dump-menu" => Step::DumpMenu,
         "check-for-updates" => Step::CheckForUpdates,
         "install-update" => Step::InstallUpdate,

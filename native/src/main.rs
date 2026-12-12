@@ -91,6 +91,7 @@ impl AssetSource for Assets {
             "settings",
             "shield-exclamation-point",
             "star",
+            "star-fill",
             "sun",
             "tag",
             "trash",
