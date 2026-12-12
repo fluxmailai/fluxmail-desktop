@@ -1,0 +1,18 @@
+# The open conversation follows the cache when its row changes in a reload. Sending a reply with
+# a 5 second undo delay saves it as a draft first, which changes the row, so the conversation is
+# fetched again and the second dump lists that draft. No message changed, so the reader isn't
+# drawn again and keeps its scroll position. Fake mail never adds arriving mail to a
+# conversation, so this can't show a new message arriving.
+setting undo-send 5
+wait 2500
+open 0
+wait 2500
+dump-thread
+reply
+wait 2500
+compose-body Thanks, sounds good.
+wait 400
+send
+wait 2000
+dump-thread
+quit

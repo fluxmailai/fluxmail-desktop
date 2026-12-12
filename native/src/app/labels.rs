@@ -32,10 +32,7 @@ impl MailWindow {
             return;
         }
         log::debug!("opening label {label:?}");
-        self.label = Some(label);
-        self.query = None;
-        self.search.update(cx, |search, cx| search.clear(cx));
-        self.show_new_list(false, cx);
+        self.show_new_list(self.mailbox, Some(label), None, cx);
     }
 
     /// The Apply label menu, for the open conversation or the checked ones.

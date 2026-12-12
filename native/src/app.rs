@@ -984,8 +984,61 @@ impl MailWindow {
                         {
                             this.close_thread(cx);
                         }
+                        this.refresh_open_thread(cx);
                     }
                     Err(error) => this.show_toast(error.to_string(), None, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Fetches the open conversation again when its row changed in a reload, as when a reply
+    /// arrives, and shows it if its messages changed. Unlike opening it, this marks nothing read
+    /// and leaves the draft or reply being written alone.
+    fn refresh_open_thread(&mut self, cx: &mut Context<Self>) {
+        let (Some(open), Some(_)) = (&self.open_summary, &self.open_thread) else {
+            return;
+        };
+        let Some(row) = self.threads.iter().find(|row| row.key() == open.key()) else {
+            return;
+        };
+        if (row.message_count, &row.date, &row.snippet)
+            == (open.message_count, &open.date, &open.snippet)
+        {
+            return;
+        }
+        let row = row.clone();
+        let request = self
+            .bridge
+            .request::<Value>("fluxmail:mail:thread", json!(ThreadTarget::of(&row)));
+        self.open_summary = Some(row);
+        self.thread_generation += 1;
+        let generation = self.thread_generation;
+        cx.spawn(async move |this, cx| {
+            let thread = match request.await {
+                Ok(thread) => thread,
+                Err(error) => return log::warn!("the open conversation didn't reload: {error:#}"),
+            };
+            this.update(cx, |this, cx| {
+                if generation != this.thread_generation {
+                    return;
+                }
+                // A saved draft changes the row too, and redrawing the reader would lose its
+                // scroll position while a reply is being written.
+                let changed = this
+                    .open_thread
+                    .as_ref()
+                    .is_none_or(|open| message_ids(open) != message_ids(&thread));
+                this.open_thread = Some(thread);
+                if changed {
+                    log::debug!("the open conversation changed; showing it again");
+                    this.inline_images.clear();
+                    this.show_open_thread();
+                    this.load_inline_images(generation, cx);
+                    this.load_reply_options(generation, cx);
                 }
                 cx.notify();
             })
@@ -1034,11 +1087,7 @@ impl MailWindow {
         if self.mailbox == mailbox && self.query.is_none() && self.label.is_none() {
             return;
         }
-        self.mailbox = mailbox;
-        self.query = None;
-        self.label = None;
-        self.search.update(cx, |search, cx| search.clear(cx));
-        self.show_new_list(false, cx);
+        self.show_new_list(mailbox, None, None, cx);
     }
 
     /// Runs the search in the field, or goes back to the mailbox when the field is empty.
@@ -1047,15 +1096,34 @@ impl MailWindow {
         if query.map(str::to_string) == self.query {
             return;
         }
-        self.query = query.map(str::to_string);
-        self.show_new_list(self.query.is_some(), cx);
+        let (mailbox, label) = (self.mailbox, self.label.clone());
+        self.show_new_list(mailbox, label, query.map(str::to_string), cx);
     }
 
-    fn show_new_list(&mut self, search: bool, cx: &mut Context<Self>) {
-        // The open draft saves, or the unsent reply is dropped, before the list changes.
-        if self.wait_to_leave(move |this, cx| this.show_new_list(search, cx), cx) {
+    /// Shows a mailbox, a label or a search results list. The open draft saves, or the unsent
+    /// reply is dropped, first. Until then nothing changes, so a kept reply or a failed save
+    /// leaves the list, and the mailbox its actions go by, as they were.
+    fn show_new_list(
+        &mut self,
+        mailbox: Mailbox,
+        label: Option<String>,
+        query: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (later_label, later_query) = (label.clone(), query.clone());
+        if self.wait_to_leave(
+            move |this, cx| this.show_new_list(mailbox, later_label, later_query, cx),
+            cx,
+        ) {
             return;
         }
+        let search = query.is_some();
+        if !search {
+            self.search.update(cx, |search, cx| search.clear(cx));
+        }
+        self.mailbox = mailbox;
+        self.label = label;
+        self.query = query;
         self.threads.clear();
         self.list_context += 1;
         self.checked.clear();
@@ -2389,6 +2457,19 @@ impl Focusable for MailWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// The ids of a conversation's messages, leaving out its drafts.
+fn message_ids(thread: &Value) -> Vec<Value> {
+    draft::without_drafts(thread, None)["messages"]
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|message| message["id"].clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Draws a frame now, for a scripted demo. A hidden window, as in a headless run, can go a long
