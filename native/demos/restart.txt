@@ -1,0 +1,5 @@
+# Startup fails on mail data from a newer Fluxmail (run with FLUXMAIL_DB_PATH naming a database
+# whose user_version is above this build's format), and Try again starts a new copy, which waits
+# for this one to let go of the profile and then shows the same screen.
+wait 2000
+restart

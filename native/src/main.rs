@@ -127,8 +127,21 @@ fn lock_profile(directory: &Path) -> Result<File> {
     // Take this lock before checking Electron's: Electron checks this one after taking its own
     // (`src/main/native-shell-lock.ts`), so at most one of the two runs.
     let file = File::create(directory.join("fluxmail-native.lock"))?;
-    // SAFETY: `file` is open, and flock only reads its descriptor.
-    let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    // A copy started by Restart waits for the one that started it, and its mail service, to quit.
+    let wait = if std::env::var_os(termination::RELAUNCHED).is_some() {
+        Duration::from_secs(10)
+    } else {
+        Duration::ZERO
+    };
+    let deadline = Instant::now() + wait;
+    let locked = loop {
+        // SAFETY: `file` is open, and flock only reads its descriptor.
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+        if locked || Instant::now() >= deadline {
+            break locked;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     if !locked {
         bail!(
             "Another copy of Fluxmail is using the profile in {}.",
@@ -280,7 +293,8 @@ fn main() -> Result<()> {
         let (bridge, notices) = Bridge::start(sidecar_config(user_data_dir))?;
         anyhow::Ok((lock, demo, bridge, notices))
     })();
-    let (_lock, demo, bridge, notices) = started.inspect_err(show_startup_error)?;
+    let (lock, demo, bridge, notices) = started.inspect_err(show_startup_error)?;
+    termination::keep_out_of_restarts(lock.as_raw_fd());
 
     gpui_platform::application()
         .with_assets(Assets)

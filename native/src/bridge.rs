@@ -22,6 +22,19 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug, Deserialize)]
 pub struct AppError {
     pub message: String,
+    /// What went wrong, for the errors the shell handles differently, such as
+    /// `incompatible_store`.
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+impl AppError {
+    fn new(message: &str) -> Self {
+        Self {
+            message: message.into(),
+            code: None,
+        }
+    }
 }
 
 impl std::fmt::Display for AppError {
@@ -116,9 +129,7 @@ impl Bridge {
                 // Anything still waiting will never get an answer.
                 for (_, sender) in reader_pending.lock().unwrap().drain() {
                     sender
-                        .send(Err(AppError {
-                            message: "The mail service stopped.".into(),
-                        }))
+                        .send(Err(AppError::new("The mail service stopped.")))
                         .ok();
                 }
                 notices.unbounded_send(Notice::Exited).ok();
@@ -192,9 +203,8 @@ fn route(line: &str, pending: &Pending) -> Option<Notice> {
     if let Some(id) = message.get("id").and_then(Value::as_u64) {
         let sender = pending.lock().unwrap().remove(&id)?;
         let result = match message.get("error") {
-            Some(error) => Err(serde_json::from_value(error.clone()).unwrap_or(AppError {
-                message: "Fluxmail could not complete that request.".into(),
-            })),
+            Some(error) => Err(serde_json::from_value(error.clone())
+                .unwrap_or_else(|_| AppError::new("Fluxmail could not complete that request."))),
             None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
         };
         sender.send(result).ok();

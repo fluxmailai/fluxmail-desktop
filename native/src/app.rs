@@ -50,7 +50,7 @@ use settings::Settings;
 pub use settings::{CloseSettings, Control, OpenSettings};
 
 use crate::{
-    bridge::{Bridge, Notice},
+    bridge::{AppError, Bridge, Notice},
     demo::Step,
     model::{Bootstrap, Mailbox, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
@@ -90,7 +90,12 @@ const LOADING_DELAY: Duration = Duration::from_millis(150);
 enum Status {
     Starting,
     Ready,
-    Failed(SharedString),
+    /// Startup failed. `incompatible` is set when the mail data is from a newer Fluxmail, which
+    /// only an update can open.
+    Failed {
+        message: SharedString,
+        incompatible: bool,
+    },
 }
 
 struct Toast {
@@ -448,19 +453,13 @@ impl MailWindow {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                // A demo that cannot run quits, so a recording never waits on a broken start.
+                // A failed start runs the demo too, on the error screen, where steps that need
+                // the inbox do nothing and the demo still ends.
                 match this.update(cx, |this, _| {
-                    (
-                        !this.threads.is_empty(),
-                        matches!(this.status, Status::Failed(_)),
-                    )
+                    !this.threads.is_empty() || matches!(this.status, Status::Failed { .. })
                 }) {
-                    Ok((true, _)) => break,
-                    Ok((false, false)) => continue,
-                    Ok((false, true)) => {
-                        cx.update(|_, cx| cx.quit()).ok();
-                        return;
-                    }
+                    Ok(true) => break,
+                    Ok(false) => continue,
                     Err(_) => return,
                 }
             }
@@ -612,6 +611,7 @@ impl MailWindow {
                     }
                     Step::Quit => crate::termination::leave(cx),
                     Step::Terminate => crate::termination::terminate(),
+                    Step::Restart => crate::termination::restart(cx),
                     Step::RowMenu(row) => {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
@@ -698,13 +698,19 @@ impl MailWindow {
             Notice::Notification { .. } => {}
             Notice::Fatal(message) => {
                 log::warn!("the mail service failed: {message}");
-                self.status = Status::Failed(message.into());
+                self.status = Status::Failed {
+                    message: message.into(),
+                    incompatible: false,
+                };
                 cx.notify();
             }
             Notice::Exited => {
-                if !matches!(self.status, Status::Failed(_)) {
+                if !matches!(self.status, Status::Failed { .. }) {
                     log::warn!("the mail service stopped");
-                    self.status = Status::Failed("Fluxmail's mail service stopped.".into());
+                    self.status = Status::Failed {
+                        message: "Fluxmail's mail service stopped.".into(),
+                        incompatible: false,
+                    };
                 }
                 cx.notify();
             }
@@ -835,7 +841,14 @@ impl MailWindow {
                     cx.notify();
                 }
                 Err(error) if first => {
-                    this.status = Status::Failed(error.to_string().into());
+                    log::warn!("Fluxmail could not start: {error:#}");
+                    let incompatible = error
+                        .downcast_ref::<AppError>()
+                        .is_some_and(|error| error.code.as_deref() == Some("incompatible_store"));
+                    this.status = Status::Failed {
+                        message: error.to_string().into(),
+                        incompatible,
+                    };
                     cx.notify();
                 }
                 Err(error) => log::warn!("could not refresh the mailbox counts: {error:#}"),
@@ -1202,6 +1215,67 @@ impl MailWindow {
                     attachment["id"].as_str()?.to_string(),
                 ))
             })
+    }
+
+    /// The Electron app's `Splash` with an error: data from a newer Fluxmail asks for an update
+    /// and offers Try again, and any other failure offers Restart Fluxmail. An update that is
+    /// ready to install replaces either with Restart to update.
+    fn render_failure(
+        &self,
+        message: SharedString,
+        incompatible: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme;
+        let action = if self.update_status.is_ready() {
+            account_setup::primary_button(
+                "install-update",
+                "Restart to update",
+                false,
+                theme,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx)),
+            )
+            .into_any_element()
+        } else {
+            secondary_button("restart", theme)
+                .text_size(px(13.))
+                .child(if incompatible {
+                    "Try again"
+                } else {
+                    "Restart Fluxmail"
+                })
+                .on_click(|_, _, cx| crate::termination::restart(cx))
+                .into_any_element()
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(gpui::img("brand/icon.png").size(px(58.)).mb(px(14.)))
+            .child(
+                div()
+                    .mb(px(10.))
+                    .text_size(px(26.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.ink)
+                    .child(if incompatible {
+                        "Update Fluxmail to continue"
+                    } else {
+                        "An error occurred"
+                    }),
+            )
+            .child(
+                div()
+                    .max_w(px(440.))
+                    .text_size(px(13.))
+                    .line_height(px(19.))
+                    .text_center()
+                    .text_color(theme.muted)
+                    .child(message),
+            )
+            .child(div().mt(px(18.)).child(action))
     }
 
     fn close_thread(&mut self, cx: &mut Context<Self>) {
@@ -2347,28 +2421,10 @@ impl Render for MailWindow {
             .text_color(theme.ink)
             .font_family(".SystemUIFont");
         match &self.status {
-            Status::Failed(message) => root.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Fluxmail could not start"),
-                    )
-                    .child(
-                        div()
-                            .max_w(px(480.))
-                            .text_size(px(13.))
-                            .text_color(theme.muted)
-                            .child(message.clone()),
-                    ),
-            ),
+            Status::Failed {
+                message,
+                incompatible,
+            } => root.child(self.render_failure(message.clone(), *incompatible, cx)),
             Status::Ready if onboarding => root
                 .child(self.render_onboarding(cx))
                 .children(account_setup)

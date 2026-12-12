@@ -105,6 +105,8 @@ pub enum Step {
     InstallUpdate,
     /// Asks AppKit to quit, as the Dock icon's Quit, logging out and AppleScript do.
     Terminate,
+    /// Presses the error screen's Restart Fluxmail or Try again.
+    Restart,
     /// Acts as if the window gained (`true`) or lost (`false`) focus, which a hidden window can't.
     FocusWindow(bool),
     /// Selects the open menu's entry with this label.
@@ -196,6 +198,7 @@ fn parse(line: &str) -> Result<Step> {
         "check-for-updates" => Step::CheckForUpdates,
         "install-update" => Step::InstallUpdate,
         "terminate" => Step::Terminate,
+        "restart" => Step::Restart,
         "focus-window" => Step::FocusWindow(argument.parse()?),
         "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,

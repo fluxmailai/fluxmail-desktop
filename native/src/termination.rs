@@ -6,7 +6,10 @@
 //! calls `leave`, which lets the termination, and a logout with it, go on, or `stay` when a save
 //! fails or the user keeps an unsent reply. With nothing open the app quits at once.
 
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    os::{fd::RawFd, unix::process::CommandExt as _},
+};
 
 use gpui::App;
 use objc2::{
@@ -93,6 +96,55 @@ fn reply_later(quit: bool, cx: &mut App) {
         }
     })
     .detach();
+}
+
+thread_local! {
+    /// The profile lock, which the mail service inherits on purpose and a restarted copy must not.
+    static PROFILE_LOCK: Cell<Option<RawFd>> = const { Cell::new(None) };
+}
+
+/// Names the profile lock's descriptor, which `restart` closes in the new copy so that copy can
+/// take the lock for itself once this one quits.
+pub fn keep_out_of_restarts(lock: RawFd) {
+    PROFILE_LOCK.with(|value| value.set(Some(lock)));
+}
+
+/// Set in a copy of the app that `restart` starts, which waits for this copy to let go of the
+/// profile.
+pub const RELAUNCHED: &str = "FLUXMAIL_NATIVE_RELAUNCHED";
+
+/// Starts a new copy of the app and quits this one, as Electron's `app.relaunch()` does. The new
+/// copy waits for the profile lock, which this one holds until it has quit.
+pub fn restart(cx: &mut App) {
+    let lock = PROFILE_LOCK.with(Cell::get);
+    let started = std::env::current_exe().and_then(|executable| {
+        let mut command = std::process::Command::new(executable);
+        command
+            .args(std::env::args_os().skip(1))
+            .env(RELAUNCHED, "1")
+            // A demo runs once, in the copy that was asked to run it.
+            .env_remove("FLUXMAIL_NATIVE_DEMO")
+            .stdin(std::process::Stdio::null())
+            .process_group(0);
+        if let Some(lock) = lock {
+            // SAFETY: close is async-signal-safe, and the descriptor belongs to the new process
+            // between fork and exec.
+            unsafe {
+                command.pre_exec(move || {
+                    libc::close(lock);
+                    Ok(())
+                });
+            }
+        }
+        command.spawn()
+    });
+    match started {
+        Ok(child) => {
+            log::info!("restarting as process {}", child.id());
+            leave(cx);
+        }
+        Err(error) => log::warn!("Fluxmail couldn't restart: {error}"),
+    }
 }
 
 /// Asks AppKit to quit from its run loop, as the Dock icon's Quit does. Asking from GPUI's code
