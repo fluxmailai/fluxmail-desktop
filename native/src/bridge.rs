@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -60,6 +60,9 @@ pub struct SidecarConfig {
     pub script: PathBuf,
     pub user_data_dir: PathBuf,
     pub version: String,
+    /// The app bundle's `Contents/Resources`, which holds the license files, when the shell runs
+    /// from a bundle.
+    pub resources: Option<PathBuf>,
 }
 
 impl Bridge {
@@ -68,6 +71,10 @@ impl Bridge {
             .arg(&config.script)
             .env("FLUXMAIL_DESKTOP_USER_DATA_DIR", &config.user_data_dir)
             .env("FLUXMAIL_DESKTOP_VERSION", &config.version)
+            .env(
+                "FLUXMAIL_DESKTOP_RESOURCES_PATH",
+                config.resources.as_deref().unwrap_or(Path::new("")),
+            )
             // Like a packaged Electron app, a release build ignores the fake-mail switch.
             .env(
                 "FLUXMAIL_DESKTOP_PACKAGED",

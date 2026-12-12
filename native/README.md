@@ -33,7 +33,7 @@ The reading pane is a WKWebView inside the GPUI window. It loads `src/reader/`, 
 - Accounts, as in the Electron app. With no account, the window shows only the first-run screen, with Connect Gmail, Connect Outlook and Connect with IMAP. Settings lists each account with Reconnect and Remove, which asks first, and offers Add Gmail, Add Outlook and Add IMAP account. Gmail signs in through the browser at once. Outlook asks for a Microsoft Entra app the first time, then signs in through the browser. IMAP takes the address, password and servers, suggests the servers from the address, sets security from the port, and lists any folder warnings before it closes. Reconnecting fills the form from the saved settings and keeps a password left blank. Removing the open conversation's account closes it. The mail shortcuts are off on the first-run screen and in the setup dialog, and Escape closes the dialog (`native/demos/accounts.txt`).
 - Keyboard shortcuts: `j` and `k` (or the arrow keys), `e`, `#`, `s`, `u`, `z` or `cmd-z`, `/` or `cmd-k` for search, `cmd-r`, `cmd-,` and `cmd-q`. The single-key shortcuts are off while a text field has focus, and Escape leaves the search field. The mail window's shortcuts are off while Settings is open, and Escape closes it. They also work after you click into a message: the reading pane passes them to the window, but keeps arrow keys, Space and Page Up/Down for scrolling, and `cmd-a` and `cmd-c` for selecting and copying text.
 
-Remote images in a quoted message, deleting from Trash for good, installing updates and packaging are not ported yet. The development build also needs `node` on your `PATH` or in Homebrew's `bin` folder. If the shell can't start, for example because it can't find `node` or another copy has the profile open, it says why in an alert when opened from Finder and on stderr when started from a terminal.
+Remote images in a quoted message, deleting from Trash for good, installing updates, signing and notarizing are not ported yet. The bare development binary also needs `node` on your `PATH` or in Homebrew's `bin` folder. The app bundle carries its own. If the shell can't start, for example because it can't find `node` or another copy has the profile open, it says why in an alert when opened from Finder and on stderr when started from a terminal.
 
 ## Run it
 
@@ -43,7 +43,7 @@ You need Rust 1.100 or later, since GPUI requires it.
 pnpm native:build
 ```
 
-This builds the sidecar, the reader and the compose editor with Vite, compiles the crate and wraps the binary in `native/target/debug/Fluxmail Native.app`. To try it on fake mail with a throwaway profile and data directory:
+This builds the sidecar, the reader and the compose editor with Vite, compiles the crate and wraps the binary in `native/target/debug/Fluxmail Native.app` (see Package it). To try it on fake mail with a throwaway profile and data directory:
 
 ```bash
 profile="$(mktemp -d)" && FLUXMAIL_DESKTOP_FAKE_MAIL=1 FLUXMAIL_DESKTOP_TEST_DATA_DIR="$profile" FLUXMAIL_DATA_DIR="$profile/.fluxmail" native/target/debug/fluxmail
@@ -51,7 +51,29 @@ profile="$(mktemp -d)" && FLUXMAIL_DESKTOP_FAKE_MAIL=1 FLUXMAIL_DESKTOP_TEST_DAT
 
 Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's profile in `~/Library/Application Support/Fluxmail`, and without `FLUXMAIL_DATA_DIR` it uses `~/.fluxmail`. The shell and the Electron app each refuse to start while the other has the profile open, and the packaged Electron app says why in a dialog. The mail service holds the shell's lock too, so a shell that crashes can't let Electron in while the service is still writing. Release builds ignore `FLUXMAIL_DESKTOP_FAKE_MAIL` and `FLUXMAIL_DESKTOP_TEST_DATA_DIR`, as the packaged Electron app does.
 
-`FLUXMAIL_NODE` picks the Node binary and `FLUXMAIL_NATIVE_ROOT` picks the checkout that holds `.vite/sidecar/sidecar.cjs`. Run `pnpm native:icons` after changing the icon list in `scripts/native-icons.mjs`.
+`FLUXMAIL_NODE` picks the Node binary and `FLUXMAIL_NATIVE_ROOT` picks the checkout that holds `.vite/sidecar/sidecar.cjs` for the bare binary. A bundle ignores both. Run `pnpm native:icons` after changing the icon list in `scripts/native-icons.mjs`.
+
+## Package it
+
+```bash
+pnpm native:package
+```
+
+This generates the third-party notices, builds the sidecar, the reader and the compose editor, compiles a release build and wraps it in `native/target/release/Fluxmail Native.app`. Don't start that bundle to try something: a release build ignores the test profile and fake mail, so it opens your real accounts.
+
+`native/scripts/bundle.sh` makes both bundles. A bundle holds everything the shell needs, so it runs without the repository or a Node install:
+
+- `Contents/MacOS/node`, the Node binary the sidecar runs on. The script takes it as its second argument, or from `FLUXMAIL_NODE` or `PATH`. It refuses a Node without the shell's architecture or one that links libraries outside macOS, such as Homebrew's. An official build from nodejs.org passes and keeps its own signature.
+- `Contents/Resources/sidecar`, the sidecar build, with the native modules the packaged Electron app ships: `better-sqlite3`'s prebuilt Node-API binary and `@node-rs/argon2` for the bundle's architecture. The script builds one architecture at a time.
+- The license files the Electron app's resources hold, which Settings opens, and Node's license as `NODE_LICENSE`.
+
+Before a release, the bundle still needs:
+
+- Notices for the shell's Rust crates. Their licenses are MIT, Apache-2.0, BSD, Zlib, Unicode, Unlicense, CC0, BSL-1.0 and MPL-2.0 alternatives, with no GPL, but nothing collects their license texts yet. `DISTRIBUTION_NOTICES.md` still describes the Electron and Chromium notices.
+- Signing and notarizing. The bundle is unsigned, and `node` needs the JIT entitlements in `build/entitlements.mac.plist` when it is signed again.
+- An updater. The sidecar runs the Electron app's update logic, but Electron's `autoUpdater` isn't there to download and install a release.
+
+On Apple silicon the release bundle is about 170 MB, against about 270 MB for the packaged Electron app. Node is 141 MB of it.
 
 ## Record it
 

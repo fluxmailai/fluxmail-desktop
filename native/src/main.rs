@@ -186,17 +186,48 @@ fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf8_lossy(&buffer).into_owned()))
 }
 
+/// The `Contents` folder of the app bundle the shell runs from, if it runs from one.
+fn bundle_contents() -> Option<PathBuf> {
+    contents_of(&std::env::current_exe().ok()?)
+}
+
+/// The `Contents` folder of the app bundle that holds `executable` in `Contents/MacOS`.
+fn contents_of(executable: &Path) -> Option<PathBuf> {
+    let macos = executable.parent()?;
+    let contents = macos.parent()?;
+    let in_bundle = macos.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && contents.parent()?.extension()? == "app";
+    in_bundle.then(|| contents.to_path_buf())
+}
+
+/// A bundle carries its own Node and sidecar, which `native/scripts/bundle.sh` copies in. A bare
+/// binary runs the repository's sidecar build with the `node` on `PATH`, or the ones that
+/// `FLUXMAIL_NATIVE_ROOT` and `FLUXMAIL_NODE` name.
 fn sidecar_config(user_data_dir: PathBuf) -> SidecarConfig {
-    let root = std::env::var_os("FLUXMAIL_NATIVE_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+    let (node, script, resources) = match bundle_contents() {
+        Some(contents) => (
+            contents.join("MacOS/node"),
+            contents.join("Resources/sidecar/sidecar.cjs"),
+            Some(contents.join("Resources")),
+        ),
+        None => {
+            let root = std::env::var_os("FLUXMAIL_NATIVE_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+            let node = std::env::var_os("FLUXMAIL_NODE")
+                .map(PathBuf::from)
+                .unwrap_or_else(find_node);
+            (node, root.join(".vite/sidecar/sidecar.cjs"), None)
+        }
+    };
+    log::debug!("sidecar: {} {}", node.display(), script.display());
     SidecarConfig {
-        node: std::env::var_os("FLUXMAIL_NODE")
-            .map(PathBuf::from)
-            .unwrap_or_else(find_node),
-        script: root.join(".vite/sidecar/sidecar.cjs"),
+        node,
+        script,
         user_data_dir,
         version: app_version(),
+        resources,
     }
 }
 
@@ -222,9 +253,7 @@ fn app_version() -> String {
 /// Says why the app quit when it was opened as `Fluxmail Native.app`, from Finder or `open`,
 /// where nobody sees its error output. Scripts that run the binary itself get stderr only.
 fn show_startup_error(error: &anyhow::Error) {
-    let in_bundle = std::env::current_exe()
-        .is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/MacOS/"));
-    if !in_bundle
+    if bundle_contents().is_none()
         || std::io::stderr().is_terminal()
         || std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
     {
@@ -345,6 +374,24 @@ mod tests {
     use std::{os::unix::fs::symlink, process::Command};
 
     use super::*;
+
+    #[test]
+    fn finds_the_bundle_only_from_its_executable_folder() {
+        assert_eq!(
+            contents_of(Path::new(
+                "/Apps/Fluxmail Native.app/Contents/MacOS/fluxmail"
+            )),
+            Some(PathBuf::from("/Apps/Fluxmail Native.app/Contents"))
+        );
+        assert_eq!(
+            contents_of(Path::new("/repo/native/target/debug/fluxmail")),
+            None
+        );
+        assert_eq!(
+            contents_of(Path::new("/Apps/Folder/Contents/MacOS/fluxmail")),
+            None
+        );
+    }
 
     fn profile(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!(

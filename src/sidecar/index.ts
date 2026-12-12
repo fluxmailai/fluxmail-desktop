@@ -108,6 +108,8 @@ process.env.FLUXMAIL_DATA_DIR ??= path.join(homedir(), ".fluxmail");
 
 const userDataDir = process.env.FLUXMAIL_DESKTOP_USER_DATA_DIR;
 const appVersion = process.env.FLUXMAIL_DESKTOP_VERSION ?? "0.0.0";
+// The app bundle's resources folder, with the license files, when the shell runs from a bundle.
+const resourcesPath = process.env.FLUXMAIL_DESKTOP_RESOURCES_PATH ?? "";
 const packaged = process.env.FLUXMAIL_DESKTOP_PACKAGED === "1";
 const fakeMail = !packaged && process.env.FLUXMAIL_DESKTOP_FAKE_MAIL === "1";
 
@@ -482,9 +484,9 @@ function registerHandlers(): void {
   });
   handle(IPC.systemOpenLegalNotices, z.undefined(), z.void(), () =>
     openLegalNotices({
-      // The shell runs the service from the repository's `.vite/sidecar` until it is packaged.
-      isPackaged: false,
-      resourcesPath: "",
+      // A bare shell binary runs the service from the repository's `.vite/sidecar`.
+      isPackaged: Boolean(resourcesPath),
+      resourcesPath,
       repositoryRoot: path.resolve(__dirname, "../.."),
       openPath: (filePath) =>
         new Promise((resolve) =>

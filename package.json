@@ -20,6 +20,7 @@
     "test:e2e": "electron-forge package && playwright test",
     "native:icons": "node scripts/native-icons.mjs",
     "native:build": "vite build --config vite.sidecar.config.ts && vite build --config vite.reader.config.ts && vite build --config vite.editor.config.ts && cargo build --manifest-path native/Cargo.toml && bash native/scripts/bundle.sh",
+    "native:package": "pnpm notices:generate && vite build --config vite.sidecar.config.ts && vite build --config vite.reader.config.ts && vite build --config vite.editor.config.ts && cargo build --release --manifest-path native/Cargo.toml && bash native/scripts/bundle.sh release",
     "native:start": "pnpm native:build && native/target/debug/fluxmail",
     "native:capture": "bash native/scripts/capture.sh",
     "postinstall": "install-electron"
