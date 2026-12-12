@@ -19,8 +19,12 @@ export interface UpdateClient {
   quitAndInstall(): void;
 }
 
+/** The Electron app, or the GPUI shell's bundle, which releases offer from a feed of its own. */
+export type UpdateProduct = "electron" | "native";
+
 interface DesktopUpdaterOptions {
   arch: string;
+  product?: UpdateProduct;
   onStatus(status: UpdateStatus): void;
   onInstallFailed(): void;
 }
@@ -29,8 +33,9 @@ function checkFailedStatus(manual: boolean): UpdateStatus {
   return manual ? { state: "failed", stage: "check" } : { state: "idle" };
 }
 
-export function updateFeedUrl(arch: string): string {
-  return `${RELEASES_URL}/latest/download/RELEASES-darwin-${arch}.json`;
+export function updateFeedUrl(arch: string, product: UpdateProduct = "electron"): string {
+  const prefix = product === "native" ? "RELEASES-native" : "RELEASES";
+  return `${RELEASES_URL}/latest/download/${prefix}-darwin-${arch}.json`;
 }
 
 export class DesktopUpdater {
@@ -65,7 +70,9 @@ export class DesktopUpdater {
         this.options.onInstallFailed();
         return;
       }
-      // A downloaded update is still installed on the next launch, so keep offering it.
+      // Keep offering a downloaded update. Squirrel.Mac installs it on the next launch anyway. The
+      // native app's client installs only through Restart to update, and downloads it again on
+      // the next launch.
       if (this.ready) return;
       const manual = this.manualCheck;
       this.manualCheck = false;
@@ -92,7 +99,10 @@ export class DesktopUpdater {
       });
       this.setStatus(withVersion.success ? withVersion.data : { state: "ready" });
     });
-    this.client.setFeedURL({ url: updateFeedUrl(this.options.arch), serverType: "json" });
+    this.client.setFeedURL({
+      url: updateFeedUrl(this.options.arch, this.options.product),
+      serverType: "json",
+    });
     this.check(false);
     this.checkTimer = setInterval(() => this.check(false), UPDATE_CHECK_INTERVAL_MS);
   }
@@ -121,7 +131,13 @@ export class DesktopUpdater {
 
   install(): void {
     this.installStarted = true;
-    this.client.quitAndInstall();
+    try {
+      this.client.quitAndInstall();
+    } catch (error) {
+      // The GPUI shell's client throws when it can't start the install, and the app stays open.
+      this.installStarted = false;
+      throw error;
+    }
   }
 
   private setStatus(status: UpdateStatus): void {

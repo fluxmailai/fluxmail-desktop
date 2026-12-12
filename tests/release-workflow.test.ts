@@ -24,4 +24,15 @@ describe("Release workflow", () => {
     );
     expect(releaseWorkflow).toContain("-name 'RELEASES-darwin-*.json'");
   });
+
+  it("builds the native app every time but publishes it only when asked", () => {
+    expect(releaseWorkflow).toContain("pnpm native:package && bash native/scripts/make.sh");
+    // A native failure holds up the release only once the native app is published.
+    expect(
+      releaseWorkflow.match(/continue-on-error: \$\{\{ vars\.PUBLISH_NATIVE != 'true' \}\}/g),
+    ).toHaveLength(3);
+    expect(releaseWorkflow).toContain("PUBLISH_NATIVE: ${{ vars.PUBLISH_NATIVE }}");
+    expect(releaseWorkflow).toContain("find release -type f -name 'Fluxmail-Native-*' -delete");
+    expect(releaseWorkflow).toContain("-name 'RELEASES-native-darwin-*.json'");
+  });
 });

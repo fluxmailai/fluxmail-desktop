@@ -13,12 +13,14 @@ import { formatAddresses, replyRecipient } from "../shared/addresses";
 import {
   applyContentScaling,
   buildEmailDocument,
+  hasRemoteImages,
   textToHtml,
 } from "../renderer/components/EmailHtml";
 import { composerBody } from "../renderer/email/composer-body";
 import { editorHtmlFromEmail, emailHtmlFromEditor } from "../renderer/email/editor-html";
 import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
 import { isReplySubject, quotedReplyTarget } from "../renderer/email/quoted-reply";
+import { collectRemoteImageUrls } from "../renderer/email/remote-images";
 import { quotedReplyCitation } from "../shared/quoted-reply";
 
 type Command =
@@ -63,7 +65,26 @@ type ShellMessage =
       cc: string;
       bcc: string;
       attachments: ComposeAttachment[];
-    };
+    }
+  /** Remote image URLs in the quoted message for the shell to sign through the image relay. */
+  | { type: "proxy"; requestId: number; urls: string[] }
+  /** A line for the shell's log, for demos. */
+  | { type: "log"; text: string };
+
+/** The image settings, as the reader gets them. */
+interface ImagePolicy {
+  blockRemoteImages: boolean;
+  /** The saved "load images through the relay" preference. */
+  imageRelay: boolean;
+  /** Whether the license includes the relay. */
+  imageRelayAvailable: boolean;
+}
+
+/** The quoted message's remote images, as in the Electron composer's `EmailHtml`. */
+type RemoteImages =
+  | { status: "blocked" }
+  | { status: "loading"; requestId: number }
+  | { status: "loaded"; relayUrls?: Record<string, string> };
 
 interface Theme {
   background: string;
@@ -86,6 +107,12 @@ declare global {
       openLink(url: string): void;
       /** The message a reply answers, shown under the text behind a toggle. */
       setQuoted(message: MailMessage | null): void;
+      /** The image settings, which decide whether the quoted message's remote images load. */
+      setImagePolicy(policy: ImagePolicy): void;
+      /** Answers a `proxy` message: relay URLs, or `null` to keep the images blocked. */
+      relayed(requestId: number, relayUrls: Record<string, string> | null): void;
+      /** Logs the quoted message's state and its images' addresses, for demos. */
+      describeQuoted(): void;
       openDraft(input: {
         draft: MailMessage;
         /** The conversation's other messages, oldest first. */
@@ -117,6 +144,16 @@ const quotedToggle = document.getElementById("quoted-toggle")!;
 const quotedContent = document.getElementById("quoted-content")!;
 let lastState = "";
 let quotedMessage: MailMessage | null = null;
+// Until the shell sends the settings, remote images stay blocked.
+let imagePolicy: ImagePolicy = {
+  blockRemoteImages: true,
+  imageRelay: true,
+  imageRelayAvailable: false,
+};
+// Whether "Load remote images" was pressed for the quoted message, and what came of it.
+let imagesRequested = false;
+let quotedImages: RemoteImages | null = null;
+let nextRequestId = 1;
 let darkMode = false;
 
 const editor = new Editor({
@@ -207,9 +244,34 @@ quotedToggle.addEventListener("click", () => {
 });
 
 /**
+ * Decides whether the quoted message's remote images load, and through what, as the reader does.
+ * With the relay on, images only load through relay URLs the shell asks the mail service to
+ * sign; if the relay is unavailable or signing fails, they stay blocked rather than loading from
+ * the sender.
+ */
+function quotedImageState(rawHtml: string): RemoteImages {
+  if (quotedImages) return quotedImages;
+  let state: RemoteImages;
+  if (imagePolicy.blockRemoteImages && !imagesRequested) state = { status: "blocked" };
+  else if (!imagePolicy.imageRelay) state = { status: "loaded" };
+  else if (!imagePolicy.imageRelayAvailable) state = { status: "blocked" };
+  else {
+    const urls = collectRemoteImageUrls(rawHtml);
+    if (!urls.length) state = { status: "loaded", relayUrls: {} };
+    else {
+      const requestId = nextRequestId++;
+      state = { status: "loading", requestId };
+      post({ type: "proxy", requestId, urls });
+    }
+  }
+  quotedImages = state;
+  return state;
+}
+
+/**
  * Shows the quoted message as the reader shows a message, sanitized by the Electron app's
- * `buildEmailDocument` in a frame without scripts. Remote images stay blocked, since the
- * editor page loads only data URLs.
+ * `buildEmailDocument` in a frame without scripts, with the reader's "Load remote images" button
+ * while its remote images are blocked.
  */
 function renderQuoted(): void {
   quotedBlock.hidden = !quotedMessage;
@@ -224,11 +286,37 @@ function renderQuoted(): void {
     textToHtml(quotedMessage.body?.text || quotedMessage.snippet || "", {
       reply: isReplySubject(quotedMessage.subject),
     });
+  const images = quotedImageState(rawHtml);
+  const loadImages = images.status === "loaded";
+  if (!loadImages && hasRemoteImages(rawHtml)) {
+    const unavailable = imagePolicy.imageRelay && !imagePolicy.imageRelayAvailable;
+    const banner = document.createElement("button");
+    banner.type = "button";
+    banner.className = "remote-images";
+    banner.textContent = unavailable
+      ? "Image relay unavailable"
+      : images.status === "loading"
+        ? "Loading images…"
+        : "Load remote images";
+    banner.disabled = unavailable || images.status === "loading";
+    banner.addEventListener("click", () => {
+      imagesRequested = true;
+      quotedImages = null;
+      renderQuoted();
+    });
+    body.append(banner);
+  }
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = quotedMessage.subject || "Quoted message";
-  frame.srcdoc = buildEmailDocument(rawHtml, {}, false, darkMode);
+  frame.srcdoc = buildEmailDocument(
+    rawHtml,
+    {},
+    loadImages,
+    darkMode,
+    images.status === "loaded" ? images.relayUrls : undefined,
+  );
   frame.addEventListener("load", () => {
     const frameDocument = frame.contentDocument;
     if (!frameDocument) return;
@@ -255,10 +343,43 @@ function renderQuoted(): void {
 
 window.fluxmailEditor = {
   setQuoted(message) {
+    if (message?.id !== quotedMessage?.id) {
+      imagesRequested = false;
+      quotedImages = null;
+    }
     quotedMessage = message;
     quotedContent.hidden = true;
     quotedToggle.title = "Show quoted message";
     renderQuoted();
+  },
+  setImagePolicy(policy) {
+    if (JSON.stringify(policy) === JSON.stringify(imagePolicy)) return;
+    imagePolicy = policy;
+    quotedImages = null;
+    renderQuoted();
+  },
+  relayed(requestId, relayUrls) {
+    if (quotedImages?.status !== "loading" || quotedImages.requestId !== requestId) return;
+    quotedImages = relayUrls ? { status: "loaded", relayUrls } : { status: "blocked" };
+    if (!relayUrls) imagesRequested = false;
+    renderQuoted();
+  },
+  describeQuoted() {
+    const banner = quotedContent.querySelector<HTMLButtonElement>(".remote-images");
+    const frame = quotedContent.querySelector("iframe");
+    const images = [...(frame?.contentDocument?.images ?? [])].map(
+      (image) => image.getAttribute("src") ?? "(none)",
+    );
+    post({
+      type: "log",
+      text: [
+        quotedMessage ? `quoted ${quotedContent.hidden ? "hidden" : "shown"}` : "no quote",
+        banner
+          ? `button "${banner.textContent}"${banner.disabled ? " disabled" : ""}`
+          : "no button",
+        `images ${images.join(", ") || "none"}`,
+      ].join(" | "),
+    });
   },
   openLink(url) {
     post(linkMessage(url));

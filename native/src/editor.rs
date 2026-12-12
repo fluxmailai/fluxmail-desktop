@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 use anyhow::Result;
 use futures::{StreamExt as _, future, stream::LocalBoxStream};
 use gpui::{App, Rgba, Window};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -48,6 +48,16 @@ pub enum EditorMessage {
     Mailto(crate::model::MailtoFields),
     /// What `openDraft` worked out, once the draft's own text is in the editor.
     Draft(Box<OpenedDraft>),
+    /// A line for the log, for demos.
+    Log {
+        text: String,
+    },
+    /// Asks the shell to sign the quoted message's remote image URLs through the image relay.
+    Proxy {
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        urls: Vec<String>,
+    },
     /// WebKit's content process ended. The page is reloading, and posts `Loaded` again.
     #[serde(skip)]
     Ended,
@@ -92,6 +102,27 @@ pub struct OpenedDraft {
 pub enum EditorKey {
     Send,
     Escape,
+}
+
+/// The image settings that decide whether the quoted message's remote images load, as the
+/// reader's options do. The fields match the page's `ImagePolicy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImagePolicy {
+    pub block_remote_images: bool,
+    pub image_relay: bool,
+    pub image_relay_available: bool,
+}
+
+/// Before the settings arrive, remote images stay blocked.
+impl Default for ImagePolicy {
+    fn default() -> Self {
+        Self {
+            block_remote_images: true,
+            image_relay: true,
+            image_relay_available: false,
+        }
+    }
 }
 
 pub struct EditorView {
@@ -142,6 +173,29 @@ impl EditorView {
     pub fn set_quoted(&mut self, message: &Value) {
         self.web
             .run(format!("window.fluxmailEditor.setQuoted({message});"));
+    }
+
+    pub fn set_image_policy(&mut self, policy: ImagePolicy) {
+        let policy = json!(policy);
+        self.web
+            .run(format!("window.fluxmailEditor.setImagePolicy({policy});"));
+    }
+
+    /// The page load a [`EditorMessage::Proxy`] request came from, for [`Self::relayed`].
+    pub fn page(&self) -> u64 {
+        self.web.page()
+    }
+
+    /// Answers a [`EditorMessage::Proxy`] request from `page`: relay URLs, or `None` to keep
+    /// images blocked. An answer for a page that has since reloaded is dropped.
+    pub fn relayed(&mut self, page: u64, request_id: u64, relay_urls: Option<&Value>) {
+        if page != self.web.page() {
+            return;
+        }
+        let relay_urls = relay_urls.cloned().unwrap_or(Value::Null);
+        self.web.run(format!(
+            "window.fluxmailEditor.relayed({request_id}, {relay_urls});"
+        ));
     }
 
     /// Asks the page what a clicked link opens: the browser, or the composer for a mailto link.
