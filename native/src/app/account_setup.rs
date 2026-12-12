@@ -485,8 +485,8 @@ impl AccountSetup {
             this.update(cx, |this, cx| {
                 this.set_busy(false, cx);
                 match result {
-                    Ok(account) => {
-                        log::debug!("connected {}", account.email);
+                    Ok(_) => {
+                        log::debug!("connected an account");
                         cx.emit(AccountSetupEvent::Connected);
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
@@ -647,7 +647,7 @@ impl AccountSetup {
                 this.set_busy(false, cx);
                 match result {
                     Ok(result) if result.warnings.is_empty() => {
-                        log::debug!("connected {}", result.account.email);
+                        log::debug!("connected an account");
                         cx.emit(AccountSetupEvent::Connected);
                     }
                     Ok(result) => {

@@ -45,6 +45,25 @@ pub struct WebView {
     page: u64,
 }
 
+/// The name the page posts its messages to, as `window.webkit.messageHandlers.fluxmail`.
+const HANDLER: &str = "fluxmail";
+
+impl Drop for WebView {
+    /// Lets go of the message handler, which the content controller would otherwise keep, along
+    /// with the sender it owns, after the web view is gone.
+    fn drop(&mut self) {
+        // SAFETY: `web_view` is the live WKWebView this owns, on the main thread.
+        unsafe {
+            let configuration: Retained<AnyObject> = msg_send![&*self.web_view, configuration];
+            let controller: Retained<AnyObject> = msg_send![&*configuration, userContentController];
+            let _: () = msg_send![
+                &*controller,
+                removeScriptMessageHandlerForName: &*ns_string(HANDLER)
+            ];
+        }
+    }
+}
+
 impl WebView {
     /// Creates a web view that shows `shell`, a page whose policy allows no script loads, with
     /// `page_script` injected once it has loaded. The page posts messages as JSON strings to
@@ -87,7 +106,7 @@ impl WebView {
             let _: () = msg_send![
                 &*content_controller,
                 addScriptMessageHandler: &*message_handler(sender.clone()),
-                name: &*ns_string("fluxmail")
+                name: &*ns_string(HANDLER)
             ];
 
             let web_view: Allocated<AnyObject> = msg_send![class!(WKWebView), alloc];
@@ -240,10 +259,28 @@ pub(crate) fn ns_string(text: &str) -> Retained<AnyObject> {
     unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
 }
 
+/// The ivar where the message handler and the navigation delegate keep the Rust value they own.
+const SENDER: &CStr = c"sender";
+
+/// Frees the `T` an object keeps in its `SENDER` ivar, then lets NSObject free the object. A
+/// handler or delegate goes away with its web view, so each composer's frees its own.
+extern "C" fn dealloc<T>(this: *mut AnyObject, _: Sel) {
+    // SAFETY: AppKit calls this once, on an object of a class built below, whose ivar holds a
+    // `Box<T>` written when it was made, or null.
+    unsafe {
+        let this = &*this;
+        if let Some(ivar) = this.class().instance_variable(SENDER) {
+            let value = *ivar.load::<*mut c_void>(this);
+            if !value.is_null() {
+                drop(Box::from_raw(value.cast::<T>()));
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSObject)), dealloc];
+    }
+}
+
 /// Creates the object the page posts its messages to, as JSON strings.
 fn message_handler(sender: mpsc::UnboundedSender<WebEvent>) -> Retained<AnyObject> {
-    const SENDER: &CStr = c"sender";
-
     extern "C" fn received(this: &AnyObject, _: Sel, _: *mut AnyObject, message: *mut AnyObject) {
         let Some(ivar) = this.class().instance_variable(SENDER) else {
             return;
@@ -251,6 +288,13 @@ fn message_handler(sender: mpsc::UnboundedSender<WebEvent>) -> Retained<AnyObjec
         // SAFETY: The ivar holds the sender leaked below, and WebKit passes a live
         // `WKScriptMessage`. The body is checked to be a string before it is read.
         unsafe {
+            // Only the page's own script may post. Mail is shown in frames, which can't run
+            // script today, but a message from one must never open links or archive mail.
+            let frame: *mut AnyObject = msg_send![message, frameInfo];
+            if frame.is_null() || !msg_send![frame, isMainFrame] {
+                log::warn!("ignored a page message that didn't come from its main frame");
+                return;
+            }
             let sender = *ivar.load::<*mut c_void>(this);
             let sender = &*sender.cast::<mpsc::UnboundedSender<WebEvent>>();
             let body: *mut AnyObject = msg_send![message, body];
@@ -281,11 +325,15 @@ fn message_handler(sender: mpsc::UnboundedSender<WebEvent>) -> Retained<AnyObjec
                 sel!(userContentController:didReceiveScriptMessage:),
                 received as extern "C" fn(_, _, _, _),
             );
+            builder.add_method(
+                sel!(dealloc),
+                dealloc::<mpsc::UnboundedSender<WebEvent>> as extern "C" fn(_, _),
+            );
         }
         builder.register()
     });
     // SAFETY: The class was built from NSObject above. The web view's content controller keeps
-    // the handler for as long as the window lives, so the sender is never freed while used.
+    // the handler while the web view lives, and its `dealloc` frees the sender.
     unsafe {
         let handler: Allocated<AnyObject> = msg_send![*class, alloc];
         let handler: Retained<AnyObject> = msg_send![handler, init];
@@ -313,7 +361,6 @@ fn navigation_delegate(
 ) -> Retained<AnyObject> {
     const ALLOW: isize = 1;
     const CANCEL: isize = 0;
-    const SENDER: &CStr = c"sender";
 
     /// Reloads the page after WebKit's content process ends, which would otherwise leave the
     /// view blank.
@@ -404,11 +451,15 @@ fn navigation_delegate(
                 sel!(webViewWebContentProcessDidTerminate:),
                 ended as extern "C" fn(_, _, _),
             );
+            builder.add_method(
+                sel!(dealloc),
+                dealloc::<DelegateState> as extern "C" fn(_, _),
+            );
         }
         builder.register()
     });
-    // SAFETY: The class was built from NSObject above. The web view's owner keeps the delegate
-    // for as long as the window lives, so the state is never freed while used.
+    // SAFETY: The class was built from NSObject above. `WebView` keeps the delegate while the
+    // web view lives, and its `dealloc` frees the state.
     unsafe {
         let delegate: Allocated<AnyObject> = msg_send![*class, alloc];
         let delegate: Retained<AnyObject> = msg_send![delegate, init];

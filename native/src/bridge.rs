@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -62,7 +62,9 @@ pub enum Notice {
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, AppError>>>>>;
 
 pub struct Bridge {
-    stdin: Mutex<Option<ChildStdin>>,
+    /// Lines for the writer thread, which owns the service's stdin. Writing there could block
+    /// on a full pipe while the service is busy, and requests come from the UI thread.
+    lines: Mutex<Option<std::sync::mpsc::Sender<String>>>,
     child: Mutex<Child>,
     next_id: AtomicU64,
     pending: Pending,
@@ -114,6 +116,21 @@ impl Bridge {
         let pending: Pending = Arc::default();
         let (notices, receiver) = mpsc::unbounded();
 
+        let (lines, queued) = std::sync::mpsc::channel::<String>();
+        thread::Builder::new()
+            .name("fluxmail-sidecar-writer".into())
+            .spawn(move || {
+                let mut stdin = stdin;
+                // Ends when the bridge stops sending, which closes stdin. A failed write means
+                // the service has exited, and the reader then fails every waiting request.
+                for line in queued {
+                    if let Err(error) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
+                        log::warn!("could not write to the mail service: {error}");
+                        break;
+                    }
+                }
+            })?;
+
         let reader_pending = pending.clone();
         thread::Builder::new()
             .name("fluxmail-sidecar".into())
@@ -137,7 +154,7 @@ impl Bridge {
 
         Ok((
             Arc::new(Self {
-                stdin: Mutex::new(Some(stdin)),
+                lines: Mutex::new(Some(lines)),
                 child: Mutex::new(child),
                 next_id: AtomicU64::new(1),
                 pending,
@@ -170,19 +187,18 @@ impl Bridge {
     }
 
     fn write_line(&self, line: &str) -> Result<()> {
-        let mut stdin = self.stdin.lock().unwrap();
-        let stdin = stdin
-            .as_mut()
-            .ok_or_else(|| anyhow!("The mail service stopped."))?;
-        stdin.write_all(line.as_bytes())?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
-        Ok(())
+        self.lines
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|lines| lines.send(line.to_owned()).ok())
+            .ok_or_else(|| anyhow!("The mail service stopped."))
     }
 
-    /// Closes stdin, which tells the service to save its state and exit, then waits for it.
+    /// Closes stdin once the lines already sent are written, which tells the service to save
+    /// its state and exit, then waits for it.
     pub fn shutdown(&self) {
-        self.stdin.lock().unwrap().take();
+        self.lines.lock().unwrap().take();
         let mut child = self.child.lock().unwrap();
         for _ in 0..50 {
             if matches!(child.try_wait(), Ok(Some(_))) {

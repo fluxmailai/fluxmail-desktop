@@ -154,7 +154,8 @@ pub fn show_new_mail(window_active: bool, title: &str, body: &str) {
 /// Electron's first notification does.
 fn notify(title: &str, body: &str) {
     if !has_bundle_identifier() {
-        log::info!("new mail notification (not shown outside an app bundle): {title}: {body}");
+        // The title and body name the sender and subject, which stay out of logs.
+        log::info!("a new mail notification wasn't shown outside an app bundle");
         return;
     }
     static AUTHORIZATION_REQUESTED: AtomicBool = AtomicBool::new(false);

@@ -60,8 +60,8 @@ impl MailWindow {
             this.update(cx, |this, cx| {
                 this.connecting = false;
                 match result {
-                    Ok(account) => {
-                        log::debug!("connected {}", account.email);
+                    Ok(_) => {
+                        log::debug!("connected an account");
                         this.account_connected(cx);
                     }
                     Err(error) if from_onboarding => {

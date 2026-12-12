@@ -1057,9 +1057,11 @@ impl Composer {
         .detach();
     }
 
-    /// Deletes the draft, if one was saved, and closes.
+    /// Deletes the draft, if one was saved, and closes. Does nothing while the message is
+    /// closing or sending: closing saves the draft again after its last save, which would bring
+    /// back a draft deleted here.
     pub fn discard(&mut self, cx: &mut Context<Self>) {
-        if self.sending {
+        if self.sending || self.finishing {
             return;
         }
         self.finishing = true;

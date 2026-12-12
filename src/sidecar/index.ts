@@ -679,8 +679,11 @@ async function main(): Promise<void> {
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code !== "incompatible_store") throw error;
     startupError = error;
+    await analytics?.shutdown().catch(() => undefined);
     cache?.close();
     runtime = null;
+    analytics = null;
+    cache = null;
   }
   registerHandlers();
   const lines = createInterface({ input: process.stdin });

@@ -162,7 +162,7 @@ impl Composer {
         if choice.account_id != self.account_id && self.locks_account() {
             return cx.notify();
         }
-        log::debug!("sending from {}", choice.email);
+        log::debug!("chose an address to send from");
         self.account_id = choice.account_id;
         self.from = Some(choice.email);
         self.changed(cx);
