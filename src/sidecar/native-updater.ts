@@ -8,7 +8,7 @@
  * Installing starts a detached script that waits for the shell to quit, swaps the bundles, and
  * opens the new one.
  */
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { constants } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
@@ -19,6 +19,7 @@ import type { UpdateClient } from "../main/updater";
 const run = promisify(execFile);
 
 export type Runner = (command: string, args: string[]) => Promise<{ stdout: string }>;
+export type SyncRunner = (command: string, args: string[]) => void;
 
 interface NativeUpdateClientOptions {
   /** The running app bundle, which the update replaces. */
@@ -30,6 +31,8 @@ interface NativeUpdateClientOptions {
   shellPid: number;
   fetch?: typeof fetch;
   run?: Runner;
+  /** Checks the staged bundle again just before it installs. Tests replace it. */
+  runSync?: SyncRunner;
   /** Starts the install script. Tests replace it. */
   startInstaller?: (script: string, args: string[]) => void;
 }
@@ -40,14 +43,20 @@ interface FeedRelease {
   url: string;
 }
 
-/** Waits for the shell to quit, swaps the bundles, keeps the old one if that fails, and reopens. */
+/**
+ * Waits for the shell to quit, checks the new bundle's signature once more, swaps the bundles,
+ * and opens the app. If the check or a move fails, the old app stays and opens again.
+ */
 export const INSTALL_SCRIPT = `
-pid="$1"; app="$2"; update="$3"
+pid="$1"; app="$2"; update="$3"; requirement="$4"
 for _ in $(seq 1 600); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$pid" 2>/dev/null && exit 1
+if ! codesign --verify --deep --strict "$update" || ! codesign --verify "-R=$requirement" "$update"; then
+  open "$app"; exit 1
+fi
 backup="$(dirname "$update")/previous.app"
 rm -rf "$backup"
-mv "$app" "$backup" || exit 1
+mv "$app" "$backup" || { open "$app"; exit 1; }
 if ! mv "$update" "$app"; then mv "$backup" "$app"; open "$app"; exit 1; fi
 rm -rf "$backup"
 open "$app"
@@ -90,13 +99,17 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
   private feedUrl?: string;
   private checking = false;
   private staged?: string;
+  private requirement?: string;
   private readonly fetch: typeof fetch;
   private readonly run: Runner;
+  private readonly runSync: SyncRunner;
 
   constructor(private readonly options: NativeUpdateClientOptions) {
     super();
     this.fetch = options.fetch ?? fetch;
     this.run = options.run ?? ((command, args) => run(command, args));
+    this.runSync =
+      options.runSync ?? ((command, args) => void execFileSync(command, args, { stdio: "ignore" }));
   }
 
   setFeedURL(options: { url: string }): void {
@@ -116,7 +129,12 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
   }
 
   quitAndInstall(): void {
-    if (!this.staged) throw new Error("No update has been downloaded.");
+    const { staged, requirement } = this;
+    if (!staged || !requirement) throw new Error("No update has been downloaded.");
+    // The staged bundle sat in a folder the user can write to since it downloaded, so check it
+    // again now, as Squirrel.Mac does before it installs. The script checks once more after the
+    // shell quits.
+    this.verify(staged, requirement);
     const start =
       this.options.startInstaller ??
       ((script: string, args: string[]) =>
@@ -124,7 +142,39 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
           detached: true,
           stdio: "ignore",
         }).unref());
-    start(INSTALL_SCRIPT, [String(this.options.shellPid), this.options.appPath, this.staged]);
+    start(INSTALL_SCRIPT, [
+      String(this.options.shellPid),
+      this.options.appPath,
+      staged,
+      requirement,
+    ]);
+  }
+
+  private verify(bundle: string, requirement: string): void {
+    try {
+      this.runSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
+      this.runSync("/usr/bin/codesign", ["--verify", `-R=${requirement}`, bundle]);
+    } catch {
+      this.staged = undefined;
+      throw new Error("The downloaded update is no longer intact.");
+    }
+  }
+
+  /**
+   * The running app's designated requirement, which an update must meet. An ad hoc signature's
+   * requirement names its own code hash, which no other build meets, so it can't update.
+   */
+  private async designatedRequirement(): Promise<string> {
+    const { stdout } = await this.run("/usr/bin/codesign", [
+      "--display",
+      "-r-",
+      this.options.appPath,
+    ]);
+    const requirement = /designated => (.+)/.exec(stdout)?.[1]?.trim();
+    if (!requirement || requirement.startsWith("cdhash")) {
+      throw new Error("This build isn't signed in a way that lets it install updates.");
+    }
+    return requirement;
   }
 
   private async check(): Promise<void> {
@@ -141,15 +191,18 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
       this.emit("update-not-available");
       return;
     }
-    this.emit("update-available");
+    // Checked before anything downloads, so a build that can't update never fetches one.
+    const requirement = await this.designatedRequirement();
     // The app's folder must take the new bundle, as Squirrel.Mac requires.
     await access(path.dirname(this.options.appPath), constants.W_OK);
-    this.staged = await this.download(release);
+    this.emit("update-available");
+    this.staged = await this.download(release, requirement);
+    this.requirement = requirement;
     this.emit("update-downloaded", {}, "", release.name);
   }
 
   /** Downloads and unpacks the release, checks its signature, and returns the new bundle. */
-  private async download(release: FeedRelease): Promise<string> {
+  private async download(release: FeedRelease, requirement: string): Promise<string> {
     await mkdir(this.options.workDir, { recursive: true });
     for (const entry of await readdir(this.options.workDir)) {
       await rm(path.join(this.options.workDir, entry), { recursive: true, force: true });
@@ -166,15 +219,6 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
     if (apps.length !== 1) throw new Error("The update doesn't hold one app.");
     const update = path.join(unpacked, apps[0]!);
 
-    const { stdout } = await this.run("/usr/bin/codesign", [
-      "--display",
-      "-r-",
-      this.options.appPath,
-    ]);
-    const requirement = /designated => (.+)/.exec(stdout)?.[1]?.trim();
-    if (!requirement || requirement.startsWith("cdhash")) {
-      throw new Error("This build isn't signed in a way that lets it install updates.");
-    }
     await this.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", update]);
     await this.run("/usr/bin/codesign", ["--verify", `-R=${requirement}`, update]);
     return update;

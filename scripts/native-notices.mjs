@@ -54,10 +54,7 @@ SOFTWARE.`;
 /** Whether an SPDX expression, or Cargo's older `MIT/Apache-2.0` form, has a permitted reading. */
 export function licensePermitted(expression) {
   const allows = (text) => {
-    const value = text
-      .trim()
-      .replace(/^\((.*)\)$/, "$1")
-      .trim();
+    const value = unwrap(text.trim());
     const alternatives = splitTop(value, /\s+OR\s+|\s*\/\s*/);
     if (alternatives.length > 1) return alternatives.some(allows);
     const required = splitTop(value, /\s+AND\s+/);
@@ -65,6 +62,18 @@ export function licensePermitted(expression) {
     return permitted.has(value);
   };
   return Boolean(expression) && allows(expression);
+}
+
+/** Drops parentheses around the whole expression, but not around `(A) AND (B)`'s first part. */
+function unwrap(text) {
+  if (!text.startsWith("(") || !text.endsWith(")")) return text;
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    if (text[index] === ")") depth -= 1;
+    if (depth === 0 && index < text.length - 1) return text;
+  }
+  return unwrap(text.slice(1, -1).trim());
 }
 
 /** Splits at `separator` outside parentheses. */

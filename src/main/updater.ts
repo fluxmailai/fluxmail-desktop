@@ -70,7 +70,9 @@ export class DesktopUpdater {
         this.options.onInstallFailed();
         return;
       }
-      // A downloaded update is still installed on the next launch, so keep offering it.
+      // Keep offering a downloaded update. Squirrel.Mac installs it on the next launch anyway. The
+      // native app's client installs only through Restart to update, and downloads it again on
+      // the next launch.
       if (this.ready) return;
       const manual = this.manualCheck;
       this.manualCheck = false;

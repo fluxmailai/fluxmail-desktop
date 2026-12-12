@@ -25,7 +25,8 @@ fail() {
 
 [ -d "$app/Contents/MacOS" ] || fail "$app isn't an app bundle. Run pnpm native:package first."
 
-identity="$(printf '%s' "${APPLE_SIGNING_IDENTITY:-}" | xargs)"
+# Trimmed as forge.config.ts trims it. xargs would choke on an apostrophe in the name.
+identity="$(printf '%s' "${APPLE_SIGNING_IDENTITY:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 keychain="${APPLE_SIGNING_KEYCHAIN:-}"
 notary=0
 for value in "${APPLE_API_KEY:-}" "${APPLE_API_KEY_ID:-}" "${APPLE_API_ISSUER:-}"; do

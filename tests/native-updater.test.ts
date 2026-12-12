@@ -58,6 +58,7 @@ describe("native updates", () => {
     feedBody?: unknown;
     feedStatus?: number;
     requirement?: string;
+    recheckFails?: boolean;
     verifyFails?: boolean;
     version?: string;
   }) {
@@ -80,6 +81,11 @@ describe("native updates", () => {
       return { stdout: "" };
     });
     const startInstaller = vi.fn();
+    const runSync = vi.fn((_command: string, args: string[]) => {
+      if (options.recheckFails && args.some((arg) => arg.startsWith("-R="))) {
+        throw new Error("a sealed resource is missing or invalid");
+      }
+    });
     const updates = new NativeUpdateClient({
       appPath,
       version: options.version ?? "1.2.0",
@@ -87,6 +93,7 @@ describe("native updates", () => {
       shellPid: 4242,
       fetch: fetch as typeof globalThis.fetch,
       run,
+      runSync,
       startInstaller,
     });
     updates.setFeedURL({ url: FEED_URL });
@@ -110,6 +117,7 @@ describe("native updates", () => {
       updates,
       fetch,
       run,
+      runSync,
       startInstaller,
       events,
       errors,
@@ -179,13 +187,31 @@ describe("native updates", () => {
     expect(args[1]).toBe(appPath);
     expect(args[2]).toMatch(/Fluxmail Native\.app$/);
     expect(existsSync(args[2])).toBe(true);
+    expect(args[3]).toBe(REQUIREMENT);
+    // The staged bundle is checked again just before the installer starts.
+    expect(check.runSync.mock.calls.map(([, args]) => args.slice(1, -1))).toEqual([
+      ["--deep", "--strict"],
+      [`-R=${REQUIREMENT}`],
+    ]);
   });
 
-  it("refuses an update for an ad hoc signed app", async () => {
+  it("refuses to install a staged update that no longer verifies", async () => {
+    const check = client({ recheckFails: true });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.events).toEqual(["available", "downloaded"]);
+    expect(() => check.updates.quitAndInstall()).toThrow(
+      "The downloaded update is no longer intact.",
+    );
+    expect(check.startInstaller).not.toHaveBeenCalled();
+  });
+
+  it("refuses an update for an ad hoc signed app before downloading it", async () => {
     const check = client({ requirement: 'cdhash H"430e12123872160c1b4f38bb5260fbdd23de5e0e"' });
     check.updates.checkForUpdates();
     await check.settled();
-    expect(check.events).toEqual(["available"]);
+    expect(check.events).toEqual([]);
+    expect(check.fetch).toHaveBeenCalledTimes(1);
     expect(check.errors).toEqual([
       "This build isn't signed in a way that lets it install updates.",
     ]);
@@ -200,18 +226,21 @@ describe("native updates", () => {
     expect(() => check.updates.quitAndInstall()).toThrow();
   });
 
-  it("swaps the bundles once the shell has quit, then opens the new one", async () => {
+  /** Runs INSTALL_SCRIPT with `open` and `codesign` stubbed on PATH. */
+  function install(signatureValid: boolean) {
     const current = appPath;
     writeFileSync(path.join(current, "version"), "old");
     const update = path.join(workDir, "1.3.0-x", "unpacked", "Fluxmail Native.app");
     mkdirSync(update, { recursive: true });
     writeFileSync(path.join(update, "version"), "new");
-    // `open` is looked up on PATH, so the test records it instead of launching anything.
+    // The test records `open` instead of launching anything, and decides what `codesign` says.
     const bin = path.join(root, "bin");
     mkdirSync(bin);
     const opened = path.join(root, "opened");
     writeFileSync(path.join(bin, "open"), `#!/bin/sh\nprintf '%s' "$1" > "${opened}"\n`);
+    writeFileSync(path.join(bin, "codesign"), `#!/bin/sh\nexit ${signatureValid ? 0 : 1}\n`);
     chmodSync(path.join(bin, "open"), 0o755);
+    chmodSync(path.join(bin, "codesign"), 0o755);
     // The shell stand-in runs in the background of a shell that exits, so launchd reaps it
     // when it ends, as it reaps the real shell. A child of this test would linger as a zombie.
     const shellPid = spawnSync("/bin/sh", ["-c", "sleep 0.5 >/dev/null 2>&1 & echo $!"], {
@@ -220,14 +249,26 @@ describe("native updates", () => {
 
     const result = spawnSync(
       "/bin/sh",
-      ["-c", INSTALL_SCRIPT, "fluxmail-update", shellPid, current, update],
+      ["-c", INSTALL_SCRIPT, "fluxmail-update", shellPid, current, update, REQUIREMENT],
       { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, encoding: "utf8" },
     );
+    return { result, current, update, opened };
+  }
 
+  it("swaps the bundles once the shell has quit, then opens the new one", () => {
+    const { result, current, update, opened } = install(true);
     expect(result.status).toBe(0);
     expect(readFileSync(path.join(current, "version"), "utf8")).toBe("new");
     expect(existsSync(update)).toBe(false);
     expect(existsSync(path.join(path.dirname(update), "previous.app"))).toBe(false);
+    expect(readFileSync(opened, "utf8")).toBe(current);
+  });
+
+  it("keeps and reopens the old app when the new one fails its last check", () => {
+    const { result, current, update, opened } = install(false);
+    expect(result.status).toBe(1);
+    expect(readFileSync(path.join(current, "version"), "utf8")).toBe("old");
+    expect(existsSync(update)).toBe(true);
     expect(readFileSync(opened, "utf8")).toBe(current);
   });
 });

@@ -21,7 +21,15 @@ describe("native notices", () => {
   });
 
   it("refuses copyleft and missing licenses", () => {
-    for (const expression of ["GPL-3.0", "LGPL-2.1", "MIT AND GPL-2.0", "", undefined]) {
+    for (const expression of [
+      "GPL-3.0",
+      "LGPL-2.1",
+      "MIT AND GPL-2.0",
+      "(MIT OR Apache-2.0) AND (GPL-3.0)",
+      "(MIT) AND (GPL-3.0)",
+      "",
+      undefined,
+    ]) {
       expect(licensePermitted(expression), String(expression)).toBe(false);
     }
   });
