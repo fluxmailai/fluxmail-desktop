@@ -87,6 +87,7 @@ import { safeMimeType } from "../main/mime";
 import { openLegalNotices } from "../main/legal-notices";
 import { newMailNotification } from "../main/new-mail-notifications";
 import { DesktopPreferences } from "../main/preferences";
+import { shouldSyncOnFocus } from "../main/focus-sync";
 import { publicErrorPayload } from "../main/public-error";
 import { createSyncQueue, type SyncTrigger } from "../main/sync-queue";
 
@@ -119,6 +120,9 @@ let syncState: SyncState = { status: "idle" };
 let activeMailboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
 let activeViewSyncing = false;
 let pollTimer: NodeJS.Timeout | undefined;
+let lastSyncStartedAt: number | undefined;
+/** Whether the shell's window has focus, which it reports as it changes. */
+let windowFocused = true;
 let shuttingDown = false;
 const syncQueue = createSyncQueue(runSync);
 /** Channels only the GPUI shell uses, beside the Electron app's `IPC`. */
@@ -128,6 +132,7 @@ const NATIVE = {
   replyOptions: "fluxmail:native:reply:options",
   senders: "fluxmail:native:senders",
   addressesParse: "fluxmail:native:addresses:parse",
+  windowFocus: "fluxmail:native:window:focus",
 } as const;
 
 const replyStartSchema = z.object({
@@ -269,6 +274,7 @@ async function createServices(): Promise<void> {
 
 async function runSync(trigger: SyncTrigger, input = activeMailboxInput): Promise<void> {
   if (!runtime) return;
+  lastSyncStartedAt = performance.now();
   setSyncState({ status: "syncing", lastSyncedAt: syncState.lastSyncedAt });
   try {
     await runtime.refresh(trigger, input);
@@ -295,10 +301,12 @@ function refreshAfterAccountAdded(): Promise<void> {
   return behindRunningSync ? Promise.resolve() : sync;
 }
 
+/** Polls as the Electron main process does: every 30 seconds with focus, 2 minutes without. */
 function schedulePolling(): void {
   clearTimeout(pollTimer);
   if (!runtime || shuttingDown) return;
-  pollTimer = setTimeout(() => void syncQueue.request("poll"), 60_000);
+  const delay = windowFocused ? 30_000 : 120_000;
+  pollTimer = setTimeout(() => void syncQueue.request("poll"), delay);
   pollTimer.unref();
 }
 
@@ -561,6 +569,17 @@ function registerHandlers(): void {
   // The addresses each account sends from, for the composer's From menu, with the one Electron's
   // `defaultSender` picks when the composer names none. An account whose list fails to load is
   // left out, as the Electron composer leaves it out until a later load succeeds.
+  // As the Electron window's focus and blur handlers do, focus syncs unless a sync started in the
+  // last 15 seconds, and either way the next poll comes sooner or later to suit.
+  handle(NATIVE.windowFocus, z.object({ focused: z.boolean() }), z.undefined(), ({ focused }) => {
+    windowFocused = focused;
+    if (focused && shouldSyncOnFocus(lastSyncStartedAt, performance.now())) {
+      void syncQueue.request("poll");
+    } else {
+      schedulePolling();
+    }
+    return undefined;
+  });
   handle(
     NATIVE.senders,
     z.object({ accountIds: z.array(z.string()).max(100), replyTo: messageSchema.optional() }),

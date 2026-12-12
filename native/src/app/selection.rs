@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{
     MailWindow,
     actions::{can_mark_spam, can_move, delete_action, delete_label, move_action, move_label},
-    icon_button,
+    icon_button, icon_button_with,
     menu::MenuItem,
 };
 use crate::theme::Theme;
@@ -123,10 +123,9 @@ impl MailWindow {
                         .text_color(theme.ink)
                         .child(self.list_title()),
                 )
-                .child(icon_button(
+                .child(icon_button_with(
                     "refresh",
-                    "icons/refresh-cw.svg",
-                    theme.ink_soft,
+                    super::sync::refresh_icon(self.syncing || self.view_syncing, theme),
                     theme,
                     cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.refresh(&super::Refresh, window, cx)

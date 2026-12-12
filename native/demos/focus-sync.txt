@@ -1,0 +1,12 @@
+# Focus syncs as in the Electron app: not when a sync started in the last 15 seconds, and then
+# again once one hasn't. Opening a conversation loads the ones around it ahead of time.
+wait 3000
+focus-window false
+focus-window true
+wait 16000
+focus-window false
+focus-window true
+wait 3000
+open 5
+wait 2000
+quit

@@ -99,6 +99,8 @@ pub enum Step {
     RowMenu(usize),
     /// Logs the open menu's entries.
     DumpMenu,
+    /// Acts as if the window gained (`true`) or lost (`false`) focus, which a hidden window can't.
+    FocusWindow(bool),
     /// Selects the open menu's entry with this label.
     PickMenu(String),
     /// Logs the reader's message cards and count rows.
@@ -185,6 +187,7 @@ fn parse(line: &str) -> Result<Step> {
         "close-window" => Step::CloseWindow,
         "row-menu" => Step::RowMenu(argument.parse()?),
         "dump-menu" => Step::DumpMenu,
+        "focus-window" => Step::FocusWindow(argument.parse()?),
         "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,
         "reader-eval" => Step::ReaderEval(argument.to_string()),

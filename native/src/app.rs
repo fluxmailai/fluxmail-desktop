@@ -32,6 +32,7 @@ mod row_menu;
 mod search;
 mod selection;
 mod settings;
+mod sync;
 
 pub use account_setup::{
     CloseAccountSetup, Field as SetupField, KEY_CONTEXT as ACCOUNT_SETUP_KEY_CONTEXT,
@@ -176,6 +177,11 @@ pub struct MailWindow {
     /// Set by a scripted demo to show an appearance without changing the saved preference.
     appearance_override: Option<String>,
     _appearance: Subscription,
+    _activation: Subscription,
+    /// Whether the open mailbox is syncing on its own, outside the app-wide sync.
+    view_syncing: bool,
+    /// Loads the conversations around the open one, replaced whenever either changes.
+    prefetch: Task<()>,
     _search: Subscription,
     _tasks: Vec<Task<()>>,
 }
@@ -254,6 +260,9 @@ impl MailWindow {
         let appearance = cx.observe_window_appearance(window, |this, window, cx| {
             this.apply_theme(window, cx);
         });
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            this.window_focus_changed(window.is_window_active(), cx);
+        });
         let search = cx.new(|cx| {
             TextField::new(theme, cx)
                 .placeholder("Search mail")
@@ -317,6 +326,9 @@ impl MailWindow {
             window_appearance: window.appearance(),
             appearance_override: None,
             _appearance: appearance,
+            _activation: activation,
+            view_syncing: false,
+            prefetch: Task::ready(()),
             _search: search_events,
             _tasks: tasks,
         }
@@ -584,6 +596,7 @@ impl MailWindow {
                     Step::RowMenu(row) => {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
+                    Step::FocusWindow(focused) => this.window_focus_changed(focused, cx),
                     Step::DumpMenu => match this.describe_menu() {
                         Some(menu) => log::info!("menu: {menu}"),
                         None => log::info!("no menu is open"),
@@ -634,9 +647,14 @@ impl MailWindow {
                 Some("accounts-changed") | Some("license-changed") => {
                     self.load_bootstrap(false, cx)
                 }
+                Some("view-sync-status") => {
+                    self.view_syncing = event["syncing"] == true;
+                    cx.notify();
+                }
                 Some("sync-status") => {
                     let state = event.get("state");
                     let status = state.and_then(|state| state.get("status")?.as_str());
+                    log::debug!("sync status: {}", status.unwrap_or("unknown"));
                     self.syncing = status == Some("syncing");
                     self.sync_error = match status {
                         Some("error") | Some("offline") => state
@@ -873,6 +891,7 @@ impl MailWindow {
                         this.threads = threads;
                         log::debug!("list loaded: {} conversations", this.threads.len());
                         this.prune_checked();
+                        this.schedule_prefetch(cx);
                         // As in the Electron app, the row menu closes when its row leaves the list.
                         if let Some(row) = this.menu_row()
                             && !this.threads.iter().any(|thread| thread.id == row)
@@ -1199,6 +1218,9 @@ impl MailWindow {
             });
         self.selected = Some(thread.id.clone());
         self.open_summary = Some(summary.clone());
+        if switching {
+            self.schedule_prefetch(cx);
+        }
         self.list_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
         self.thread_generation += 1;
@@ -2162,6 +2184,21 @@ fn icon_button(
     theme: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    icon_button_with(
+        id,
+        svg().path(icon).size(px(17.)).text_color(color),
+        theme,
+        on_click,
+    )
+}
+
+/// An icon button showing `icon`, such as one that animates.
+fn icon_button_with(
+    id: &'static str,
+    icon: impl IntoElement,
+    theme: Theme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .size(px(30.))
@@ -2173,7 +2210,7 @@ fn icon_button(
         .hover(|button| button.bg(theme.field))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(on_click)
-        .child(svg().path(icon).size(px(17.)).text_color(color))
+        .child(icon)
 }
 
 /// Formats a thread date the way the list does: a time for today, a day for this year, and a
