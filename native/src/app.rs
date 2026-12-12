@@ -2186,7 +2186,8 @@ impl MailWindow {
         )
     }
 
-    /// The sent message's notice above the latest toast, at the bottom of the window.
+    /// The sent message's notice above the latest toast, in the window's bottom right corner, as
+    /// in the Electron app.
     fn render_toasts(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if self.toast.is_none() && self.deliveries.is_empty() {
             return None;
@@ -2194,12 +2195,11 @@ impl MailWindow {
         Some(
             div()
                 .absolute()
-                .bottom(px(24.))
-                .left_0()
-                .right_0()
+                .bottom(px(18.))
+                .right(px(20.))
                 .flex()
                 .flex_col()
-                .items_center()
+                .items_end()
                 .gap(px(8.))
                 .children(self.render_deliveries(cx))
                 .children(self.toast.as_ref().map(|toast| {
@@ -2221,7 +2221,7 @@ impl MailWindow {
         )
     }
 
-    /// A notice at the bottom of the window, with a button such as Undo when `action` is given
+    /// A notice in the bottom right corner, with a button such as Undo when `action` is given
     /// and one that dismisses it, as the Electron app's toasts have.
     fn render_toast(
         &self,
