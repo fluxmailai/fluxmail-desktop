@@ -1,0 +1,10 @@
+# Types a new message and quits with cmd-q before its autosave runs: the draft saves first.
+wait 3000
+compose
+wait 1500
+compose-field to grace@example.com
+compose-field subject Saved on quit
+compose-body Typed just before quitting.
+keys cmd-q
+wait 5000
+quit

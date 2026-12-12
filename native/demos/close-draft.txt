@@ -1,0 +1,19 @@
+# Opens a saved draft in the reading pane, changes it, and clicks the close button: the change
+# saves before the window closes.
+wait 3000
+compose
+wait 1500
+compose-field to grace@example.com
+compose-field subject Draft for close
+compose-body First version.
+wait 2500
+close-compose
+wait 1500
+mailbox drafts
+wait 2000
+open 0
+wait 3000
+compose-field subject Draft for close, edited
+close-window
+wait 5000
+quit

@@ -146,6 +146,10 @@ pub struct MailWindow {
     after_draft: Option<draft::Then>,
     /// A reply or forward being written under the open conversation.
     reply: Option<reply::OpenReply>,
+    /// What runs once the new message has saved and closed, such as quitting.
+    after_composer: Option<draft::Then>,
+    /// The user's drafts are saved and the window may close.
+    leaving: bool,
     /// The Outlook or IMAP setup dialog.
     account_setup: Option<accounts::OpenSetup>,
     /// Waiting for a Google sign-in in the browser.
@@ -192,6 +196,13 @@ impl MailWindow {
                 (None, None)
             }
         };
+        // The close button waits for the drafts to save, as the Electron app's window does.
+        let entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            entity
+                .update(cx, |this, cx| this.may_close(cx))
+                .unwrap_or(true)
+        });
         let mut tasks = vec![cx.spawn_in(window, async move |this, cx| {
             let mut notices = notices;
             while let Some(notice) = notices.next().await {
@@ -286,6 +297,8 @@ impl MailWindow {
             draft: None,
             after_draft: None,
             reply: None,
+            after_composer: None,
+            leaving: false,
             account_setup: None,
             connecting: false,
             onboarding_error: None,
@@ -554,6 +567,12 @@ impl MailWindow {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
                     Step::Quit => cx.quit(),
+                    Step::CloseWindow => {
+                        if this.may_close(cx) {
+                            log::debug!("the window closes");
+                            cx.quit();
+                        }
+                    }
                     Step::DumpThread => {
                         let messages = this
                             .open_thread
@@ -2164,6 +2183,15 @@ impl Render for MailWindow {
             )
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close_menu))
+            .on_action(cx.listener(|this, _: &crate::Quit, _, cx| {
+                this.save_before_leaving(
+                    Box::new(|_, cx| {
+                        log::debug!("quitting");
+                        cx.quit()
+                    }),
+                    cx,
+                )
+            }))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::archive))

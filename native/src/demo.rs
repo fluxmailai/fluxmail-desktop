@@ -93,6 +93,8 @@ pub enum Step {
     DumpAccounts,
     /// Answers the next prompt with its nth button, as a click in the sheet would.
     Answer(usize),
+    /// Clicks the window's close button, which waits for the drafts to save.
+    CloseWindow,
     Quit,
 }
 
@@ -170,6 +172,7 @@ fn parse(line: &str) -> Result<Step> {
         "setup-click" => Step::SetupClick(argument.to_string()),
         "dump-accounts" => Step::DumpAccounts,
         "answer" => Step::Answer(argument.parse()?),
+        "close-window" => Step::CloseWindow,
         "sender" => Step::Sender(argument.parse()?),
         "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),

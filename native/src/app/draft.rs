@@ -2,6 +2,8 @@
 //! Electron app. The reader leaves drafts out, and the draft saves before the reading pane moves
 //! to another conversation. A save that fails keeps the pane where it is.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
 use serde_json::{Value, json};
 
@@ -75,6 +77,51 @@ impl MailWindow {
             return true;
         }
         self.defer_to_reply(Box::new(then), cx)
+    }
+
+    /// Saves the new message and the reading pane's draft, and asks before dropping an unsent
+    /// reply, then runs `then`, as the Electron app does before its window closes. A failed save
+    /// or a kept reply leaves everything open and `then` unrun.
+    pub(super) fn save_before_leaving(&mut self, then: Then, cx: &mut Context<Self>) {
+        if let Some((composer, _)) = &self.composer {
+            let composer = composer.clone();
+            self.after_composer =
+                Some(Box::new(move |this, cx| this.save_before_leaving(then, cx)));
+            composer.update(cx, |composer, cx| composer.finish(cx));
+            return;
+        }
+        let then = Rc::new(RefCell::new(Some(then)));
+        let later = then.clone();
+        let waits = self.wait_to_leave(
+            move |this, cx| {
+                if let Some(then) = later.borrow_mut().take() {
+                    this.save_before_leaving(then, cx);
+                }
+            },
+            cx,
+        );
+        if !waits && let Some(then) = then.borrow_mut().take() {
+            then(self, cx);
+        }
+    }
+
+    /// Whether the window may close now. If not, it saves first and quits afterwards, since
+    /// closing the window ends the app.
+    pub(super) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let nothing_open = self.composer.is_none() && self.draft.is_none() && self.reply.is_none();
+        if self.leaving || nothing_open {
+            return true;
+        }
+        log::debug!("the window waits for its drafts before closing");
+        self.save_before_leaving(
+            Box::new(|this, cx| {
+                log::debug!("the window closes");
+                this.leaving = true;
+                cx.quit();
+            }),
+            cx,
+        );
+        false
     }
 
     /// Opens the conversation `thread_id` if it is still in the list, and closes the open one

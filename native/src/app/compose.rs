@@ -1011,12 +1011,13 @@ impl Composer {
             }) else {
                 return;
             };
-            if let Some(save) = save
-                && let Err(message) = save.await
-            {
-                log::debug!("the draft didn't save on close: {message}");
-                this.update(cx, |this, cx| this.resume(cx)).ok();
-                return;
+            if let Some(save) = save {
+                if let Err(message) = save.await {
+                    log::debug!("the draft didn't save on close: {message}");
+                    this.update(cx, |this, cx| this.resume(cx)).ok();
+                    return;
+                }
+                log::debug!("the draft saved on close");
             }
             this.update(cx, |_, cx| cx.emit(ComposerEvent::Closed)).ok();
         })
@@ -2008,6 +2009,8 @@ impl super::MailWindow {
     ) {
         match event {
             ComposerEvent::Error(message) => {
+                // A failed save keeps the composer open, and the window with it.
+                self.after_composer = None;
                 self.show_toast(message.clone(), None, cx);
                 return;
             }
@@ -2018,6 +2021,9 @@ impl super::MailWindow {
         window.focus(&self.focus, cx);
         self.load_bootstrap(false, cx);
         self.reload_threads(cx);
+        if let Some(then) = self.after_composer.take() {
+            then(self, cx);
+        }
     }
 
     /// Runs a demo step on the open composer.
