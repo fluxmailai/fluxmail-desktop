@@ -252,7 +252,6 @@ pub(super) fn checkbox(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(move |event, window, cx| {
             cx.stop_propagation();

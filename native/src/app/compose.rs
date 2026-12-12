@@ -1338,7 +1338,6 @@ impl Composer {
                                         .id(("remove-attachment", index))
                                         .px(px(3.))
                                         .rounded(px(4.))
-                                        .cursor_pointer()
                                         .text_color(theme.muted)
                                         .hover(|button| button.text_color(theme.ink))
                                         .on_click(cx.listener(
@@ -1387,7 +1386,6 @@ impl Composer {
                 .items_center()
                 .border_b_1()
                 .border_color(theme.hairline_soft)
-                .cursor_pointer()
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.recipients_collapsed = false;
                     let focus = this.to.focus_handle(cx);
@@ -1413,7 +1411,6 @@ impl Composer {
                 .flex()
                 .items_center()
                 .rounded(px(6.))
-                .cursor_pointer()
                 .text_size(px(10.))
                 .text_color(theme.muted)
                 .hover(|button| button.bg(theme.field).text_color(theme.ink))
@@ -1472,9 +1469,7 @@ impl Composer {
                 .text_color(if active { theme.ink } else { theme.muted })
                 .when(active, |button| button.bg(theme.field_strong))
                 .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
+                    button.hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
                 })
                 .when(!enabled, |button| button.opacity(0.35))
                 // Keeps the message focused, so the command applies to its selection.
@@ -1518,9 +1513,7 @@ impl Composer {
             .font_weight(FontWeight::SEMIBOLD)
             .when(self.sending, |button| button.opacity(0.52))
             .when(!self.sending, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme.accent_deep))
+                button.hover(|button| button.bg(theme.accent_deep))
             })
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.send(&SendMessage, window, cx)),
@@ -1547,7 +1540,6 @@ impl Composer {
             .when(self.sending, |button| button.opacity(0.52))
             .when(!self.sending, |button| {
                 button
-                    .cursor_pointer()
                     .hover(|button| button.bg(theme.accent_deep))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.toggle_schedule(window, cx)

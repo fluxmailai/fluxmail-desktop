@@ -1515,7 +1515,6 @@ impl MailWindow {
                             .items_center()
                             .justify_center()
                             .rounded(px(7.))
-                            .cursor_pointer()
                             .text_color(theme.muted)
                             .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1635,7 +1634,6 @@ impl MailWindow {
             .gap(px(8.))
             .border_b_1()
             .border_color(theme.hairline_soft)
-            .cursor_pointer()
             .bg(if selected {
                 theme.row_selected
             } else if context_open {
@@ -2151,7 +2149,6 @@ impl MailWindow {
             .children(action.map(|(label, on_click)| {
                 div()
                     .id("action")
-                    .cursor_pointer()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(gpui::rgb(0x9eb7ff))
                     .child(label)
@@ -2160,7 +2157,6 @@ impl MailWindow {
             .child(
                 div()
                     .id("dismiss")
-                    .cursor_pointer()
                     .text_color(gpui::rgb(0xb5b5b5))
                     .hover(|button| button.text_color(gpui::rgb(0xf5f5f5)))
                     .child("×")
@@ -2188,7 +2184,6 @@ fn nav_item(
         .items_center()
         .gap(px(10.))
         .rounded(px(8.))
-        .cursor_pointer()
         .text_size(px(13.))
         .text_color(theme.ink)
         .when(selected, |row| {
@@ -2229,7 +2224,6 @@ fn secondary_button(id: &'static str, theme: Theme) -> gpui::Stateful<gpui::Div>
         .text_size(px(11.))
         .font_weight(FontWeight(560.))
         .text_color(theme.ink_soft)
-        .cursor_pointer()
         .hover(|button| button.bg(theme.accent_faint).text_color(theme.accent_deep))
 }
 
@@ -2262,7 +2256,6 @@ fn icon_button_with(
         .items_center()
         .justify_center()
         .rounded(px(7.))
-        .cursor_pointer()
         .hover(|button| button.bg(theme.field))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(on_click)

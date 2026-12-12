@@ -160,8 +160,7 @@ impl MailWindow {
                 !ready,
             ));
         Some(if ready {
-            pill.cursor_pointer()
-                .hover(|pill| pill.text_color(theme.accent_deep))
+            pill.hover(|pill| pill.text_color(theme.accent_deep))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx)))
                 .child("Restart to update")
         } else {

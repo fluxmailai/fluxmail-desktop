@@ -204,7 +204,6 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .cursor_pointer()
                     .text_size(px(12.))
                     .text_color(theme.ink)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -247,7 +246,6 @@ impl Composer {
                         .when(!disabled, |option| {
                             option
                                 .text_color(theme.ink)
-                                .cursor_pointer()
                                 .hover(|option| option.bg(theme.accent_faint))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.choose_sender(choice.clone(), cx)

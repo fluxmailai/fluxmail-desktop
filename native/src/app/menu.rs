@@ -223,7 +223,6 @@ impl MailWindow {
                     .px(px(8.))
                     .text_size(px(11.))
                     .text_color(color)
-                    .cursor_pointer()
                     .hover(move |row| {
                         row.bg(theme.field_strong).text_color(if danger {
                             color

@@ -1252,16 +1252,14 @@ impl AccountSetup {
                     })
                     .when(!selected, |option| option.text_color(theme.muted))
                     .when(!self.busy, |option| {
-                        option.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                if imap {
-                                    this.imap_security = value;
-                                } else {
-                                    this.smtp_security = value;
-                                }
-                                cx.notify();
-                            },
-                        ))
+                        option.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if imap {
+                                this.imap_security = value;
+                            } else {
+                                this.smtp_security = value;
+                            }
+                            cx.notify();
+                        }))
                     })
                     .child(name)
             });
@@ -1307,7 +1305,7 @@ impl AccountSetup {
             .text_color(theme.ink_soft)
             .child(super::settings::checkbox(checked, self.busy, theme))
             .child(label)
-            .when(!self.busy, |row| row.cursor_pointer().on_click(on_click))
+            .when(!self.busy, |row| row.on_click(on_click))
     }
 }
 
@@ -1387,9 +1385,11 @@ fn link(
         .flex()
         .items_center()
         .gap(px(3.))
-        .cursor_pointer()
         .text_color(theme.accent_deep)
         .hover(|link| link.underline())
+        // Only a link to a web page shows the pointing hand, as hyperlinks do on macOS. Every
+        // other control keeps the arrow.
+        .when(external, |link| link.cursor_pointer())
         .on_click(on_click)
         .child(name)
         .when(external, |link| {
@@ -1410,7 +1410,6 @@ fn text_button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .cursor_pointer()
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.accent_deep)
@@ -1444,10 +1443,7 @@ pub(super) fn primary_button(
         .child(name)
         .when(disabled, |button| button.opacity(0.52))
         .when(!disabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|button| button.shadow_md())
-                .on_click(on_click)
+            button.hover(|button| button.shadow_md()).on_click(on_click)
         })
 }
 

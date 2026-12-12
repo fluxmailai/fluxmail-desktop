@@ -1002,10 +1002,9 @@ impl MailWindow {
             .id(name)
             .when(!available, |row| row.opacity(0.6))
             .when(!disabled, |row| {
-                row.cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.change_setting(control, json!(!checked), cx)
-                    }))
+                row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.change_setting(control, json!(!checked), cx)
+                }))
             })
             .child(label(name, description, theme))
             .child(checkbox(checked, disabled, theme))
@@ -1126,7 +1125,6 @@ fn choice(
                 .hover(|choice| choice.bg(theme.row_hover))
         })
         .when(disabled, |choice| choice.opacity(0.6))
-        .when(!disabled, |choice| choice.cursor_pointer())
         .children(icon.map(|icon| svg().path(icon).size(px(16.)).text_color(theme.ink_soft)))
         .child(name)
 }
@@ -1158,7 +1156,6 @@ fn button(
         .when(disabled, |button| button.opacity(0.5))
         .when(!disabled, |button| {
             button
-                .cursor_pointer()
                 .hover(|button| button.bg(theme.field))
                 .on_click(on_click)
         })
@@ -1179,7 +1176,6 @@ fn text_button(
         .items_center()
         .gap(px(5.))
         .rounded(px(7.))
-        .cursor_pointer()
         .text_size(px(12.))
         .text_color(theme.ink_soft)
         .hover(|button| button.bg(theme.field))

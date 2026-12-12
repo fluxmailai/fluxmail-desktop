@@ -71,7 +71,6 @@ impl MailWindow {
             .flex()
             .items_center()
             .justify_between()
-            .cursor_pointer()
             .text_size(px(9.))
             .font_weight(FontWeight::BOLD)
             .text_color(theme.muted_faint)
@@ -148,7 +147,6 @@ impl MailWindow {
                     .text_color(theme.accent_deep)
                     .text_size(px(9.))
                     .font_weight(FontWeight(560.))
-                    .cursor_pointer()
                     .child(label.clone())
                     .child(
                         svg()
