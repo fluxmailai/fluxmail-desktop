@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use anyhow::Context as _;
 use futures::{FutureExt, future::try_join_all};
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use serde_json::{Value, json};
 
 use super::MailWindow;
@@ -40,11 +40,11 @@ pub(super) fn can_mark_spam(view: &str) -> bool {
 }
 
 /// What Trash does in a mailbox, as Electron's `mailboxDeleteAction` says. In Trash it deletes
-/// for good, which the shell doesn't offer yet, so there it does nothing.
-pub(super) fn delete_action(view: &str) -> Option<Value> {
+/// for good, but only when every account involved allows that (`permanent`).
+pub(super) fn delete_action(view: &str, permanent: bool) -> Option<Value> {
     match view {
         "drafts" | "scheduled" => Some(json!({ "type": "discardDraft" })),
-        "trash" => None,
+        "trash" => permanent.then(|| json!({ "type": "delete" })),
         _ => Some(json!({ "type": "trash" })),
     }
 }
@@ -53,7 +53,17 @@ pub(super) fn delete_label(view: &str) -> &'static str {
     match view {
         "drafts" => "Discard draft",
         "scheduled" => "Cancel and discard",
+        "trash" => "Delete permanently",
         _ => "Trash",
+    }
+}
+
+/// The question before deleting for good, as Electron's `permanentDeletePrompt` asks it.
+pub(super) fn permanent_delete_prompt(count: usize) -> String {
+    if count == 1 {
+        "Delete this conversation permanently? This cannot be undone.".into()
+    } else {
+        format!("Delete {count} conversations permanently? This cannot be undone.")
     }
 }
 
@@ -132,15 +142,33 @@ impl MailWindow {
     /// The checked rows, or the open conversation when none are checked, as the Electron app's
     /// keyboard shortcuts pick them.
     pub(super) fn key_targets(&self) -> Vec<ThreadSummary> {
-        let checked = self.checked_rows();
+        let checked = self.checked_threads();
         if checked.is_empty() {
             self.open_target().into_iter().collect()
         } else {
             checked
-                .into_iter()
-                .map(|index| self.threads[index].clone())
-                .collect()
         }
+    }
+
+    /// What Trash does to `threads` in this mailbox. In Trash, deleting for good needs every
+    /// conversation's account to allow it, as the Electron app checks.
+    pub(super) fn delete_action_for<'a>(
+        &self,
+        threads: impl IntoIterator<Item = &'a ThreadSummary>,
+    ) -> Option<Value> {
+        let accounts = self
+            .bootstrap
+            .as_ref()
+            .map(|bootstrap| bootstrap.accounts.as_slice())
+            .unwrap_or_default();
+        let mut threads = threads.into_iter().peekable();
+        let permanent = threads.peek().is_some()
+            && threads.all(|thread| {
+                accounts.iter().any(|account| {
+                    account.id == thread.account_id && account.can_permanently_delete
+                })
+            });
+        delete_action(self.view(), permanent)
     }
 
     pub(super) fn act_on_open(&mut self, action: Value, cx: &mut Context<Self>) {
@@ -162,6 +190,44 @@ impl MailWindow {
         if threads.is_empty() {
             return;
         }
+        if action["type"] == "delete" {
+            return self.confirm_delete(threads, action, cx);
+        }
+        self.modify(threads, action, cx);
+    }
+
+    /// Asks before deleting for good, as the Electron app does, and deletes if the user agrees.
+    fn confirm_delete(
+        &mut self,
+        threads: Vec<ThreadSummary>,
+        action: Value,
+        cx: &mut Context<Self>,
+    ) {
+        // The prompt needs the window, which may be busy with the event that got here.
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            let answer = cx
+                .update_window(window, |_, window, cx| {
+                    this.update(cx, |this, cx| {
+                        let prompt = permanent_delete_prompt(threads.len());
+                        this.ask(&prompt, &["Delete", "Cancel"], window, cx)
+                    })
+                })
+                .ok()
+                .and_then(Result::ok);
+            let Some(answer) = answer else {
+                return;
+            };
+            if answer.await == Some(0) {
+                this.update(cx, |this, cx| this.modify(threads, action, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Runs an action the user has settled on.
+    fn modify(&mut self, threads: Vec<ThreadSummary>, action: Value, cx: &mut Context<Self>) {
         let kind = action["type"].as_str().unwrap_or_default().to_string();
         let view = self.view();
         let context = self.list_context;
@@ -173,7 +239,7 @@ impl MailWindow {
         if open.is_some() && closes_open_thread(view, &kind) {
             let (threads, action) = (threads.clone(), action.clone());
             let act = move |this: &mut Self, cx: &mut Context<Self>| {
-                this.act_on(threads, action, cx);
+                this.modify(threads, action, cx);
             };
             if self.wait_to_leave(act, cx) {
                 return;
@@ -333,10 +399,27 @@ mod tests {
         assert_eq!(move_action("spam")["folder"], "archive");
         assert_eq!(move_action("search")["type"], "archive");
         assert!(!can_move("scheduled"));
-        assert_eq!(delete_action("drafts").unwrap()["type"], "discardDraft");
-        assert_eq!(delete_action("scheduled").unwrap()["type"], "discardDraft");
-        assert!(delete_action("trash").is_none());
-        assert_eq!(delete_action("starred").unwrap()["type"], "trash");
+        assert_eq!(
+            delete_action("drafts", false).unwrap()["type"],
+            "discardDraft"
+        );
+        assert_eq!(
+            delete_action("scheduled", false).unwrap()["type"],
+            "discardDraft"
+        );
+        assert!(delete_action("trash", false).is_none());
+        assert_eq!(delete_action("trash", true).unwrap()["type"], "delete");
+        assert_eq!(delete_action("starred", false).unwrap()["type"], "trash");
+        assert_eq!(delete_action("starred", true).unwrap()["type"], "trash");
+        assert_eq!(delete_label("trash"), "Delete permanently");
+        assert_eq!(
+            permanent_delete_prompt(1),
+            "Delete this conversation permanently? This cannot be undone."
+        );
+        assert_eq!(
+            permanent_delete_prompt(3),
+            "Delete 3 conversations permanently? This cannot be undone."
+        );
         assert!(!can_mark_spam("spam") && !can_mark_spam("scheduled") && can_mark_spam("inbox"));
     }
 

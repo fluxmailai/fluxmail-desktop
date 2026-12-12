@@ -121,6 +121,8 @@ pub enum Step {
     DumpReader,
     /// Runs a script in the reader page, such as a click on a message header.
     ReaderEval(String),
+    /// Runs a script in the composer's editor page, such as a click on the quoted message's toggle.
+    ComposeEval(String),
     Quit,
 }
 
@@ -210,6 +212,7 @@ fn parse(line: &str) -> Result<Step> {
         "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,
         "reader-eval" => Step::ReaderEval(argument.to_string()),
+        "compose-eval" => Step::ComposeEval(argument.to_string()),
         "sender" => Step::Sender(argument.parse()?),
         "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),

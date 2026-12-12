@@ -54,6 +54,7 @@ pub use settings::{CloseSettings, Control, OpenSettings};
 use crate::{
     bridge::{AppError, Bridge, Notice},
     demo::Step,
+    editor::ImagePolicy,
     model::{Bootstrap, Mailbox, ThreadPage, ThreadSummary, ThreadTarget},
     reader::{InlineImages, ReaderMessage, ReaderOptions, ReaderView},
     system,
@@ -375,13 +376,33 @@ impl MailWindow {
     /// What the reader needs from the theme and settings. Before the bootstrap arrives, remote
     /// images stay blocked.
     fn reader_options(&self) -> ReaderOptions {
-        let bootstrap = self.bootstrap.as_ref();
+        let images = self.image_policy();
         ReaderOptions {
             dark_mode: self.theme.dark,
+            block_remote_images: images.block_remote_images,
+            image_relay: images.image_relay,
+            image_relay_available: images.image_relay_available,
+        }
+    }
+
+    /// The image settings, which the reader and the composer's quoted message follow.
+    fn image_policy(&self) -> ImagePolicy {
+        let bootstrap = self.bootstrap.as_ref();
+        ImagePolicy {
             block_remote_images: bootstrap.is_none_or(|b| b.preferences.block_remote_images),
             image_relay: bootstrap.is_none_or(|b| b.preferences.image_relay),
             image_relay_available: bootstrap.is_some_and(|b| b.license.can_use_private_image_relay),
         }
+    }
+
+    /// The open composers: the new message, the reading pane's draft and its reply.
+    fn composers(&self) -> impl Iterator<Item = &Entity<Composer>> {
+        self.composer
+            .as_ref()
+            .map(|(composer, _)| composer)
+            .into_iter()
+            .chain(self.draft.as_ref().map(|draft| &draft.composer))
+            .chain(self.reply.as_ref().map(|reply| &reply.composer))
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,14 +423,7 @@ impl MailWindow {
         self.search
             .update(cx, |search, cx| search.set_theme(theme, cx));
         self.settings.set_theme(theme, cx);
-        for composer in self
-            .composer
-            .as_ref()
-            .map(|(composer, _)| composer)
-            .into_iter()
-            .chain(self.draft.as_ref().map(|draft| &draft.composer))
-            .chain(self.reply.as_ref().map(|reply| &reply.composer))
-        {
+        for composer in self.composers().cloned().collect::<Vec<_>>() {
             composer.update(cx, |composer, cx| composer.set_theme(theme, cx));
         }
         if let Some(setup) = &self.account_setup {
@@ -612,6 +626,7 @@ impl MailWindow {
                     | Step::Reply(_)
                     | Step::ComposeField(..)
                     | Step::ComposeBody(_)
+                    | Step::ComposeEval(_)
                     | Step::Send
                     | Step::CloseCompose
                     | Step::DiscardCompose
@@ -772,21 +787,9 @@ impl MailWindow {
                 let Some(page) = self.reader.as_ref().map(|reader| reader.page()) else {
                     return;
                 };
-                // The service signs at most MAX_RELAY_URLS per request, as the Electron app
-                // splits them in `EmailHtml.tsx`.
-                let requests = urls
-                    .chunks(MAX_RELAY_URLS)
-                    .map(|chunk| {
-                        self.bridge.request::<serde_json::Map<String, Value>>(
-                            "fluxmail:images:proxy",
-                            json!(chunk),
-                        )
-                    })
-                    .collect::<Vec<_>>();
+                let request = sign_relay_urls(&self.bridge, &urls);
                 cx.spawn(async move |this, cx| {
-                    let result = futures::future::try_join_all(requests)
-                        .await
-                        .map(|maps| Value::Object(maps.into_iter().flatten().collect()));
+                    let result = request.await;
                     this.update(cx, |this, cx| {
                         let relay_urls = match &result {
                             Ok(relay_urls) => Some(relay_urls),
@@ -853,6 +856,10 @@ impl MailWindow {
                     let options = this.reader_options();
                     if options != before {
                         this.show_open_thread();
+                    }
+                    let images = this.image_policy();
+                    for composer in this.composers().cloned().collect::<Vec<_>>() {
+                        composer.update(cx, |composer, _| composer.set_image_policy(images));
                     }
                     if first {
                         this.reload_threads(cx);
@@ -1542,8 +1549,8 @@ impl MailWindow {
     /// `#`: trashes, or discards drafts and scheduled messages, as the Electron app does in each
     /// mailbox.
     fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(action) = actions::delete_action(self.view()) {
-            let rows = self.key_targets();
+        let rows = self.key_targets();
+        if let Some(action) = self.delete_action_for(&rows) {
             self.act_on(rows, action, cx);
         }
     }
@@ -2065,17 +2072,20 @@ impl MailWindow {
                                     }),
                                 ))
                             })
-                            .when_some(actions::delete_action(view), |toolbar, action| {
-                                toolbar.child(icon_button(
-                                    actions::delete_label(view),
-                                    "icons/trash.svg",
-                                    theme.ink_soft,
-                                    theme,
-                                    cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.act_on_open(action.clone(), cx)
-                                    }),
-                                ))
-                            })
+                            .when_some(
+                                self.delete_action_for(&self.open_target()),
+                                |toolbar, action| {
+                                    toolbar.child(icon_button(
+                                        actions::delete_label(view),
+                                        "icons/trash.svg",
+                                        theme.ink_soft,
+                                        theme,
+                                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                            this.act_on_open(action.clone(), cx)
+                                        }),
+                                    ))
+                                },
+                            )
                             .child(icon_button(
                                 "Mark unread",
                                 "icons/mail-open.svg",
@@ -2470,6 +2480,25 @@ fn message_ids(thread: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Asks the mail service to sign remote image URLs through the image relay, for the reader or a
+/// composer's quoted message. The service signs at most MAX_RELAY_URLS per request, as the
+/// Electron app splits them in `EmailHtml.tsx`. Resolves to relay URLs by original URL.
+fn sign_relay_urls(
+    bridge: &Bridge,
+    urls: &[String],
+) -> impl std::future::Future<Output = anyhow::Result<Value>> + 'static {
+    let requests = urls
+        .chunks(MAX_RELAY_URLS)
+        .map(|chunk| {
+            bridge.request::<serde_json::Map<String, Value>>("fluxmail:images:proxy", json!(chunk))
+        })
+        .collect::<Vec<_>>();
+    async move {
+        let maps = futures::future::try_join_all(requests).await?;
+        Ok(Value::Object(maps.into_iter().flatten().collect()))
+    }
 }
 
 /// Draws a frame now, for a scripted demo. A hidden window, as in a headless run, can go a long

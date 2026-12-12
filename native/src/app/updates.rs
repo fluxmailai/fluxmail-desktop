@@ -120,9 +120,18 @@ impl MailWindow {
                 let request = this
                     .bridge
                     .request::<Value>("fluxmail:system:install-update", Value::Null);
-                cx.spawn(async move |_, cx| {
+                cx.spawn(async move |this, cx| {
                     if let Err(error) = request.await {
                         log::warn!("the update didn't install: {error:#}");
+                        this.update(cx, |this, cx| {
+                            this.show_toast(
+                                "Fluxmail couldn't install the update.".into(),
+                                None,
+                                cx,
+                            )
+                        })
+                        .ok();
+                        return;
                     }
                     cx.update(crate::termination::leave);
                 })

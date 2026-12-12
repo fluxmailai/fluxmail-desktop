@@ -255,6 +255,7 @@ impl MailWindow {
             .cloned()
             .collect();
         let reply_to = (kind != ReplyKind::Forward).then_some(&context.message);
+        let images = self.image_policy();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(
                 bridge,
@@ -265,6 +266,7 @@ impl MailWindow {
                 window,
                 cx,
             );
+            composer.set_image_policy(images);
             composer.load_senders(accounts, reply_to, cx);
             composer
         });
