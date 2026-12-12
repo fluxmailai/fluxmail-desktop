@@ -125,7 +125,7 @@ impl MailWindow {
             return Some(self.threads[index].clone());
         }
         let summary = self.open_summary.as_ref()?;
-        (self.selected.as_ref() == Some(&summary.id)
+        (self.selected.as_ref() == Some(&summary.key())
             && self.open_thread_id() == Some(summary.id.as_str()))
         .then(|| summary.clone())
     }
@@ -166,9 +166,9 @@ impl MailWindow {
         let kind = action["type"].as_str().unwrap_or_default().to_string();
         let view = self.view();
         let context = self.list_context;
-        let ids: HashSet<String> = threads.iter().map(|thread| thread.id.clone()).collect();
+        let keys: HashSet<String> = threads.iter().map(ThreadSummary::key).collect();
         let count = threads.len();
-        let open = self.selected.clone().filter(|id| ids.contains(id));
+        let open = self.selected.clone().filter(|key| keys.contains(key));
         // An action that closes the open conversation waits for its draft to save, or for the
         // user to drop an unsent reply, as the Electron app's `modify` does.
         if open.is_some() && closes_open_thread(view, &kind) {
@@ -186,13 +186,10 @@ impl MailWindow {
             .as_ref()
             .is_some_and(|bootstrap| bootstrap.preferences.open_next_after_archive);
         let next = if open_next && kind == "archive" && removes && count == 1 && open.is_some() {
-            let all: Vec<&str> = self
-                .threads
-                .iter()
-                .map(|thread| thread.id.as_str())
-                .collect();
+            let all: Vec<String> = self.threads.iter().map(ThreadSummary::key).collect();
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
             all.iter()
-                .position(|id| *id == threads[0].id)
+                .position(|key| *key == threads[0].key())
                 .and_then(|index| next_after(&all, index))
         } else {
             None
@@ -236,7 +233,7 @@ impl MailWindow {
         for thread in self
             .threads
             .iter_mut()
-            .filter(|thread| ids.contains(&thread.id))
+            .filter(|thread| keys.contains(&thread.key()))
         {
             match kind.as_str() {
                 "markRead" | "markUnread" => thread.unread = kind == "markUnread",
@@ -258,12 +255,12 @@ impl MailWindow {
         if removes {
             // A list that was loading would bring the rows back.
             self.list_generation += 1;
-            self.threads.retain(|thread| !ids.contains(&thread.id));
-            self.checked.retain(|id| !ids.contains(id));
+            self.threads.retain(|thread| !keys.contains(&thread.key()));
+            self.checked.retain(|key| !keys.contains(key));
             if open.is_some() {
                 match next
                     .as_ref()
-                    .and_then(|next| self.threads.iter().position(|thread| &thread.id == next))
+                    .and_then(|next| self.threads.iter().position(|thread| &thread.key() == next))
                 {
                     Some(index) => self.select_index(index, cx),
                     None => self.close_thread(cx),
@@ -280,7 +277,7 @@ impl MailWindow {
                             this.show_toast(action_success_message(&kind, count), Some(token), cx);
                         }
                         if same_list {
-                            this.checked.retain(|id| !ids.contains(id));
+                            this.checked.retain(|key| !keys.contains(key));
                             if open.is_some()
                                 && this.selected == open
                                 && closes_open_thread(view, &kind)
@@ -297,7 +294,7 @@ impl MailWindow {
                                 .as_ref()
                                 .filter(|_| this.selected.is_none() || this.selected == next);
                             if let Some(index) = reopen.and_then(|open| {
-                                this.threads.iter().position(|thread| &thread.id == open)
+                                this.threads.iter().position(|thread| &thread.key() == open)
                             }) {
                                 this.select_index(index, cx);
                             }

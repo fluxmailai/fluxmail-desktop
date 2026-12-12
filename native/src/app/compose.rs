@@ -24,6 +24,7 @@ use crate::{
     bridge::Bridge,
     demo::Step,
     editor::{EditorKey, EditorMessage, EditorState, EditorView, OpenedDraft},
+    model::MailtoFields,
     text_field::{TextField, TextFieldEvent},
     theme::Theme,
 };
@@ -36,6 +37,8 @@ const AUTOSAVE_DELAY: Duration = Duration::from_millis(1_500);
 pub enum ComposerEvent {
     /// The composer closed, after saving or discarding its draft.
     Closed,
+    /// A mailto link in the quoted message asks for a new message.
+    Mailto(MailtoFields),
     /// The message was sent, or will be once the undo delay ends.
     Delivered(Delivery),
     Error(String),
@@ -140,6 +143,8 @@ pub enum Mode {
 /// What a composer starts with.
 pub enum Seed {
     New,
+    /// A new message from a mailto link.
+    Mailto(MailtoFields),
     Draft(DraftSeed),
     Reply(ReplySeed),
 }
@@ -323,6 +328,16 @@ impl Composer {
         let subject = field("", cx);
         match &seed {
             Seed::New => {}
+            Seed::Mailto(mailto) => {
+                for (field, text) in [
+                    (&to, &mailto.to),
+                    (&cc, &mailto.cc),
+                    (&bcc, &mailto.bcc),
+                    (&subject, &mailto.subject),
+                ] {
+                    field.update(cx, |field, cx| field.set_text(text, window, cx));
+                }
+            }
             Seed::Draft(draft) => {
                 subject.update(cx, |field, cx| field.set_text(&draft.subject, window, cx));
             }
@@ -411,6 +426,14 @@ impl Composer {
         };
         match seed {
             Seed::New => {
+                let focus = composer.to.focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            // The editor page starts with the link's body once it loads.
+            Seed::Mailto(mailto) => {
+                composer.show_cc = !mailto.cc.is_empty();
+                composer.show_bcc = !mailto.bcc.is_empty();
+                composer.html = mailto.html;
                 let focus = composer.to.focus_handle(cx);
                 window.focus(&focus, cx);
             }
@@ -631,8 +654,9 @@ impl Composer {
                     }
                     if let Some(draft) = self.pending_draft.take() {
                         editor.open_draft(&draft);
-                    } else if !first {
-                        // A reloaded page is empty, so bring back the message.
+                    } else if !first || !self.html.is_empty() {
+                        // A reloaded page is empty, so bring back the message. A mailto link's
+                        // message starts with its body.
                         editor.set_content(&self.html, false);
                     }
                 }
@@ -666,6 +690,12 @@ impl Composer {
                 cx.notify();
             }
             EditorMessage::Draft(draft) => self.opened_draft(*draft, window, cx),
+            EditorMessage::Mailto(mailto) => cx.emit(ComposerEvent::Mailto(mailto)),
+            EditorMessage::Link { url } => {
+                if let Some(editor) = &mut self.editor {
+                    editor.open_link(&url);
+                }
+            }
             // The service checks that the link is a web or email address before opening it.
             EditorMessage::Open { url } => {
                 let request = self
@@ -1975,13 +2005,39 @@ impl super::MailWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_new_message(None, Seed::New, window, cx);
+    }
+
+    /// Opens a new message from a clicked mailto link, from the open conversation's account, as
+    /// the Electron app's `openMailto` does.
+    pub(super) fn open_mailto(
+        &mut self,
+        mailto: MailtoFields,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        log::debug!("opening a mailto link");
+        let account_id = self.open_account_id();
+        self.open_new_message(account_id, Seed::Mailto(mailto), window, cx);
+    }
+
+    fn open_new_message(
+        &mut self,
+        account_id: Option<String>,
+        seed: Seed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.composer.is_some() {
             return;
         }
         let Some(bootstrap) = &self.bootstrap else {
             return;
         };
-        let Some(account) = bootstrap.accounts.first() else {
+        let Some(account) = account_id
+            .and_then(|id| bootstrap.accounts.iter().find(|account| account.id == id))
+            .or(bootstrap.accounts.first())
+        else {
             return;
         };
         let account_id = account.id.clone();
@@ -1991,8 +2047,7 @@ impl super::MailWindow {
         self.menu = None;
         let accounts = bootstrap.accounts.clone();
         let composer = cx.new(|cx| {
-            let mut composer =
-                Composer::new(bridge, theme, account_id, delay, Seed::New, window, cx);
+            let mut composer = Composer::new(bridge, theme, account_id, delay, seed, window, cx);
             composer.load_senders(accounts, None, cx);
             composer
         });
@@ -2011,6 +2066,7 @@ impl super::MailWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
+            ComposerEvent::Mailto(_) => return,
             ComposerEvent::Error(message) => {
                 // A failed save keeps the composer open, and the window with it.
                 self.after_composer = None;

@@ -18,16 +18,16 @@ const PREFETCH_DELAY: Duration = Duration::from_millis(300);
 
 /// The conversations near the open one, which the reader is most likely to open next, as the
 /// Electron app's `threadsToPrefetch` picks them: the two before it and five after it, or the
-/// first eight when none is open.
+/// first eight when none is open. `selected` is the open row's `ThreadSummary::key`.
 pub(super) fn threads_to_prefetch(threads: &[ThreadSummary], selected: Option<&str>) -> Vec<Value> {
-    let index = selected.and_then(|id| threads.iter().position(|thread| thread.id == id));
+    let index = selected.and_then(|key| threads.iter().position(|thread| thread.key() == key));
     let nearby = match index {
         Some(index) => &threads[index.saturating_sub(2)..(index + 6).min(threads.len())],
         None => &threads[..threads.len().min(8)],
     };
     nearby
         .iter()
-        .filter(|thread| Some(thread.id.as_str()) != selected)
+        .filter(|thread| Some(thread.key().as_str()) != selected)
         .map(|thread| json!({ "accountId": thread.account_id, "threadId": thread.id }))
         .collect()
 }
@@ -144,14 +144,17 @@ mod tests {
             ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"]
         );
         assert_eq!(
-            ids(threads_to_prefetch(&list, Some("t10"))),
+            ids(threads_to_prefetch(&list, Some("a:t10"))),
             ["t8", "t9", "t11", "t12", "t13", "t14", "t15"]
         );
         assert_eq!(
-            ids(threads_to_prefetch(&list, Some("t0"))),
+            ids(threads_to_prefetch(&list, Some("a:t0"))),
             ["t1", "t2", "t3", "t4", "t5"]
         );
-        assert_eq!(ids(threads_to_prefetch(&list, Some("t19"))), ["t17", "t18"]);
+        assert_eq!(
+            ids(threads_to_prefetch(&list, Some("a:t19"))),
+            ["t17", "t18"]
+        );
         // A conversation that left the list counts as none open.
         assert_eq!(
             ids(threads_to_prefetch(&list[..3], Some("gone"))),

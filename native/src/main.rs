@@ -10,6 +10,7 @@ mod native_events;
 mod reader;
 mod search_suggestions;
 mod system;
+mod termination;
 mod text_field;
 mod theme;
 mod web_view;
@@ -25,8 +26,8 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, SharedString, TaskExt as _,
-    TitlebarOptions, WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
+    App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
+    WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
 };
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 
@@ -347,10 +348,14 @@ fn main() -> Result<()> {
                 async move { bridge.shutdown() }
             })
             .detach();
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            cx.on_window_closed(|cx, _| {
+                termination::allow();
+                cx.quit()
+            })
+            .detach();
 
             let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
-            cx.open_window(
+            let window = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
@@ -362,8 +367,30 @@ fn main() -> Result<()> {
                     ..Default::default()
                 },
                 move |window, cx| cx.new(|cx| MailWindow::new(bridge, notices, demo, window, cx)),
-            )
-            .detach_and_log_err(cx);
+            );
+            let executor = cx.foreground_executor().clone();
+            cx.spawn(async move |app| {
+                let window = match window.await {
+                    Ok(window) => window,
+                    Err(error) => return log::error!("the window didn't open: {error:#}"),
+                };
+                let app = app.clone();
+                termination::intercept(move || {
+                    let mut app = app.clone();
+                    executor
+                        .spawn(async move {
+                            let saving =
+                                window.update(&mut app, |this, _, cx| this.quit_after_saving(cx));
+                            // Without the window there is nothing left to save.
+                            if saving.is_err() {
+                                termination::allow();
+                                app.update(|cx| cx.quit());
+                            }
+                        })
+                        .detach();
+                });
+            })
+            .detach();
             cx.activate(true);
         });
     Ok(())

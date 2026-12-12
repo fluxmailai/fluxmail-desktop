@@ -54,7 +54,10 @@ impl MailWindow {
     /// message rather than a draft.
     pub(super) fn pending_send_draft(&self) -> Option<&str> {
         let selected = self.selected.as_deref()?;
-        let thread = self.threads.iter().find(|thread| thread.id == selected)?;
+        let thread = self
+            .threads
+            .iter()
+            .find(|thread| thread.key() == selected)?;
         thread
             .pending_send
             .then_some(thread.draft_id.as_deref())
@@ -105,6 +108,19 @@ impl MailWindow {
         }
     }
 
+    /// Quit, from the menu, `cmd-q` or the Dock: saves the drafts first, as quitting the Electron
+    /// app does, and quits unless the user keeps an unsent reply.
+    pub fn quit_after_saving(&mut self, cx: &mut Context<Self>) {
+        self.save_before_leaving(
+            Box::new(|_, cx| {
+                log::debug!("quitting");
+                crate::termination::allow();
+                cx.quit()
+            }),
+            cx,
+        )
+    }
+
     /// Whether the window may close now. If not, it saves first and quits afterwards, since
     /// closing the window ends the app.
     pub(super) fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
@@ -117,6 +133,7 @@ impl MailWindow {
             Box::new(|this, cx| {
                 log::debug!("the window closes");
                 this.leaving = true;
+                crate::termination::allow();
                 cx.quit();
             }),
             cx,
@@ -124,14 +141,10 @@ impl MailWindow {
         false
     }
 
-    /// Opens the conversation `thread_id` if it is still in the list, and closes the open one
-    /// otherwise.
-    pub(super) fn open_thread_by_id(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        match self
-            .threads
-            .iter()
-            .position(|thread| thread.id == thread_id)
-        {
+    /// Opens the row with this `ThreadSummary::key` if it is still in the list, and closes the
+    /// open conversation otherwise.
+    pub(super) fn open_row_by_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.threads.iter().position(|thread| thread.key() == key) {
             Some(index) => self.select_index(index, cx),
             None => self.close_thread(cx),
         }
@@ -158,7 +171,10 @@ impl MailWindow {
         let Some(draft) = saved_draft(thread, summary.draft_id.as_deref()) else {
             // The row said there was a draft, but it has since gone.
             if summary.draft
-                && let Some(row) = self.threads.iter_mut().find(|row| row.id == summary.id)
+                && let Some(row) = self
+                    .threads
+                    .iter_mut()
+                    .find(|row| row.key() == summary.key())
             {
                 row.draft = false;
                 cx.notify();
@@ -306,6 +322,7 @@ impl MailWindow {
         };
         let beside_messages = draft.beside_messages;
         match event {
+            ComposerEvent::Mailto(mailto) => return self.open_mailto(mailto.clone(), window, cx),
             ComposerEvent::Error(message) => {
                 // A failed save keeps the reading pane on the draft.
                 self.after_draft = None;

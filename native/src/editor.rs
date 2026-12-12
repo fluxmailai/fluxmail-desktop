@@ -44,11 +44,18 @@ pub enum EditorMessage {
     Open {
         url: String,
     },
+    /// A mailto link in the quoted message, which opens the composer.
+    Mailto(crate::model::MailtoFields),
     /// What `openDraft` worked out, once the draft's own text is in the editor.
     Draft(Box<OpenedDraft>),
     /// WebKit's content process ended. The page is reloading, and posts `Loaded` again.
     #[serde(skip)]
     Ended,
+    /// A link the user clicked in the quoted message. The page turns it into `Open` or `Mailto`.
+    #[serde(skip)]
+    Link {
+        url: String,
+    },
 }
 
 /// The formatting at the caret, for the toolbar.
@@ -100,8 +107,11 @@ impl EditorView {
         let messages = events
             .filter_map(|event| {
                 future::ready(match event {
-                    WebEvent::Message(text) => serde_json::from_str(&text).ok(),
+                    WebEvent::Message(text) => serde_json::from_str(&text)
+                        .inspect_err(|error| log::warn!("a page message didn't parse: {error}"))
+                        .ok(),
                     WebEvent::Ended => Some(EditorMessage::Ended),
+                    WebEvent::Link(url) => Some(EditorMessage::Link { url }),
                 })
             })
             .boxed_local();
@@ -132,6 +142,13 @@ impl EditorView {
     pub fn set_quoted(&mut self, message: &Value) {
         self.web
             .run(format!("window.fluxmailEditor.setQuoted({message});"));
+    }
+
+    /// Asks the page what a clicked link opens: the browser, or the composer for a mailto link.
+    pub fn open_link(&mut self, url: &str) {
+        let url = json!(url);
+        self.web
+            .run(format!("window.fluxmailEditor.openLink({url});"));
     }
 
     pub fn set_placeholder(&mut self, text: &str) {

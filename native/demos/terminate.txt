@@ -1,0 +1,12 @@
+# Quits the way the Dock icon's Quit, logging out and AppleScript do, by asking AppKit to
+# terminate, with a new message typed before its autosave runs. The app cancels that termination,
+# saves the draft, then quits.
+wait 3000
+compose
+wait 1500
+compose-field to grace@example.com
+compose-field subject Saved on Dock quit
+compose-body Typed just before quitting from the Dock.
+terminate
+wait 5000
+quit

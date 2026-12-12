@@ -29,6 +29,9 @@ pub enum WebEvent {
     /// WebKit's content process ended, from a crash or memory pressure. The page is reloading,
     /// and posts `{"type":"loaded"}` again when it is back.
     Ended,
+    /// The user clicked a link, which the view doesn't follow. WebKit doesn't run the page's
+    /// listeners in a message frame, which has no scripts, so the click arrives as a navigation.
+    Link(String),
 }
 
 pub struct WebView {
@@ -302,7 +305,8 @@ struct DelegateState {
 }
 
 /// Creates a navigation delegate that allows only `about:` documents: the shell page loaded with
-/// no base URL, and `about:srcdoc` frames such as the reader's message bodies.
+/// no base URL, and `about:srcdoc` frames such as the reader's message bodies. It reports a
+/// clicked link as [`WebEvent::Link`] and blocks every other navigation, such as a refresh tag.
 fn navigation_delegate(
     sender: mpsc::UnboundedSender<WebEvent>,
     shell: &'static str,
@@ -334,37 +338,53 @@ fn navigation_delegate(
     }
 
     extern "C" fn decide(
-        _: &AnyObject,
+        this: &AnyObject,
         _: Sel,
         _: *mut AnyObject,
         action: *mut AnyObject,
         handler: &Block<dyn Fn(isize)>,
     ) {
+        /// `WKNavigationTypeLinkActivated`.
+        const LINK_ACTIVATED: isize = 0;
         // SAFETY: WebKit passes a live `WKNavigationAction`, whose request and URL are objects
-        // or nil.
-        let allowed = unsafe {
+        // or nil. The ivar holds the state leaked below.
+        unsafe {
             let request: *mut AnyObject = msg_send![action, request];
             let url: *mut AnyObject = if request.is_null() {
                 ptr::null_mut()
             } else {
                 msg_send![request, URL]
             };
-            let scheme: *mut AnyObject = if url.is_null() {
-                ptr::null_mut()
-            } else {
-                msg_send![url, scheme]
+            let text = |object: *mut AnyObject| -> Option<String> {
+                if object.is_null() {
+                    return None;
+                }
+                let text: *const c_char = msg_send![object, UTF8String];
+                (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
             };
-            if scheme.is_null() {
-                false
+            let (scheme, address) = if url.is_null() {
+                (None, None)
             } else {
-                let text: *const c_char = msg_send![scheme, UTF8String];
-                !text.is_null()
-                    && CStr::from_ptr(text)
-                        .to_bytes()
-                        .eq_ignore_ascii_case(b"about")
+                (
+                    text(msg_send![url, scheme]),
+                    text(msg_send![url, absoluteString]),
+                )
+            };
+            if scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("about")) {
+                handler.call((ALLOW,));
+                return;
             }
-        };
-        handler.call((if allowed { ALLOW } else { CANCEL },));
+            let kind: isize = msg_send![action, navigationType];
+            if kind == LINK_ACTIVATED
+                && let Some(address) = address
+                && let Some(ivar) = this.class().instance_variable(SENDER)
+            {
+                let state = *ivar.load::<*mut c_void>(this);
+                let state = &*state.cast::<DelegateState>();
+                state.sender.unbounded_send(WebEvent::Link(address)).ok();
+            }
+        }
+        handler.call((CANCEL,));
     }
 
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();

@@ -121,6 +121,7 @@ pub struct MailWindow {
     /// A first page is on its way, so an empty list isn't known to be empty yet.
     loading_list: bool,
     list_generation: u64,
+    /// The open row's `ThreadSummary::key`.
     selected: Option<String>,
     /// The open conversation's row as it was when it opened, so actions still reach it once a
     /// background reload takes the row out of the list, as the Electron app keeps
@@ -181,6 +182,9 @@ pub struct MailWindow {
     appearance_override: Option<String>,
     _appearance: Subscription,
     _activation: Subscription,
+    /// Tells the app's termination handler whether quitting has to save first. It follows every
+    /// change, since a hidden window doesn't render.
+    _unsaved: Subscription,
     /// Whether the open mailbox is syncing on its own, outside the app-wide sync.
     view_syncing: bool,
     /// The find bar, while find in the conversation is open.
@@ -333,6 +337,11 @@ impl MailWindow {
             appearance_override: None,
             _appearance: appearance,
             _activation: activation,
+            _unsaved: cx.observe_self(|this, _| {
+                crate::termination::set_unsaved(
+                    this.composer.is_some() || this.draft.is_some() || this.reply.is_some(),
+                )
+            }),
             view_syncing: false,
             find: None,
             update_status: Default::default(),
@@ -600,7 +609,14 @@ impl MailWindow {
                     Step::Notify(title, body) => {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
-                    Step::Quit => cx.quit(),
+                    Step::Quit => {
+                        crate::termination::allow();
+                        cx.quit()
+                    }
+                    // Outside the update, as AppKit asks when the Dock icon's Quit is chosen.
+                    Step::Terminate => cx
+                        .spawn(async |_, _| crate::termination::terminate())
+                        .detach(),
                     Step::RowMenu(row) => {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
@@ -686,11 +702,13 @@ impl MailWindow {
             // Handled before it gets here, where the window's focus is known.
             Notice::Notification { .. } => {}
             Notice::Fatal(message) => {
+                log::warn!("the mail service failed: {message}");
                 self.status = Status::Failed(message.into());
                 cx.notify();
             }
             Notice::Exited => {
                 if !matches!(self.status, Status::Failed(_)) {
+                    log::warn!("the mail service stopped");
                     self.status = Status::Failed("Fluxmail's mail service stopped.".into());
                 }
                 cx.notify();
@@ -766,6 +784,22 @@ impl MailWindow {
                 .detach();
             }
             // The service checks that the link is a web or email address before opening it.
+            ReaderMessage::Link { url } => {
+                if let Some(reader) = &mut self.reader {
+                    reader.open_link(&url);
+                }
+            }
+            // The composer needs the window, which is busy with the page's message.
+            ReaderMessage::Mailto(mailto) => {
+                let (handle, entity) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| {
+                            entity.update(cx, |this, cx| this.open_mailto(mailto, window, cx))
+                        })
+                        .ok();
+                });
+            }
             ReaderMessage::Open { url } => {
                 let request = self
                     .bridge
@@ -892,7 +926,7 @@ impl MailWindow {
                 threads.extend(
                     page.items
                         .into_iter()
-                        .filter(|thread| known.insert(thread.id.clone())),
+                        .filter(|thread| known.insert(thread.key())),
                 );
                 channel = "fluxmail:mail:list";
                 match page.next_cursor {
@@ -913,7 +947,7 @@ impl MailWindow {
                         this.schedule_prefetch(cx);
                         // As in the Electron app, the row menu closes when its row leaves the list.
                         if let Some(row) = this.menu_row()
-                            && !this.threads.iter().any(|thread| thread.id == row)
+                            && !this.threads.iter().any(|thread| thread.key() == row)
                         {
                             this.menu = None;
                         }
@@ -953,15 +987,12 @@ impl MailWindow {
                     return;
                 }
                 if let Ok(page) = result {
-                    let known: std::collections::HashSet<_> = this
-                        .threads
-                        .iter()
-                        .map(|thread| thread.id.clone())
-                        .collect();
+                    let known: std::collections::HashSet<_> =
+                        this.threads.iter().map(|thread| thread.key()).collect();
                     this.threads.extend(
                         page.items
                             .into_iter()
-                            .filter(|thread| !known.contains(&thread.id)),
+                            .filter(|thread| !known.contains(&thread.key())),
                     );
                     this.next_cursor = page.next_cursor;
                     cx.notify();
@@ -1018,7 +1049,7 @@ impl MailWindow {
         let selected = self.selected.as_ref()?;
         self.threads
             .iter()
-            .position(|thread| &thread.id == selected)
+            .position(|thread| &thread.key() == selected)
     }
 
     /// Renders the open conversation again, after its images or the reader's settings change.
@@ -1196,10 +1227,10 @@ impl MailWindow {
         let Some(summary) = self.threads.get(index).cloned() else {
             return;
         };
-        let switching = self.selected.as_ref() != Some(&summary.id);
+        let switching = self.selected.as_ref() != Some(&summary.key());
         if switching {
-            let thread_id = summary.id.clone();
-            if self.wait_to_leave(move |this, cx| this.open_thread_by_id(&thread_id, cx), cx) {
+            let key = summary.key();
+            if self.wait_to_leave(move |this, cx| this.open_row_by_key(&key, cx), cx) {
                 return;
             }
         }
@@ -1220,6 +1251,7 @@ impl MailWindow {
             thread_id: thread.id.clone(),
         };
         let unread = thread.unread;
+        let key = thread.key();
         log::debug!("opening row {index}");
         if switching {
             self.finished_draft = None;
@@ -1237,7 +1269,7 @@ impl MailWindow {
                     json!({ "scheduleId": schedule_id }),
                 )
             });
-        self.selected = Some(thread.id.clone());
+        self.selected = Some(thread.key());
         self.open_summary = Some(summary.clone());
         if switching {
             self.schedule_prefetch(cx);
@@ -1263,7 +1295,11 @@ impl MailWindow {
             cx.background_executor().timer(LOADING_DELAY).await;
             this.update(cx, |this, cx| {
                 if generation == this.thread_generation
-                    && this.open_thread_id() != this.selected.as_deref()
+                    && this.open_thread_id()
+                        != this
+                            .open_summary
+                            .as_ref()
+                            .map(|summary| summary.id.as_str())
                 {
                     this.open_thread = None;
                     cx.notify();
@@ -1288,10 +1324,7 @@ impl MailWindow {
                         this.load_reply_options(generation, cx);
                         if unread {
                             // Marked here too, so mark unread right away sends markUnread.
-                            if let Some(row) = this
-                                .threads
-                                .iter_mut()
-                                .find(|row| row.id == target.thread_id)
+                            if let Some(row) = this.threads.iter_mut().find(|row| row.key() == key)
                             {
                                 row.unread = false;
                             }
@@ -1329,7 +1362,7 @@ impl MailWindow {
     /// The account of the conversation the pane shows or is loading.
     fn open_account_id(&self) -> Option<String> {
         let summary = self.open_summary.as_ref()?;
-        (self.selected.as_ref() == Some(&summary.id)).then(|| summary.account_id.clone())
+        (self.selected.as_ref() == Some(&summary.key())).then(|| summary.account_id.clone())
     }
 
     /// The conversation the pane shows, if it has finished loading.
@@ -1573,8 +1606,9 @@ impl MailWindow {
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.theme;
         let thread = &self.threads[index];
-        let selected = self.selected.as_deref() == Some(thread.id.as_str());
-        let context_open = self.menu_row() == Some(thread.id.as_str());
+        let key = thread.key();
+        let selected = self.selected.as_deref() == Some(key.as_str());
+        let context_open = self.menu_row() == Some(key.as_str());
         let senders: String = thread
             .participants
             .as_ref()
@@ -1623,7 +1657,7 @@ impl MailWindow {
             )
             .child(selection::checkbox(
                 ("check", index),
-                if self.checked.contains(&thread.id) {
+                if self.checked.contains(&key) {
                     CheckState::Checked
                 } else {
                     CheckState::Unchecked
@@ -2292,15 +2326,7 @@ impl Render for MailWindow {
             )
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::close_menu))
-            .on_action(cx.listener(|this, _: &crate::Quit, _, cx| {
-                this.save_before_leaving(
-                    Box::new(|_, cx| {
-                        log::debug!("quitting");
-                        cx.quit()
-                    }),
-                    cx,
-                )
-            }))
+            .on_action(cx.listener(|this, _: &crate::Quit, _, cx| this.quit_after_saving(cx)))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::archive))

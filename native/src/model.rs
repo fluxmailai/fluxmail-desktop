@@ -110,6 +110,30 @@ pub struct ThreadSummary {
     pub pending_send: bool,
 }
 
+impl ThreadSummary {
+    /// The row's identity in the list, as `threadKey` in the Electron renderer builds it. Each
+    /// account has its own thread IDs, and each scheduled message in a conversation has its own
+    /// row in Scheduled.
+    pub fn key(&self) -> String {
+        let id = match &self.schedule_id {
+            Some(schedule_id) if !self.pending_send => schedule_id,
+            _ => &self.id,
+        };
+        format!("{}:{id}", self.account_id)
+    }
+}
+
+/// A clicked mailto link's fields, with its body as editor HTML (`linkMessage` in
+/// `src/renderer/email/link-message.ts`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct MailtoFields {
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub html: String,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadPage {
@@ -192,5 +216,30 @@ impl Mailbox {
             Mailbox::Spam => "icons/shield-exclamation-point.svg",
             Mailbox::Trash => "icons/trash.svg",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(account: &str, schedule: Option<&str>, pending_send: bool) -> ThreadSummary {
+        serde_json::from_value(json!({
+            "id": "t1", "accountId": account, "subject": "", "senderName": "", "snippet": "",
+            "date": "", "unread": false, "starred": false, "draft": false,
+            "hasAttachments": false, "messageCount": 1, "labels": [],
+            "scheduleId": schedule, "pendingSend": pending_send,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn keys_rows_as_the_electron_renderer_does() {
+        assert_eq!(row("a", None, false).key(), "a:t1");
+        assert_eq!(row("b", None, false).key(), "b:t1");
+        assert_eq!(row("a", Some("s1"), false).key(), "a:s1");
+        assert_eq!(row("a", Some("s2"), false).key(), "a:s2");
+        assert_eq!(row("a", Some("s1"), true).key(), "a:t1");
     }
 }

@@ -17,6 +17,7 @@ import {
 } from "../renderer/components/EmailHtml";
 import { composerBody } from "../renderer/email/composer-body";
 import { editorHtmlFromEmail, emailHtmlFromEditor } from "../renderer/email/editor-html";
+import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
 import { isReplySubject, quotedReplyTarget } from "../renderer/email/quoted-reply";
 import { quotedReplyCitation } from "../shared/quoted-reply";
 
@@ -47,8 +48,8 @@ type ShellMessage =
   /** The text the shell set with `setContent`, as the editor reads it back. */
   | { type: "content"; html: string; text: string }
   | ({ type: "state" } & EditorState)
-  /** A link in the quoted message, which the shell opens in the browser. */
-  | { type: "open"; url: string }
+  /** A link in the quoted message, which the shell opens in the browser or its composer. */
+  | LinkMessage
   /** Command-Enter sends, and Escape closes the composer. */
   | { type: "key"; key: "send" | "escape" }
   | { type: "focus" }
@@ -81,6 +82,8 @@ declare global {
       setContent(html: string, focus: boolean): void;
       /** The hint shown while the message is empty, such as "Write a reply". */
       setPlaceholder(text: string): void;
+      /** A link the user clicked in the quoted message, which the shell's web view reports. */
+      openLink(url: string): void;
       /** The message a reply answers, shown under the text behind a toggle. */
       setQuoted(message: MailMessage | null): void;
       openDraft(input: {
@@ -244,7 +247,7 @@ function renderQuoted(): void {
       if (!link) return;
       event.preventDefault();
       const href = link.getAttribute("href");
-      if (href) post({ type: "open", url: href });
+      if (href) post(linkMessage(href));
     });
   });
   body.append(frame);
@@ -256,6 +259,9 @@ window.fluxmailEditor = {
     quotedContent.hidden = true;
     quotedToggle.title = "Show quoted message";
     renderQuoted();
+  },
+  openLink(url) {
+    post(linkMessage(url));
   },
   setPlaceholder(text) {
     placeholder.textContent = text;

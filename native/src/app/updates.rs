@@ -124,6 +124,7 @@ impl MailWindow {
                     if let Err(error) = request.await {
                         log::warn!("the update didn't install: {error:#}");
                     }
+                    crate::termination::allow();
                     cx.update(|cx| cx.quit());
                 })
                 .detach();

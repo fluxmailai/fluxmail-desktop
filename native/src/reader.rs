@@ -29,6 +29,8 @@ pub enum ReaderMessage {
     Open {
         url: String,
     },
+    /// A mailto link, which opens the composer.
+    Mailto(crate::model::MailtoFields),
     /// Asks the shell to sign remote image URLs through the image relay.
     Proxy {
         #[serde(rename = "requestId")]
@@ -60,6 +62,11 @@ pub enum ReaderMessage {
     /// and posts `Loaded` again when it is back. The page never sends this one.
     #[serde(skip)]
     Ended,
+    /// A link the user clicked. The page turns it into `Open` or `Mailto`.
+    #[serde(skip)]
+    Link {
+        url: String,
+    },
 }
 
 /// A key press the reader passes on, with `KeyboardEvent`'s `key` and `code`.
@@ -143,8 +150,11 @@ impl ReaderView {
         let messages = events
             .filter_map(|event| {
                 future::ready(match event {
-                    WebEvent::Message(text) => serde_json::from_str(&text).ok(),
+                    WebEvent::Message(text) => serde_json::from_str(&text)
+                        .inspect_err(|error| log::warn!("a page message didn't parse: {error}"))
+                        .ok(),
                     WebEvent::Ended => Some(ReaderMessage::Ended),
+                    WebEvent::Link(url) => Some(ReaderMessage::Link { url }),
                 })
             })
             .boxed_local();
@@ -174,6 +184,13 @@ impl ReaderView {
     }
 
     /// Highlights `query` in the conversation, or closes find when it is empty.
+    /// Asks the page what a clicked link opens: the browser, or the composer for a mailto link.
+    pub fn open_link(&mut self, url: &str) {
+        let url = json!(url);
+        self.web
+            .run(format!("window.fluxmailReader.openLink({url});"));
+    }
+
     pub fn find(&mut self, query: &str) {
         let query = serde_json::to_string(query).unwrap_or_default();
         self.web

@@ -285,6 +285,7 @@ impl MailWindow {
         };
         let kind = reply.kind;
         match event {
+            ComposerEvent::Mailto(mailto) => return self.open_mailto(mailto.clone(), window, cx),
             ComposerEvent::Error(message) => return self.show_toast(message.clone(), None, cx),
             ComposerEvent::Closed => log::debug!("{kind:?} closed"),
             ComposerEvent::Delivered(delivery) => {

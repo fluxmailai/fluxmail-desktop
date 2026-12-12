@@ -178,8 +178,8 @@ const attachmentWriteInputSchema = z.object({
 
 const handlers = new Map<string, Handler>();
 
-function send(message: unknown): void {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
+function send(message: unknown, written?: () => void): void {
+  process.stdout.write(`${JSON.stringify(message)}\n`, written);
 }
 
 function sendEvent(event: AppEvent): void {
@@ -697,8 +697,8 @@ async function main(): Promise<void> {
 
 main().catch((error: unknown) => {
   console.error("Fluxmail could not start:", error);
-  send({ fatal: publicErrorPayload(error) });
-  process.exit(1);
+  // A pipe write finishes later on macOS, so exit once the shell has the reason.
+  send({ fatal: publicErrorPayload(error) }, () => process.exit(1));
 });
 
 // The same checks as the Electron main process: images only go through the hosted relay, and the

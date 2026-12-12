@@ -103,6 +103,8 @@ pub enum Step {
     CheckForUpdates,
     /// Presses Restart to update.
     InstallUpdate,
+    /// Asks AppKit to quit, as the Dock icon's Quit, logging out and AppleScript do.
+    Terminate,
     /// Acts as if the window gained (`true`) or lost (`false`) focus, which a hidden window can't.
     FocusWindow(bool),
     /// Selects the open menu's entry with this label.
@@ -193,6 +195,7 @@ fn parse(line: &str) -> Result<Step> {
         "dump-menu" => Step::DumpMenu,
         "check-for-updates" => Step::CheckForUpdates,
         "install-update" => Step::InstallUpdate,
+        "terminate" => Step::Terminate,
         "focus-window" => Step::FocusWindow(argument.parse()?),
         "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,

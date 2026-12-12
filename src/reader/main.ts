@@ -36,6 +36,7 @@ import {
   isReplySubject,
   QUOTED_HISTORY_ATTRIBUTE,
 } from "../renderer/email/quoted-reply";
+import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
 import { collectRemoteImageUrls } from "../renderer/email/remote-images";
 
 interface RenderPayload {
@@ -57,7 +58,7 @@ type RemoteImages =
   | { status: "loaded"; relayUrls?: Record<string, string> };
 
 type ShellMessage =
-  | { type: "open"; url: string }
+  | LinkMessage
   | { type: "proxy"; requestId: number; urls: string[] }
   | { type: "ready"; threadId: string }
   | { type: "error"; message: string }
@@ -153,6 +154,8 @@ declare global {
       relayed(requestId: number, relayUrls: Record<string, string> | null): void;
       describe(): void;
       find(query: string): void;
+      /** A link the user clicked in a message, which the shell's web view reports. */
+      openLink(url: string): void;
       findStep(direction: 1 | -1): void;
     };
     webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
@@ -509,7 +512,7 @@ function attachFrame(frame: HTMLIFrameElement): void {
     if (!link) return;
     event.preventDefault();
     const href = link.getAttribute("href");
-    if (href) post({ type: "open", url: href });
+    if (href) post(linkMessage(href));
   };
   frameDocument.addEventListener("click", openLink);
   frameDocument.addEventListener("keydown", forwardKey);
@@ -651,6 +654,7 @@ window.fluxmailReader = {
   relayed: reported(relayed),
   find: reported(find),
   findStep: reported(findStep),
+  openLink: reported((url: string) => post(linkMessage(url))),
   describe() {
     const items = [...(document.getElementById("conversation")?.children ?? [])].map((item) => {
       if (item.classList.contains("folded-messages")) {

@@ -33,7 +33,8 @@ impl MailWindow {
             return;
         };
         window.focus(&self.focus, cx);
-        let targets: Vec<ThreadSummary> = if self.checked.contains(&row.id) {
+        let key = row.key();
+        let targets: Vec<ThreadSummary> = if self.checked.contains(&key) {
             self.checked_rows()
                 .into_iter()
                 .map(|index| self.threads[index].clone())
@@ -45,8 +46,8 @@ impl MailWindow {
             "row menu opened on row {index} for {} conversations",
             targets.len()
         );
-        let items = self.row_menu_items(&row.id, &targets, position);
-        self.open_context_menu(items, position, Some(row.id), cx);
+        let items = self.row_menu_items(&key, &targets, position);
+        self.open_context_menu(items, position, Some(key), cx);
     }
 
     fn row_menu_items(
@@ -74,10 +75,10 @@ impl MailWindow {
                 ("Reply all", "icons/reply-all.svg", "A", ReplyKind::ReplyAll),
                 ("Forward", "icons/forward.svg", "F", ReplyKind::Forward),
             ] {
-                let id = thread.id.clone();
+                let key = thread.key();
                 items.push(
                     MenuItem::new(label, Some(icon), move |this, window, cx| {
-                        this.reply_from_row(id.clone(), kind, window, cx)
+                        this.reply_from_row(&key, kind, window, cx)
                     })
                     .shortcut(shortcut),
                 );
@@ -164,24 +165,23 @@ impl MailWindow {
     /// Opens a reply under the row's conversation, opening it first if it isn't open.
     fn reply_from_row(
         &mut self,
-        thread_id: String,
+        key: &str,
         kind: ReplyKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(index) = self.threads.iter().position(|thread| thread.key() == key) else {
+            return;
+        };
+        let thread_id = self.threads[index].id.clone();
         if self.reply_ready_for(&thread_id) {
             self.open_reply(kind, window, cx);
             return;
         }
         log::debug!("replying once the conversation opens");
-        let open = self.selected.as_deref() == Some(thread_id.as_str());
-        self.pending_reply = Some((thread_id.clone(), kind));
-        if !open
-            && let Some(index) = self
-                .threads
-                .iter()
-                .position(|thread| thread.id == thread_id)
-        {
+        let open = self.selected.as_deref() == Some(key);
+        self.pending_reply = Some((thread_id, kind));
+        if !open {
             self.select_index(index, cx);
         }
     }

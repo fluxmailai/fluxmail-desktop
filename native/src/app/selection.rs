@@ -17,7 +17,7 @@ use super::{
     icon_button, icon_button_with,
     menu::MenuItem,
 };
-use crate::theme::Theme;
+use crate::{model::ThreadSummary, theme::Theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CheckState {
@@ -32,7 +32,7 @@ impl MailWindow {
         self.threads
             .iter()
             .enumerate()
-            .filter(|(_, thread)| self.checked.contains(&thread.id))
+            .filter(|(_, thread)| self.checked.contains(&thread.key()))
             .map(|(index, _)| index)
             .collect()
     }
@@ -45,8 +45,9 @@ impl MailWindow {
         let Some(thread) = self.threads.get(index) else {
             return;
         };
-        if !self.checked.remove(&thread.id) {
-            self.checked.insert(thread.id.clone());
+        let key = thread.key();
+        if !self.checked.remove(&key) {
+            self.checked.insert(key);
         }
         log::debug!("{} checked", self.checked_rows().len());
         cx.notify();
@@ -58,7 +59,7 @@ impl MailWindow {
             self.checked.clear();
         } else {
             self.checked
-                .extend(self.threads.iter().map(|thread| thread.id.clone()));
+                .extend(self.threads.iter().map(ThreadSummary::key));
         }
         log::debug!("{} checked", self.checked_rows().len());
         cx.notify();
@@ -66,12 +67,8 @@ impl MailWindow {
 
     /// Forgets checked rows that left the list.
     pub(super) fn prune_checked(&mut self) {
-        let ids: HashSet<&str> = self
-            .threads
-            .iter()
-            .map(|thread| thread.id.as_str())
-            .collect();
-        self.checked.retain(|id| ids.contains(id.as_str()));
+        let keys: HashSet<String> = self.threads.iter().map(ThreadSummary::key).collect();
+        self.checked.retain(|key| keys.contains(key));
     }
 
     pub(super) fn act_on_checked(&mut self, action: Value, cx: &mut Context<Self>) {
