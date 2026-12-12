@@ -62,10 +62,14 @@ import {
   threadSchema,
   threadTargetSchema,
   undoSendDelaySecondsSchema,
+  updateStatusSchema,
   type AppEvent,
   type SyncState,
   type ThreadListInput,
+  type UpdateStatus,
 } from "../shared/contracts";
+import { FakeUpdateClient } from "../main/fake-updater";
+import { DesktopUpdater } from "../main/updater";
 import { PendingAttachments } from "../main/pending-attachments";
 import { formatAddresses, parseAddressField } from "../shared/addresses";
 import {
@@ -121,6 +125,12 @@ let activeMailboxInput: ThreadListInput = { view: "inbox", pageSize: 100 };
 let activeViewSyncing = false;
 let pollTimer: NodeJS.Timeout | undefined;
 let lastSyncStartedAt: number | undefined;
+let updater: DesktopUpdater | null = null;
+/**
+ * The GPUI shell has no way to install an update yet, so outside the fake updater it says what
+ * the Electron app's development builds say.
+ */
+const unavailableUpdateStatus: UpdateStatus = { state: "unavailable", reason: "development" };
 /** Whether the shell's window has focus, which it reports as it changes. */
 let windowFocused = true;
 let shuttingDown = false;
@@ -569,6 +579,21 @@ function registerHandlers(): void {
   // The addresses each account sends from, for the composer's From menu, with the one Electron's
   // `defaultSender` picks when the composer names none. An account whose list fails to load is
   // left out, as the Electron composer leaves it out until a later load succeeds.
+  handle(
+    IPC.systemUpdateStatus,
+    z.undefined(),
+    updateStatusSchema,
+    () => updater?.status ?? unavailableUpdateStatus,
+  );
+  handle(
+    IPC.systemCheckForUpdates,
+    z.undefined(),
+    updateStatusSchema,
+    () => updater?.check() ?? unavailableUpdateStatus,
+  );
+  handle(IPC.systemInstallUpdate, z.undefined(), z.void(), () => {
+    if (updater?.ready) updater.install();
+  });
   // As the Electron window's focus and blur handlers do, focus syncs unless a sync started in the
   // last 15 seconds, and either way the next poll comes sooner or later to suit.
   handle(NATIVE.windowFocus, z.object({ focused: z.boolean() }), z.undefined(), ({ focused }) => {
@@ -615,6 +640,28 @@ function registerHandlers(): void {
   );
 }
 
+/**
+ * Runs the Electron app's updater with its fake update client when `FLUXMAIL_DESKTOP_FAKE_UPDATES`
+ * asks for one in a development build, so the shell's update states can be tried.
+ */
+function startUpdater(): void {
+  const fakeUpdates = packaged ? undefined : process.env.FLUXMAIL_DESKTOP_FAKE_UPDATES;
+  if (!fakeUpdates) return;
+  const delayMs = Number(process.env.FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS);
+  const client = new FakeUpdateClient(
+    fakeUpdates,
+    // The shell quits once the install request returns.
+    () => undefined,
+    delayMs > 0 ? { checkMs: delayMs, downloadMs: delayMs } : undefined,
+  );
+  updater = new DesktopUpdater(client, {
+    arch: process.arch,
+    onStatus: (status) => sendEvent({ type: "update-status", status }),
+    onInstallFailed: () => undefined,
+  });
+  updater.start();
+}
+
 async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -642,6 +689,7 @@ async function main(): Promise<void> {
   lines.on("close", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
   send({ ready: true });
+  startUpdater();
   if (!startupError) void syncQueue.request("startup");
 }
 

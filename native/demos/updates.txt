@@ -1,0 +1,14 @@
+# Runs the Electron app's updater with its fake client, as its update tests do. Start with
+# FLUXMAIL_DESKTOP_FAKE_UPDATES=current,available and FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS=1500:
+# the first check finds nothing, Check for updates finds 99.0.0 and downloads it, and Restart
+# to update saves the open draft before it quits.
+wait 4000
+settings
+wait 500
+check-for-updates
+wait 4500
+compose
+compose-field subject Written before the update
+wait 1500
+install-update
+wait 3000

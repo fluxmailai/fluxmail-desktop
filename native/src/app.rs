@@ -34,6 +34,7 @@ mod search;
 mod selection;
 mod settings;
 mod sync;
+mod updates;
 
 pub use account_setup::{
     CloseAccountSetup, Field as SetupField, KEY_CONTEXT as ACCOUNT_SETUP_KEY_CONTEXT,
@@ -184,6 +185,7 @@ pub struct MailWindow {
     view_syncing: bool,
     /// The find bar, while find in the conversation is open.
     find: Option<find::FindBar>,
+    update_status: updates::UpdateStatus,
     /// Loads the conversations around the open one, replaced whenever either changes.
     prefetch: Task<()>,
     _search: Subscription,
@@ -333,6 +335,7 @@ impl MailWindow {
             _activation: activation,
             view_syncing: false,
             find: None,
+            update_status: Default::default(),
             prefetch: Task::ready(()),
             _search: search_events,
             _tasks: tasks,
@@ -602,6 +605,8 @@ impl MailWindow {
                         this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
                     }
                     Step::FocusWindow(focused) => this.window_focus_changed(focused, cx),
+                    Step::CheckForUpdates => this.check_for_updates(cx),
+                    Step::InstallUpdate => this.install_update(cx),
                     Step::DumpMenu => match this.describe_menu() {
                         Some(menu) => log::info!("menu: {menu}"),
                         None => log::info!("no menu is open"),
@@ -643,7 +648,10 @@ impl MailWindow {
 
     fn handle_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
         match notice {
-            Notice::Ready => self.load_bootstrap(true, cx),
+            Notice::Ready => {
+                self.load_bootstrap(true, cx);
+                self.load_update_status(cx);
+            }
             Notice::Event(event) => match event.get("type").and_then(Value::as_str) {
                 Some("cache-changed") => {
                     self.load_bootstrap(false, cx);
@@ -652,6 +660,10 @@ impl MailWindow {
                 Some("accounts-changed") | Some("license-changed") => {
                     self.load_bootstrap(false, cx)
                 }
+                Some("update-status") => match serde_json::from_value(event["status"].clone()) {
+                    Ok(status) => self.set_update_status(status, cx),
+                    Err(error) => log::warn!("an update status didn't parse: {error}"),
+                },
                 Some("view-sync-status") => {
                     self.view_syncing = event["syncing"] == true;
                     cx.notify();
@@ -1533,6 +1545,7 @@ impl MailWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .children(self.render_sidebar_update(cx))
                     .child(
                         div()
                             .flex_1()

@@ -9,7 +9,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::{MailWindow, account_setup::Provider};
+use super::{MailWindow, account_setup::Provider, updates::UpdateStatus};
 use crate::{
     model::{Bootstrap, LicenseActivation, Telemetry},
     text_field::{TextField, TextFieldEvent},
@@ -892,6 +892,7 @@ impl MailWindow {
     fn render_about(&self, bootstrap: &Bootstrap, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         section("About", theme)
+            .child(self.render_update_row(cx))
             .child(
                 div()
                     .flex()
@@ -928,6 +929,61 @@ impl MailWindow {
                         )
                     })),
             )
+    }
+
+    /// Updates, with the Electron app's `UpdateRow` wording: what the updater is doing, and Check
+    /// for updates, or Restart to update once a new version is ready.
+    fn render_update_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let status = &self.update_status;
+        let failed = matches!(status, UpdateStatus::Failed { .. });
+        let action = if status.is_ready() {
+            button(
+                "install-update",
+                "Restart to update",
+                Some("icons/refresh-cw.svg"),
+                false,
+                theme,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx)),
+            )
+            .bg(theme.accent)
+            .border_color(theme.accent)
+            .text_color(gpui::white())
+        } else {
+            let busy = status.busy_label();
+            let unavailable = matches!(status, UpdateStatus::Unavailable { .. });
+            button(
+                "check-for-updates",
+                busy.unwrap_or("Check for updates"),
+                None,
+                busy.is_some() || unavailable,
+                theme,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.check_for_updates(cx)),
+            )
+        };
+        row(theme)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.ink)
+                            .child("Updates"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(if failed { theme.danger } else { theme.muted })
+                            .child(status.message()),
+                    ),
+            )
+            .child(action)
     }
 
     /// A setting that is on or off, with its name and what it does.

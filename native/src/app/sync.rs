@@ -34,15 +34,29 @@ pub(super) fn threads_to_prefetch(threads: &[ThreadSummary], selected: Option<&s
 
 /// The Refresh icon, spinning as Electron's does while a sync runs.
 pub(super) fn refresh_icon(spinning: bool, theme: Theme) -> gpui::AnyElement {
-    let icon = svg()
-        .path("icons/refresh-cw.svg")
-        .size(px(17.))
-        .text_color(theme.ink_soft);
+    spinning_icon(
+        "refresh-spin",
+        "icons/refresh-cw.svg",
+        17.,
+        theme.ink_soft,
+        spinning,
+    )
+}
+
+/// An icon that turns once every 0.9 seconds while `spinning`, as Electron's `.spin` does.
+pub(super) fn spinning_icon(
+    id: &'static str,
+    path: &'static str,
+    size: f32,
+    color: gpui::Rgba,
+    spinning: bool,
+) -> gpui::AnyElement {
+    let icon = svg().path(path).size(px(size)).text_color(color);
     if !spinning {
         return icon.into_any_element();
     }
     icon.with_animation(
-        "refresh-spin",
+        id,
         Animation::new(Duration::from_millis(900)).repeat(),
         |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
     )
