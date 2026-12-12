@@ -61,6 +61,17 @@ fn reply_target(thread: &Value) -> Option<&Value> {
 }
 
 impl MailWindow {
+    /// Whether a reply can open under `thread_id` now: it is the open conversation and its reply
+    /// options have loaded.
+    pub(super) fn reply_ready_for(&self, thread_id: &str) -> bool {
+        self.reply_context
+            .as_ref()
+            .is_some_and(|context| context.thread_id == thread_id)
+            && self
+                .open_target()
+                .is_some_and(|thread| thread.id == thread_id)
+    }
+
     /// Asks the sidecar how Reply, Reply all and Forward start for the loaded conversation.
     pub(super) fn load_reply_options(&mut self, generation: u64, cx: &mut Context<Self>) {
         self.reply_context = None;
@@ -92,12 +103,29 @@ impl MailWindow {
                 }
                 match options {
                     Ok(options) => {
+                        // A reply the row menu asked for opens once its conversation can take it.
+                        let pending = this
+                            .pending_reply
+                            .take_if(|(pending, _)| *pending == thread_id)
+                            .map(|(_, kind)| kind);
                         this.reply_context = Some(ReplyContext {
                             thread_id,
                             account_id,
                             message,
                             options,
                         });
+                        if let Some(kind) = pending {
+                            let (handle, entity) = (this.window, cx.entity());
+                            cx.defer(move |cx| {
+                                handle
+                                    .update(cx, |_, window, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.open_reply(kind, window, cx)
+                                        })
+                                    })
+                                    .ok();
+                            });
+                        }
                         cx.notify();
                     }
                     Err(error) => log::warn!("the reply options didn't load: {error:#}"),

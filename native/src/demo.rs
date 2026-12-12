@@ -95,6 +95,12 @@ pub enum Step {
     Answer(usize),
     /// Clicks the window's close button, which waits for the drafts to save.
     CloseWindow,
+    /// Right-clicks the nth row, opening its menu.
+    RowMenu(usize),
+    /// Logs the open menu's entries.
+    DumpMenu,
+    /// Selects the open menu's entry with this label.
+    PickMenu(String),
     /// Logs the reader's message cards and count rows.
     DumpReader,
     /// Runs a script in the reader page, such as a click on a message header.
@@ -177,6 +183,9 @@ fn parse(line: &str) -> Result<Step> {
         "dump-accounts" => Step::DumpAccounts,
         "answer" => Step::Answer(argument.parse()?),
         "close-window" => Step::CloseWindow,
+        "row-menu" => Step::RowMenu(argument.parse()?),
+        "dump-menu" => Step::DumpMenu,
+        "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,
         "reader-eval" => Step::ReaderEval(argument.to_string()),
         "sender" => Step::Sender(argument.parse()?),

@@ -13,9 +13,9 @@ use futures::{FutureExt as _, future::LocalBoxFuture};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, PromptLevel, Render, ScrollStrategy, SharedString, Subscription, Task,
-    UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, div, prelude::*,
-    px, svg, uniform_list,
+    MouseButton, MouseDownEvent, PromptLevel, Render, ScrollStrategy, SharedString, Subscription,
+    Task, UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, div,
+    point, prelude::*, px, svg, uniform_list,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +28,7 @@ mod draft;
 mod labels;
 mod menu;
 mod reply;
+mod row_menu;
 mod search;
 mod selection;
 mod settings;
@@ -160,6 +161,8 @@ pub struct MailWindow {
     demo_answers: VecDeque<usize>,
     /// What replies to the open conversation answer, once the sidecar has said.
     reply_context: Option<reply::ReplyContext>,
+    /// A reply the row menu asked for, which opens once its conversation has loaded.
+    pending_reply: Option<(String, ReplyKind)>,
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
     /// delay.
     finished_draft: Option<String>,
@@ -304,6 +307,7 @@ impl MailWindow {
             onboarding_error: None,
             demo_answers: VecDeque::new(),
             reply_context: None,
+            pending_reply: None,
             finished_draft: None,
             window: window.window_handle(),
             reader,
@@ -577,6 +581,18 @@ impl MailWindow {
                         system::show_new_mail(window.is_window_active(), &title, &body)
                     }
                     Step::Quit => cx.quit(),
+                    Step::RowMenu(row) => {
+                        this.open_row_menu(row, point(px(320.), px(200.)), window, cx)
+                    }
+                    Step::DumpMenu => match this.describe_menu() {
+                        Some(menu) => log::info!("menu: {menu}"),
+                        None => log::info!("no menu is open"),
+                    },
+                    Step::PickMenu(label) => {
+                        if !this.pick_menu_item(&label, window, cx) {
+                            log::error!("the menu has no {label:?}");
+                        }
+                    }
                     Step::CloseWindow => {
                         if this.may_close(cx) {
                             log::debug!("the window closes");
@@ -857,6 +873,12 @@ impl MailWindow {
                         this.threads = threads;
                         log::debug!("list loaded: {} conversations", this.threads.len());
                         this.prune_checked();
+                        // As in the Electron app, the row menu closes when its row leaves the list.
+                        if let Some(row) = this.menu_row()
+                            && !this.threads.iter().any(|thread| thread.id == row)
+                        {
+                            this.menu = None;
+                        }
                         this.next_cursor = next_cursor;
                         this.total_count = total_count;
                         if !keep_open && this.selected.is_some() && this.selected_index().is_none()
@@ -1144,6 +1166,13 @@ impl MailWindow {
         }
         if switching {
             self.reply_context = None;
+            if self
+                .pending_reply
+                .as_ref()
+                .is_some_and(|(thread_id, _)| *thread_id != summary.id)
+            {
+                self.pending_reply = None;
+            }
         }
         let thread = &summary;
         let target = ThreadTarget {
@@ -1501,6 +1530,7 @@ impl MailWindow {
         let theme = self.theme;
         let thread = &self.threads[index];
         let selected = self.selected.as_deref() == Some(thread.id.as_str());
+        let context_open = self.menu_row() == Some(thread.id.as_str());
         let senders: String = thread
             .participants
             .as_ref()
@@ -1531,6 +1561,8 @@ impl MailWindow {
             .cursor_pointer()
             .bg(if selected {
                 theme.row_selected
+            } else if context_open {
+                theme.row_hover
             } else {
                 theme.panel
             })
@@ -1539,6 +1571,12 @@ impl MailWindow {
                 window.focus(&this.focus, cx);
                 this.select_index(index, cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.open_row_menu(index, event.position, window, cx);
+                }),
+            )
             .child(selection::checkbox(
                 ("check", index),
                 if self.checked.contains(&thread.id) {

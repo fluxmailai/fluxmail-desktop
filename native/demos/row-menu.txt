@@ -1,0 +1,51 @@
+# Right-clicks rows as the Electron app's "acts on conversations from the thread list context
+# menu" test does: Escape closes the menu, Star stars the row without opening it, Reply opens the
+# row with a reply, and on a checked row the menu acts on every checked conversation. Then the
+# label submenu, Trash's entries and a draft's, which can't be answered from the list.
+wait 3000
+row-menu 0
+dump-menu
+dump-thread
+keys escape
+dump-menu
+row-menu 0
+pick-menu Star
+dump-menu
+wait 1500
+row-menu 0
+dump-menu
+keys escape
+row-menu 2
+pick-menu Reply
+wait 3000
+dump-compose
+check 0
+check 1
+row-menu 1
+dump-menu
+pick-menu Archive
+wait 2500
+row-menu 0
+pick-menu Label
+dump-menu
+pick-menu Receipts
+wait 2000
+row-menu 0
+pick-menu Label
+dump-menu
+keys escape
+row-menu 0
+pick-menu Trash
+wait 2500
+mailbox trash
+wait 2500
+row-menu 0
+dump-menu
+keys escape
+mailbox drafts
+wait 2500
+row-menu 0
+dump-menu
+keys escape
+wait 500
+quit
