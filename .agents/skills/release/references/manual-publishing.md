@@ -27,42 +27,36 @@ Prepare and commit the Common Changelog entry described in the main skill. Confi
 
 ## Build both architectures
 
-Build both `arm64` and `x64` DMGs and ZIPs. Do not assume that passing a JavaScript build proves the native dependencies have the requested architecture.
-
-`better-sqlite3` ships prebuilt Node-API binaries for both macOS architectures in `prebuilds/`, and Forge packages both, so it needs no rebuild. Argon2 comes from a separate package for each architecture, and pnpm installs only the host's. On Apple Silicon, install both before building. Run Forge from `node_modules/.bin`, because `pnpm exec` reinstalls for the host first and removes the x64 package again:
+Build both `arm64` and `x64` DMGs and ZIPs. Fluxmail is the native shell in `native/` with its Node mail service. `pnpm native:package` builds the shell, the mail service and the bundle for the host's architecture only, and `native/scripts/make.sh` signs it with the same variables as the release workflow and writes the DMG and ZIP to `native/out/make/`. Build each architecture on a Mac with that architecture, as the release workflow's `macos-26` and `macos-26-intel` runners do:
 
 ```sh
-pnpm install --frozen-lockfile --cpu=arm64 --cpu=x64
-./node_modules/.bin/electron-forge make --arch=arm64
-
-NODE_OPTIONS=--max-old-space-size=4096 \
-  ./node_modules/.bin/electron-forge make --arch=x64
+pnpm install --frozen-lockfile
+pnpm native:package
+bash native/scripts/make.sh
 ```
 
-Confirm `node_modules/@node-rs/argon2-darwin-<arch>` exists for the requested architecture before building. Do not copy an unverified native binary from another project.
+The bundle carries the Node on `PATH`. Use the official Node 22 build from nodejs.org that `.github/workflows/release.yml` installs. `bundle.sh` refuses a Node that links libraries outside macOS, such as Homebrew's, or that needs a newer macOS than the app supports.
 
 ## Verify the app bundles
 
-For each packaged app, inspect the executable and unpacked native modules:
+For each packaged app, inspect the shell, the bundled Node and the mail service's native modules:
 
 ```sh
-file out/Fluxmail-darwin-<arch>/Fluxmail.app/Contents/MacOS/Fluxmail
+file native/target/release/Fluxmail.app/Contents/MacOS/Fluxmail
+file native/target/release/Fluxmail.app/Contents/MacOS/node
 rg --files --hidden --no-ignore \
-  out/Fluxmail-darwin-<arch>/Fluxmail.app/Contents/Resources \
+  native/target/release/Fluxmail.app/Contents/Resources \
   | rg '(better-sqlite3/prebuilds/darwin-[^/]+|argon2\.[^/]+)\.node$'
-codesign --verify --deep --strict \
-  out/Fluxmail-darwin-<arch>/Fluxmail.app
+codesign --verify --deep --strict native/target/release/Fluxmail.app
 ```
 
-Run `file` on the executable, `better-sqlite3/prebuilds/darwin-<arch>.node`, and the target-specific `argon2-darwin-<arch>` binary. Require `arm64` for the Apple Silicon target and `x86_64` for the Intel target. Each bundle also contains the `better-sqlite3` binary for the other architecture, and may contain its Argon2 package. Do not treat those extra binaries as the modules Electron will load.
+Require `arm64` for the Apple Silicon target and `x86_64` for the Intel target, for the shell, Node, `better-sqlite3/prebuilds/darwin-<arch>.node` and the `argon2-darwin-<arch>` binary.
 
-Inspect the outer app and the Electron framework:
+Inspect the outer app and the bundled Node:
 
 ```sh
-codesign -dv --verbose=4 \
-  out/Fluxmail-darwin-<arch>/Fluxmail.app
-codesign -dv --verbose=4 \
-  "out/Fluxmail-darwin-<arch>/Fluxmail.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
+codesign -dv --verbose=4 native/target/release/Fluxmail.app
+codesign -dv --verbose=4 native/target/release/Fluxmail.app/Contents/MacOS/node
 ```
 
 For an ad hoc build, require all of the following:
@@ -70,20 +64,20 @@ For an ad hoc build, require all of the following:
 - `Signature=adhoc`
 - `TeamIdentifier=not set`
 - `CodeDirectory` flags contain `adhoc` but not `runtime`
-- The outer app and nested frameworks use the same signing mode
+- The outer app and the bundled Node use the same signing mode
 
 For a self-signed build, require all of the following:
 
 - `Authority=Fluxmail Self-Signed Code Signing`
 - `TeamIdentifier=not set`
 - `CodeDirectory` flags do not contain `adhoc` or `runtime`
-- The outer app and nested frameworks use the same certificate
+- The outer app and the bundled Node use the same certificate
 - `codesign -d -r-` contains the bundle identifier and the persistent certificate hash
 - The designated requirement is identical across `arm64` and `x64` builds
 
 Do not replace the persistent certificate when rebuilding. A new private key changes the designated requirement, so installed apps reject the update and macOS Keychain treats the app as a different program.
 
-Launch each packaged app with isolated temporary data and user-data directories. Keep it running long enough to detect an immediate dyld or native-module crash, then terminate it cleanly. On Apple Silicon, confirm Rosetta is available before testing the x64 app:
+Launch each packaged app with a temporary `HOME` and `FLUXMAIL_DATA_DIR`, as the verifier does. A release build keeps its profile in `~/Library/Application Support/Fluxmail` and ignores the test data directory, so only a different `HOME` keeps it away from a real profile. Keep it running long enough to detect an immediate dyld or native-module crash, then terminate it cleanly. On Apple Silicon, confirm Rosetta is available before testing the x64 app:
 
 ```sh
 arch -x86_64 uname -m
@@ -96,9 +90,9 @@ Do not substitute `open Fluxmail.app` for the packaged app smoke test. Launch th
 Generate the update manifests, then run the bundled verifier against all six artifacts before uploading:
 
 ```sh
-node scripts/update-manifests.mjs "<tag>" out/make
+node scripts/update-manifests.mjs "<tag>" native/out/make
 .agents/skills/release/scripts/verify-release-artifacts.sh \
-  "<version>" out/make "<signing-mode>"
+  "<version>" native/out/make "<signing-mode>"
 ```
 
 The verifier mounts each DMG and extracts each ZIP before checking the app's architecture, native modules, signing metadata, designated requirement, and launch behavior. It also records the SHA-256 digest and byte size of every file. Upload the canonical filenames without suffixes such as `-fixed`, `-adhoc`, or `-retry`.
@@ -115,7 +109,7 @@ xattr -lr Fluxmail.app
 
 Treat "Fluxmail cannot be opened because of a problem" as a likely launch crash. Read the newest Fluxmail report under `~/Library/Logs/DiagnosticReports/`. Check dyld messages, native-module architecture, and signing metadata.
 
-If dyld reports different Team IDs between the app and Electron Framework, the ad hoc build probably retained hardened runtime on one or more nested files. Fix the Forge signing configuration with `optionsForFile: () => ({ hardenedRuntime: false })`, rebuild from scratch, and verify the outer app and Electron Framework again.
+If the mail service never starts, run the bundled `Contents/MacOS/node --version` directly. A signing error there means `make.sh` didn't sign Node, or signed it with the hardened runtime but without `build/entitlements.mac.plist`.
 
 Do not publish instructions to strip quarantine as the release fix. Removing quarantine is useful only as a diagnostic comparison. Ad hoc and self-signed apps still require manual approval in macOS and cannot be notarized.
 
@@ -129,12 +123,12 @@ trap 'rm -f "$notes_path"' EXIT
 pnpm release:notes "<version>" > "$notes_path"
 
 gh release create "<tag>" \
-  out/make/dmg/arm64/Fluxmail-<version>-arm64.dmg \
-  out/make/dmg/x64/Fluxmail-<version>-x64.dmg \
-  out/make/zip/darwin/arm64/Fluxmail-darwin-arm64-<version>.zip \
-  out/make/zip/darwin/x64/Fluxmail-darwin-x64-<version>.zip \
-  out/make/RELEASES-darwin-arm64.json \
-  out/make/RELEASES-darwin-x64.json \
+  native/out/make/Fluxmail-<version>-arm64.dmg \
+  native/out/make/Fluxmail-<version>-x64.dmg \
+  native/out/make/Fluxmail-darwin-arm64-<version>.zip \
+  native/out/make/Fluxmail-darwin-x64-<version>.zip \
+  native/out/make/RELEASES-darwin-arm64.json \
+  native/out/make/RELEASES-darwin-x64.json \
   --verify-tag \
   --notes-file "$notes_path"
 ```
@@ -154,16 +148,16 @@ Before replacement:
 
 Replace all six artifacts together so the release has one consistent signing and packaging policy:
 
-Electron Forge 8 and later write each DMG to `out/make/dmg/<arch>/`. Releases built before Forge 8, through v0.10.0, write it to `out/make/Fluxmail-<version>-<arch>.dmg`; use those paths when you rebuild one of them.
+Releases after v0.11.0 are the native app, which `native/scripts/make.sh` writes to `native/out/make/`. Earlier releases are the Electron app: Electron Forge 8 and later write each DMG to `out/make/dmg/<arch>/`, and releases through v0.10.0 to `out/make/Fluxmail-<version>-<arch>.dmg`. Rebuild an old release from its own tag with the tools it was made with.
 
 ```sh
 gh release upload "<tag>" \
-  out/make/dmg/arm64/Fluxmail-<version>-arm64.dmg \
-  out/make/dmg/x64/Fluxmail-<version>-x64.dmg \
-  out/make/zip/darwin/arm64/Fluxmail-darwin-arm64-<version>.zip \
-  out/make/zip/darwin/x64/Fluxmail-darwin-x64-<version>.zip \
-  out/make/RELEASES-darwin-arm64.json \
-  out/make/RELEASES-darwin-x64.json \
+  native/out/make/Fluxmail-<version>-arm64.dmg \
+  native/out/make/Fluxmail-<version>-x64.dmg \
+  native/out/make/Fluxmail-darwin-arm64-<version>.zip \
+  native/out/make/Fluxmail-darwin-x64-<version>.zip \
+  native/out/make/RELEASES-darwin-arm64.json \
+  native/out/make/RELEASES-darwin-x64.json \
   --clobber
 
 notes_path=$(mktemp)

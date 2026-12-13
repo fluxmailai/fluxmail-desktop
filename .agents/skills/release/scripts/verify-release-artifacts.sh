@@ -150,24 +150,27 @@ designated_requirement() {
   codesign -d -r- "$1" 2>&1 | sed -n 's/^.*designated =>/designated =>/p'
 }
 
+# Opens the app with a new home folder: a release build keeps its profile under
+# ~/Library/Application Support/Fluxmail and ignores the test directory, so only a different
+# HOME keeps it away from the real profile and accounts. FLUXMAIL_DATA_DIR moves the mail data.
 smoke_launch() {
   local executable="$1"
   local architecture="$2"
   local source_name="$3"
+  local app_path="$4"
   local smoke_root="$verification_root/smoke-$architecture-$source_name"
   local log_path="$smoke_root/launch.log"
   local process_id
   local wait_status
   local shutdown_attempt
 
-  mkdir -p "$smoke_root/user-data" "$smoke_root/fluxmail-data"
+  mkdir -p "$smoke_root/home" "$smoke_root/fluxmail-data"
 
-  FLUXMAIL_DESKTOP_E2E_HEADLESS=1 \
+  HOME="$smoke_root/home" \
+    FLUXMAIL_DESKTOP_E2E_HEADLESS=1 \
     FLUXMAIL_DATA_DIR="$smoke_root/fluxmail-data" \
     FLUXMAIL_TELEMETRY=0 \
     "$executable" \
-    --use-mock-keychain \
-    "--user-data-dir=$smoke_root/user-data" \
     >"$log_path" 2>&1 &
   process_id=$!
 
@@ -180,8 +183,9 @@ smoke_launch() {
     return 1
   fi
 
+  # The shell and the Node mail service both run from inside the bundle.
   kill -TERM "$process_id" 2>/dev/null || true
-  pkill -TERM -f "$smoke_root" 2>/dev/null || true
+  pkill -TERM -f "$app_path/Contents/MacOS/" 2>/dev/null || true
   for shutdown_attempt in 1 2 3 4 5 6 7 8 9 10; do
     if ! kill -0 "$process_id" 2>/dev/null; then
       break
@@ -191,7 +195,7 @@ smoke_launch() {
   if kill -0 "$process_id" 2>/dev/null; then
     kill -KILL "$process_id" 2>/dev/null || true
   fi
-  pkill -KILL -f "$smoke_root" 2>/dev/null || true
+  pkill -KILL -f "$app_path/Contents/MacOS/" 2>/dev/null || true
   wait "$process_id" 2>/dev/null || true
   sleep 1
 }
@@ -203,14 +207,18 @@ verify_app_bundle() {
   local architecture="$2"
   local source_name="$3"
   local executable="$app_path/Contents/MacOS/Fluxmail"
+  local node="$app_path/Contents/MacOS/node"
   local resources="$app_path/Contents/Resources"
-  local framework="$app_path/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
   local better_sqlite_path
   local argon2_path
   local requirement
 
-  if [[ ! -d "$app_path" || ! -x "$executable" ]]; then
+  if [[ ! -d "$app_path" || ! -x "$executable" || ! -x "$node" ]]; then
     echo "$source_name does not contain an executable Fluxmail.app for $architecture." >&2
+    return 1
+  fi
+  if [[ ! -f "$resources/sidecar/sidecar.cjs" ]]; then
+    echo "$source_name is missing the mail service." >&2
     return 1
   fi
 
@@ -223,10 +231,11 @@ verify_app_bundle() {
   fi
 
   require_architecture "$executable" "$architecture" "Fluxmail executable ($source_name)"
+  require_architecture "$node" "$architecture" "Node ($source_name)"
   require_architecture "$better_sqlite_path" "$architecture" "better-sqlite3 ($source_name)"
   require_architecture "$argon2_path" "$architecture" "Argon2 ($source_name)"
   verify_signing "$app_path" "Fluxmail.app ($source_name)"
-  verify_signing "$framework" "Electron Framework ($source_name)"
+  verify_signing "$node" "Node ($source_name)"
 
   requirement="$(designated_requirement "$app_path")"
   if [[ "$signing_mode" != "ad-hoc" && -z "$requirement" ]]; then
@@ -250,7 +259,7 @@ verify_app_bundle() {
     xcrun stapler validate "$app_path"
   fi
 
-  smoke_launch "$executable" "$architecture" "$source_name"
+  smoke_launch "$executable" "$architecture" "$source_name" "$app_path"
   verified_requirement="$requirement"
 }
 

@@ -14,7 +14,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-app="${1:-$root/native/target/release/Fluxmail Native.app}"
+app="${1:-$root/native/target/release/Fluxmail.app}"
 out="$root/native/out/make"
 entitlements="$root/build/entitlements.mac.plist"
 
@@ -67,12 +67,14 @@ fi
 codesign --verify --deep --strict "$app"
 
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-arch="$(lipo -archs "$app/Contents/MacOS/fluxmail")"
+arch="$(lipo -archs "$app/Contents/MacOS/Fluxmail")"
 [ "$arch" = "x86_64" ] && arch="x64"
-name="Fluxmail-Native-darwin-$arch-$version"
+# The file names the Electron app's releases used, which its update feed and the release
+# verifier expect.
 mkdir -p "$out"
-zip="$out/$name.zip"
-rm -f "$zip" "$out/$name.dmg"
+zip="$out/Fluxmail-darwin-$arch-$version.zip"
+dmg="$out/Fluxmail-$version-$arch.dmg"
+rm -f "$zip" "$dmg"
 
 if [ "$notary" -eq 3 ]; then
   echo "make.sh: notarizing"
@@ -90,14 +92,13 @@ staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 cp -R "$app" "$staging/"
 ln -s /Applications "$staging/Applications"
-hdiutil create -quiet -volname "Fluxmail Native" -srcfolder "$staging" -fs HFS+ -format UDZO \
-  "$out/$name.dmg"
+hdiutil create -quiet -volname "Fluxmail" -srcfolder "$staging" -fs HFS+ -format UDZO "$dmg"
 if [ "$notary" -eq 3 ]; then
-  xcrun notarytool submit "$out/$name.dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+  xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
     --issuer "$APPLE_API_ISSUER" --wait
-  xcrun stapler staple "$out/$name.dmg"
+  xcrun stapler staple "$dmg"
 elif [ -n "$identity" ]; then
-  "${sign[@]}" "$out/$name.dmg"
+  "${sign[@]}" "$dmg"
 fi
 echo "$zip"
-echo "$out/$name.dmg"
+echo "$dmg"

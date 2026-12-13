@@ -1,6 +1,8 @@
 # Fluxmail Desktop
 
-Fluxmail Desktop is a fast, local-first email client for macOS. It works with Gmail, Outlook, and any mailbox that supports IMAP and SMTP. It uses Electron and calls the pinned Fluxmail npm package directly in the main process. There is no local REST server, MCP transport, or hosted web API between the interface and your mail provider.
+Fluxmail Desktop is a fast, local-first email client for macOS. It works with Gmail, Outlook, and any mailbox that supports IMAP and SMTP. The app is a native macOS window drawn with [GPUI](https://github.com/zed-industries/gpui), in `native/`, with a Node process that calls the pinned Fluxmail npm package directly. There is no local REST server, MCP transport, or hosted web API between the interface and your mail provider. [native/README.md](native/README.md) describes how it fits together.
+
+The Electron app in `src/renderer` was Fluxmail's interface through version 0.11. Releases no longer ship it, and an Electron install moves to the native app with its next update, keeping its accounts, mail and settings. Its code stays in the repository for now: the native app's mail service runs the same main-process code, and the Electron tests still cover it.
 
 The first release focuses on the work people do every day: a unified inbox, account and folder navigation, search, conversations, attachments, bulk actions, drafts, compose, reply, reply all, and forward. It supports multiple accounts from any of those providers and keeps the normal macOS app process running for sync and notifications after its last window closes.
 
@@ -49,8 +51,8 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 - `pnpm lint` runs Oxlint.
 - `pnpm format:check` checks formatting.
 - `pnpm test` runs unit and privacy tests under Electron's Node runtime.
-- `pnpm build` creates an ad hoc-signed app bundle for the current architecture.
-- `pnpm make` creates the configured DMG and ZIP release files.
+- `pnpm native:start` builds and opens the native app on this worktree's profile.
+- `pnpm native:package` builds the release app bundle for the current architecture, and `bash native/scripts/make.sh` signs it and writes the DMG and ZIP release files.
 
 ## Keyboard shortcuts
 
@@ -102,11 +104,11 @@ Developer ID signing and notarization also require these three secrets:
 
 Leave all Apple secrets unset to build with ad hoc signatures. Set only the signing group for persistent self-signed releases. Set both complete groups for Developer ID signing, hardened runtime, and notarization. The workflow rejects partial groups. macOS requires users to approve both ad hoc and self-signed apps before opening them.
 
-The workflow attaches both architectures and their update manifests to the GitHub Release that matches the pushed tag. Unnotarized releases include a warning in their release notes.
+The workflow attaches both architectures and their update manifests to the GitHub Release that matches the pushed tag. Unnotarized releases include a warning in their release notes. Running the workflow by hand from the Actions tab builds and signs the same files without publishing them, to check a release before tagging it.
 
 ## Updates
 
-Fluxmail in the Applications folder checks GitHub Releases at launch and every six hours, downloads new versions in the background, and shows **Restart to update** in the sidebar. Fluxmail rejects any update that isn't signed with the same certificate as the installed app.
+Fluxmail in the Applications folder checks GitHub Releases at launch and every six hours, downloads new versions in the background, and shows **Restart to update** in the sidebar. Fluxmail rejects any update that isn't signed with the same certificate as the installed app. The native app and the Electron app read the same update feed, and the native app keeps the Electron app's bundle identifier, so an Electron install accepts it as an update.
 
 ## License
 

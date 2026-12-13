@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Wraps the GPUI shell's binary in a macOS app bundle with its own bundle identifier, Dock icon
-# and name. The bundle carries the Node it runs the sidecar with, the sidecar build from
-# `.vite/sidecar`, the sidecar's native modules and the license files, so it doesn't need the
+# Wraps the GPUI shell's binary in a macOS app bundle with its bundle identifier, Dock icon and
+# name. A release bundle is Fluxmail.app with the identifier the Electron app had, so an Electron
+# install takes it as its next update and keeps its profile. A debug bundle is Fluxmail Dev.app,
+# with its own identifier. The bundle carries the Node it runs the sidecar with, the sidecar build
+# from `.vite/sidecar`, the sidecar's native modules and the license files, so it doesn't need the
 # repository or a Node install. Run the Vite and Cargo builds first, as `pnpm native:build` does.
 # Usage: native/scripts/bundle.sh [debug|release] [path to node]
 # The Node binary defaults to $FLUXMAIL_NODE, then the `node` on PATH. It must be a build for the
@@ -13,11 +15,17 @@ profile="${1:-debug}"
 node="${2:-${FLUXMAIL_NODE:-$(command -v node || true)}}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 target="$root/native/target/$profile"
-app="$target/Fluxmail Native.app"
+app="$target/Fluxmail.app"
+identifier="ai.fluxmail.desktop"
+if [ "$profile" = "debug" ]; then
+  app="$target/Fluxmail Dev.app"
+  identifier="ai.fluxmail.desktop.dev"
+fi
 # The shell reports the desktop app's version, which releases bump in package.json.
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$root/package.json" | head -1)"
-identifier="ai.fluxmail.native"
-[ "$profile" = "debug" ] && identifier="ai.fluxmail.native.dev"
+# The oldest macOS the bundle supports, which the Electron app also declared. An update reaches
+# every Mac the installed app runs on, so nothing in the bundle may need a newer one.
+minimum_macos="13.0"
 
 fail() {
   echo "bundle.sh: $*" >&2
@@ -41,6 +49,29 @@ lipo -archs "$node" | tr ' ' '\n' | grep -qx "$arch" || fail "$node has no $arch
 libraries="$(otool -L "$node" | tail -n +2 | awk '{print $1}' | grep -vE '^/(usr/lib|System/Library)/' || true)"
 [ -z "$libraries" ] || fail "$node links libraries outside macOS: $libraries"
 
+# The oldest macOS a binary runs on, from its build version or older version-min load command.
+minimum_of() {
+  otool -l -arch "$arch" "$1" | awk '
+    /cmd LC_BUILD_VERSION/ { build = 1 }
+    /cmd LC_VERSION_MIN_MACOSX/ { legacy = 1 }
+    build && $1 == "minos" { print $2; exit }
+    legacy && $1 == "version" { print $2; exit }
+  '
+}
+# Whether version $1 is at most version $2, comparing each part as a number.
+at_most() {
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
+}
+# Only a release bundle ships, so a debug bundle can carry a newer Node.
+if [ "$profile" = "release" ]; then
+  for binary in "$target/fluxmail" "$node"; do
+    needs="$(minimum_of "$binary")"
+    [ -n "$needs" ] || fail "couldn't read the macOS version $binary needs."
+    at_most "$needs" "$minimum_macos" ||
+      fail "$binary needs macOS $needs, but the app supports macOS $minimum_macos. Use a build for macOS $minimum_macos or earlier, such as Node 22 from nodejs.org."
+  done
+fi
+
 # The packaged Electron app's native modules, as `packagedPaths` in forge.config.ts lists them.
 modules=(
   better-sqlite3/LICENSE
@@ -56,7 +87,7 @@ done
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/sidecar/node_modules"
-cp "$target/fluxmail" "$app/Contents/MacOS/fluxmail"
+cp "$target/fluxmail" "$app/Contents/MacOS/Fluxmail"
 cp "$node" "$app/Contents/MacOS/node"
 cp -R "$root/.vite/sidecar/." "$app/Contents/Resources/sidecar/"
 for module in "${modules[@]}"; do
@@ -104,14 +135,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>Fluxmail</string>
   <key>CFBundleDisplayName</key><string>Fluxmail</string>
-  <key>CFBundleExecutable</key><string>fluxmail</string>
+  <key>CFBundleExecutable</key><string>Fluxmail</string>
   <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>$minimum_macos</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key><false/>

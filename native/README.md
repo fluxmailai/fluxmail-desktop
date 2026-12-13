@@ -1,6 +1,6 @@
 # Fluxmail native shell (GPUI)
 
-This crate is an early macOS shell for Fluxmail built with [GPUI](https://github.com/zed-industries/gpui). The Electron app in `src/` is still the app we ship. The shell covers reading, searching and triaging mail, and writing, replying to and forwarding messages. It can't set up accounts yet.
+This crate is Fluxmail's macOS app, built with [GPUI](https://github.com/zed-industries/gpui). It replaced the Electron app in `src/renderer` as the app releases ship, and it does everything the Electron app did: setting up accounts, reading, searching and triaging mail, and writing, replying to and forwarding messages.
 
 ## How it fits together
 
@@ -46,7 +46,7 @@ You need Rust 1.100 or later, since GPUI requires it.
 pnpm native:build
 ```
 
-This builds the sidecar, the reader and the compose editor with Vite, compiles the crate and wraps the binary in `native/target/debug/Fluxmail Native.app` (see Package it). To try it on fake mail with a throwaway profile and data directory:
+This builds the sidecar, the reader and the compose editor with Vite, compiles the crate and wraps the binary in `native/target/debug/Fluxmail Dev.app` (see Package it). To try it on fake mail with a throwaway profile and data directory:
 
 ```bash
 profile="$(mktemp -d)" && FLUXMAIL_DESKTOP_FAKE_MAIL=1 FLUXMAIL_DESKTOP_TEST_DATA_DIR="$profile" FLUXMAIL_DATA_DIR="$profile/.fluxmail" native/target/debug/fluxmail
@@ -62,7 +62,9 @@ Without `FLUXMAIL_DESKTOP_TEST_DATA_DIR` the shell uses the installed app's prof
 pnpm native:package
 ```
 
-This generates the third-party notices, builds the sidecar, the reader and the compose editor, compiles a release build and wraps it in `native/target/release/Fluxmail Native.app`. Don't start that bundle to try something: a release build ignores the test profile and fake mail, so it opens your real accounts.
+This generates the third-party notices, builds the sidecar, the reader and the compose editor, compiles a release build and wraps it in `native/target/release/Fluxmail.app`. Don't start that bundle to try something: a release build ignores the test profile and fake mail, so it opens your real accounts. To launch one safely, set `HOME` and `FLUXMAIL_DATA_DIR` to an empty folder, as the release verifier does.
+
+The release bundle has the bundle identifier `ai.fluxmail.desktop` and the executable name `Fluxmail`, which the Electron app had, so an Electron install takes it as its next update and keeps its profile. Never change them. A debug bundle is `Fluxmail Dev.app` with its own identifier. `bundle.sh` refuses a Node or shell binary that needs a newer macOS than the app's minimum, macOS 13.0, because an update reaches every Mac the installed app runs on.
 
 `native/scripts/bundle.sh` makes both bundles. A bundle holds everything the shell needs, so it runs without the repository or a Node install:
 
@@ -77,11 +79,11 @@ To sign it and make the files a release carries:
 bash native/scripts/make.sh
 ```
 
-It signs the bundle as `createMacPackagingConfig` in `forge.config.ts` signs the Electron app, from the same variables. Without `APPLE_SIGNING_IDENTITY` the signature is ad hoc. With it alone, the bundle is signed with that identity and no hardened runtime. With the three `APPLE_API_*` variables as well, it gets the hardened runtime, a timestamp and `build/entitlements.mac.plist` for Node's JIT, then notarization and a stapled ticket. It writes `native/out/make/Fluxmail-Native-darwin-<arch>-<version>.zip` and a DMG with the same name.
+It signs the bundle as `createMacPackagingConfig` in `forge.config.ts` signs the Electron app, from the same variables. Without `APPLE_SIGNING_IDENTITY` the signature is ad hoc. With it alone, the bundle is signed with that identity and no hardened runtime. With the three `APPLE_API_*` variables as well, it gets the hardened runtime, a timestamp and `build/entitlements.mac.plist` for Node's JIT, then notarization and a stapled ticket. It writes `native/out/make/Fluxmail-darwin-<arch>-<version>.zip` and `Fluxmail-<version>-<arch>.dmg`, the names the Electron app's releases used.
 
-The release workflow makes both for each architecture on every `v*` tag. It adds them to the GitHub release, with `RELEASES-native-darwin-<arch>.json` update feeds beside the Electron app's, only when the repository variable `PUBLISH_NATIVE` is `true`.
+The release workflow makes both for each architecture on every `v*` tag and publishes them with `RELEASES-darwin-<arch>.json` update feeds. Running it by hand builds and signs them without publishing anything.
 
-A bundle in `/Applications` or `~/Applications` updates itself. The sidecar runs the Electron app's updater with `src/sidecar/native-updater.ts` in place of Squirrel.Mac. It reads the native feed, downloads the ZIP and checks the new bundle as Squirrel.Mac does: `codesign --verify --deep --strict`, and the running app's designated requirement, so only a build signed by the same identity installs. An ad hoc signature names its own code hash, so an ad hoc build never updates. Restart to update saves the drafts, quits, and a detached script swaps the bundles and opens the new one. Elsewhere, Settings asks you to move the app to Applications, as the Electron app does.
+A bundle in `/Applications` or `~/Applications` updates itself. The sidecar runs the Electron app's updater with `src/sidecar/native-updater.ts` in place of Squirrel.Mac. It reads the release feed, downloads the ZIP and checks the new bundle as Squirrel.Mac does: `codesign --verify --deep --strict`, and the running app's designated requirement, so only a build signed by the same identity installs. An ad hoc signature names its own code hash, so an ad hoc build never updates. Restart to update saves the drafts, quits, and a detached script swaps the bundles and opens the new one. Elsewhere, Settings asks you to move the app to Applications, as the Electron app does.
 
 On Apple silicon the release bundle is about 170 MB, against about 270 MB for the packaged Electron app. Node is 141 MB of it.
 

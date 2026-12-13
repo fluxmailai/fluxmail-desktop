@@ -120,13 +120,13 @@ fn user_data_dir() -> Result<PathBuf> {
     Ok(Path::new(&home).join("Library/Application Support/Fluxmail"))
 }
 
-/// Whether to keep the window off the screen: a debug build that tests or a scripted demo run
-/// with `FLUXMAIL_DESKTOP_E2E_HEADLESS=1`, as the Electron app hides its window and Dock icon for
-/// them. The window still draws, and demo clicks reach it. A capture sets the same variable but
-/// shows the window on its own virtual display, out of the way.
+/// Whether to keep the window off the screen: with `FLUXMAIL_DESKTOP_E2E_HEADLESS=1`, as the
+/// Electron app hides its window and Dock icon for tests, scripted demos and the release
+/// verifier's launch check, which runs a release build. The window still draws, and demo clicks
+/// reach it. A capture sets the same variable but shows the window on its own virtual display,
+/// out of the way.
 fn headless() -> bool {
-    cfg!(debug_assertions)
-        && std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
+    std::env::var_os("FLUXMAIL_DESKTOP_E2E_HEADLESS").is_some_and(|value| value == "1")
         && std::env::var_os("FLUXMAIL_CAPTURE_DISPLAY_WIDTH").is_none()
 }
 
@@ -275,7 +275,7 @@ fn app_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// Says why the app quit when it was opened as `Fluxmail Native.app`, from Finder or `open`,
+/// Says why the app quit when it was opened as `Fluxmail.app`, from Finder or `open`,
 /// where nobody sees its error output. Scripts that run the binary itself get stderr only.
 fn show_startup_error(error: &anyhow::Error) {
     if bundle_contents().is_none()
@@ -288,8 +288,7 @@ fn show_startup_error(error: &anyhow::Error) {
     unsafe {
         let _: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
         let alert: Retained<AnyObject> = msg_send![class!(NSAlert), new];
-        let _: () =
-            msg_send![&*alert, setMessageText: &*ns_string("Fluxmail Native couldn't start")];
+        let _: () = msg_send![&*alert, setMessageText: &*ns_string("Fluxmail couldn't start")];
         let _: () = msg_send![&*alert, setInformativeText: &*ns_string(&format!("{error:#}"))];
         let _: isize = msg_send![&*alert, runModal];
     }
@@ -433,10 +432,8 @@ mod tests {
     #[test]
     fn finds_the_bundle_only_from_its_executable_folder() {
         assert_eq!(
-            contents_of(Path::new(
-                "/Apps/Fluxmail Native.app/Contents/MacOS/fluxmail"
-            )),
-            Some(PathBuf::from("/Apps/Fluxmail Native.app/Contents"))
+            contents_of(Path::new("/Apps/Fluxmail.app/Contents/MacOS/Fluxmail")),
+            Some(PathBuf::from("/Apps/Fluxmail.app/Contents"))
         );
         assert_eq!(
             contents_of(Path::new("/repo/native/target/debug/fluxmail")),
