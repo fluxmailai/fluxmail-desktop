@@ -95,8 +95,13 @@ for module in "${modules[@]}"; do
   cp -RL "$root/node_modules/$module" "$app/Contents/Resources/sidecar/node_modules/$module"
 done
 
-# Electron Forge generates the icon; without it the bundle uses the default app icon.
-[ -f "$root/build/icon.icns" ] && cp "$root/build/icon.icns" "$app/Contents/Resources/icon.icns"
+# `scripts/generate-icon.sh` makes the icon, as `pnpm native:package` runs it. A debug bundle
+# without it uses the default app icon, but a release must have it.
+if [ -f "$root/build/icon.icns" ]; then
+  cp "$root/build/icon.icns" "$app/Contents/Resources/icon.icns"
+elif [ "$profile" = "release" ]; then
+  fail "build/icon.icns is missing. Run scripts/generate-icon.sh first."
+fi
 # The license files the Electron app's Resources hold, which Settings opens, and Node's license.
 # `pnpm notices:generate` writes THIRD_PARTY_NOTICES.md.
 legal=(

@@ -87,7 +87,7 @@ Do not substitute `open Fluxmail.app` for the packaged app smoke test. Launch th
 
 ## Verify the archives
 
-Generate the update manifests, then run the bundled verifier against all six artifacts before uploading:
+Copy the other architecture's DMG and ZIP into `native/out/make` first, so it holds both. Then generate the update manifests and run the bundled verifier against all six artifacts before uploading:
 
 ```sh
 node scripts/update-manifests.mjs "<tag>" native/out/make

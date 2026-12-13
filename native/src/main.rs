@@ -192,10 +192,28 @@ fn electron_is_running(directory: &Path) -> bool {
     else {
         return false;
     };
-    process_path(pid).is_some_and(|path| {
-        path.file_name()
-            .is_some_and(|name| name == "Electron" || name == "Fluxmail")
-    })
+    if pid == std::process::id() as libc::pid_t {
+        return false;
+    }
+    process_path(pid).is_some_and(|path| is_electron(&path))
+}
+
+/// Whether an executable is Electron's: the development `Electron` binary, or a packaged app's,
+/// which has Electron's framework beside it. The native app's executable is also called
+/// `Fluxmail`, so the name alone can't tell them apart.
+fn is_electron(executable: &Path) -> bool {
+    match executable.file_name().and_then(|name| name.to_str()) {
+        Some("Electron") => true,
+        Some("Fluxmail") => executable
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|contents| {
+                contents
+                    .join("Frameworks/Electron Framework.framework")
+                    .exists()
+            }),
+        _ => false,
+    }
 }
 
 /// The executable of a running process, or `None` if there is no such process.
@@ -464,6 +482,23 @@ mod tests {
             .status()
             .unwrap();
         status.code() == Some(75)
+    }
+
+    #[test]
+    fn tells_a_packaged_electron_app_from_the_native_one() {
+        let root =
+            std::env::temp_dir().join(format!("fluxmail-is-electron-{}", std::process::id()));
+        let electron = root.join("Electron/Fluxmail.app/Contents");
+        let native = root.join("Native/Fluxmail.app/Contents");
+        fs::create_dir_all(electron.join("Frameworks/Electron Framework.framework")).unwrap();
+        fs::create_dir_all(native.join("MacOS")).unwrap();
+        assert!(is_electron(&electron.join("MacOS/Fluxmail")));
+        assert!(!is_electron(&native.join("MacOS/Fluxmail")));
+        assert!(is_electron(Path::new(
+            "/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+        )));
+        assert!(!is_electron(Path::new("/bin/sleep")));
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

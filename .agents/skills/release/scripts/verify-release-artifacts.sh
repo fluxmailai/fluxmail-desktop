@@ -182,6 +182,14 @@ smoke_launch() {
     sed -n '1,120p' "$log_path" >&2
     return 1
   fi
+  # The shell outlives its mail service, so a Node or native-module crash shows only here.
+  if ! pgrep -f "$app_path/Contents/MacOS/node" >/dev/null; then
+    echo "Fluxmail ${architecture} ${source_name}'s mail service stopped during the launch smoke test." >&2
+    sed -n '1,120p' "$log_path" >&2
+    kill -KILL "$process_id" 2>/dev/null || true
+    wait "$process_id" 2>/dev/null || true
+    return 1
+  fi
 
   # The shell and the Node mail service both run from inside the bundle.
   kill -TERM "$process_id" 2>/dev/null || true

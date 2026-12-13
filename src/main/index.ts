@@ -162,7 +162,7 @@ if (!singleInstance || nativeShellOpen) {
   if (nativeShellOpen) app.releaseSingleInstanceLock();
   if (!app.isPackaged) {
     const holder = nativeShellOpen
-      ? "Fluxmail Native is using"
+      ? "the native Fluxmail app is using"
       : "another instance is already using";
     const quit = nativeShellOpen ? "Quit it" : "Quit that instance";
     console.error(
@@ -174,7 +174,7 @@ if (!singleInstance || nativeShellOpen) {
   if (nativeShellOpen && !headless) {
     dialog.showErrorBox(
       "Fluxmail is already open",
-      "Fluxmail Native has your mail open. Quit it, then open Fluxmail again.",
+      "The native Fluxmail app has your mail open. Quit it, then open Fluxmail again.",
     );
   }
   app.quit();
