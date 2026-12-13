@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { AttachmentInput, Message, ModifyAction, Thread } from "@fluxmail/core";
-import { isEmailError } from "@fluxmail/core";
+import { EmailError, isEmailError } from "@fluxmail/core";
 import { isMessageUnreadable } from "./public-error";
 import {
   buildForwardBody,
@@ -1229,20 +1229,17 @@ export class FluxmailRuntime {
       }> => {
         const payload = await this.toSendInput(input);
         let draft;
-        if (input.draftId) {
-          draft = await this.context.service.updateDraft(input.accountId, input.draftId, payload);
-        } else {
-          try {
-            draft = await this.context.service.createDraft(input.accountId, payload);
-          } catch (error) {
-            // The server saved the draft but Fluxmail couldn't read it back. Report the draft, so
-            // the next save replaces it instead of adding another copy. That holds even when the
-            // server's reply for it can't be parsed: the draft is saved either way.
-            const draftId = savedDraftId(error, true);
-            if (!draftId) throw error;
-            this.rememberUnreadDraft(input, draftId, payload, ["drafts"]);
-            return { value: { draftId } };
-          }
+        try {
+          draft = input.draftId
+            ? await this.context.service.updateDraft(input.accountId, input.draftId, payload)
+            : await this.context.service.createDraft(input.accountId, payload);
+        } catch (error) {
+          // The server saved the draft but Fluxmail couldn't read it back, whatever went wrong
+          // then. Report the draft, so the next save replaces it instead of adding another copy.
+          const draftId = savedDraftId(error);
+          if (!draftId) throw error;
+          this.refreshDraftViews(input.accountId);
+          return { value: { draftId } };
         }
         if (!draft.draftId) throw new Error("The provider did not return a draft ID.");
         this.options.cache.putMessages(this.requireAccount(input.accountId), [draft], {
@@ -1318,24 +1315,13 @@ export class FluxmailRuntime {
       const payload = await this.toSendInput(input, true);
       let draft: Message | undefined;
       let draftId: string | undefined;
-      if (input.draftId) {
-        draft = await this.context.service.updateDraft(input.accountId, input.draftId, payload);
-      } else {
-        try {
-          draft = await this.context.service.createDraft(input.accountId, payload);
-        } catch (error) {
-          // The server saved the draft and stopped answering while Fluxmail read it back.
-          // Schedule that draft, as Fluxmail's own scheduling does since 0.35.2, instead of
-          // leaving it in Drafts for a second send to copy. Scheduling reads the draft again, so
-          // a server that is still slow fails here, and the draft is cleaned up as on any other
-          // scheduling failure.
-          draftId = savedDraftId(error);
-          if (!draftId) throw error;
-          this.rememberUnreadDraft(input, draftId, payload, [
-            "drafts",
-            ...(input.delaySeconds ? (["sent"] as const) : []),
-          ]);
-        }
+      try {
+        draft = input.draftId
+          ? await this.context.service.updateDraft(input.accountId, input.draftId, payload)
+          : await this.context.service.createDraft(input.accountId, payload);
+      } catch (error) {
+        // The server saved the draft but Fluxmail couldn't read it back.
+        draftId = await this.adoptSavedDraft(account, error, !input.draftId);
       }
       if (draft) {
         if (!draft.draftId) throw new Error("The provider did not return a draft ID.");
@@ -1374,6 +1360,8 @@ export class FluxmailRuntime {
         else await this.cleanupDraftAfterScheduleFailure(account, draftId);
         throw error;
       }
+      // The cache has no copy of a draft adopted from an error, so load it once it's scheduled.
+      if (!draft) this.refreshDraftViews(input.accountId);
       if (input.delaySeconds) this.undoScheduleIds.add(scheduled.scheduleId);
       this.trackScheduledCache({
         scheduleId: scheduled.scheduleId,
@@ -1495,6 +1483,7 @@ export class FluxmailRuntime {
       if (input.sendAt || input.delaySeconds) {
         const account = this.requireAccount(input.accountId);
         let draftId: string | undefined;
+        let adopted = false;
         try {
           const draft = await this.context.service.createDraft(input.accountId, payload);
           if (!draft.draftId) throw new Error("The provider did not return a draft ID.");
@@ -1507,13 +1496,10 @@ export class FluxmailRuntime {
             ...(input.delaySeconds ? (["sent"] as const) : []),
           ]);
         } catch (error) {
-          // As in schedule(): schedule a draft the server saved before it stopped answering.
-          draftId = savedDraftId(error);
-          if (!draftId) throw error;
-          this.rememberUnreadDraft(input, draftId, payload, [
-            "drafts",
-            ...(input.delaySeconds ? (["sent"] as const) : []),
-          ]);
+          if (savedDraftId(error) === undefined) throw error;
+          // As in schedule().
+          draftId = await this.adoptSavedDraft(account, error, true);
+          adopted = true;
         }
         const sendAt = scheduledSendAt(
           input.delaySeconds ? { delaySeconds: input.delaySeconds } : { sendAt: input.sendAt! },
@@ -1525,6 +1511,7 @@ export class FluxmailRuntime {
           await this.cleanupDraftAfterScheduleFailure(account, draftId);
           throw error;
         }
+        if (adopted) this.refreshDraftViews(input.accountId);
         if (input.delaySeconds) this.undoScheduleIds.add(scheduled.scheduleId);
         this.trackScheduledCache({
           scheduleId: scheduled.scheduleId,
@@ -1554,17 +1541,21 @@ export class FluxmailRuntime {
     });
   }
 
+  /** Deletes a draft a failed send created, and says whether it's gone. */
   private async cleanupDraftAfterScheduleFailure(
     account: AccountInfo,
     draftId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
+    let deleted = false;
     try {
       await this.context.service.deleteDraft(account.id, draftId);
       this.options.cache.deleteDraft(account, draftId);
+      deleted = true;
     } catch {
       // Keep an undeletable provider draft cached so it remains visible in Drafts.
     }
     this.options.onCacheChanged();
+    return deleted;
   }
 
   private restoreScheduledCacheTracking(): void {
@@ -2059,24 +2050,45 @@ export class FluxmailRuntime {
   }
 
   /**
-   * Keeps what the cache can of a draft the server saved but Fluxmail couldn't read back: the
-   * recipients as typed, and a refresh of the views it belongs in, which loads it once the server
-   * answers. Without the message itself the cache can't list it yet.
+   * Takes over a draft the server saved but Fluxmail couldn't read back, from the error Fluxmail
+   * raised, to schedule it. A draft whose read-back only timed out is scheduled, as Fluxmail's own
+   * scheduling does since 0.35.2, instead of being left in Drafts for a second send to copy.
+   * Scheduling reads the draft again, so a server that is still slow fails there, and the draft
+   * is cleaned up as on any other scheduling failure. Any other error stands: an unreadable draft
+   * would fail when sent. A copy this send created is then deleted, as a failed schedule's is, so
+   * sending again doesn't leave it behind.
    */
-  private rememberUnreadDraft(
-    input: { accountId: string; recipientFields?: DraftRecipientFields },
-    draftId: string,
-    payload: SendInput,
-    views: MailboxView[],
-  ): void {
-    if (input.recipientFields)
-      this.options.cache.putDraftRecipientFields(input.accountId, draftId, input.recipientFields, {
-        to: payload.to ?? [],
-        cc: payload.cc ?? [],
-        bcc: payload.bcc ?? [],
-      });
-    for (const view of views) {
-      const refresh: ThreadListInput = { view, accountIds: [input.accountId] };
+  private async adoptSavedDraft(
+    account: AccountInfo,
+    error: unknown,
+    createdHere: boolean,
+  ): Promise<string> {
+    const draftId = savedDraftId(error);
+    if (!draftId) throw error;
+    if (isEmailError(error) && error.code === "provider_unavailable" && !isMessageUnreadable(error))
+      return draftId;
+    if (!createdHere) {
+      this.refreshDraftViews(account.id);
+      throw error;
+    }
+    if (!(await this.cleanupDraftAfterScheduleFailure(account, draftId))) {
+      this.refreshDraftViews(account.id);
+      throw error;
+    }
+    // The draft is gone, so the error mustn't say it was saved.
+    const { code, message, data, failure } = error as EmailError;
+    throw new EmailError(
+      code,
+      message,
+      { ...data, draftSaved: false, draftId: undefined },
+      failure,
+    );
+  }
+
+  /** Loads Drafts and All Mail again for a draft the cache has no copy of. */
+  private refreshDraftViews(accountId: string): void {
+    for (const view of ["drafts", "all"] as const) {
+      const refresh: ThreadListInput = { view, accountIds: [accountId] };
       this.refreshViewInBackground(refresh, backgroundRefreshKey(refresh));
     }
     this.options.onCacheChanged();
@@ -2538,16 +2550,12 @@ function reconciledFolderRole(
 }
 
 /**
- * The draft a mail server saved before it stopped answering while Fluxmail read it back, which
- * Fluxmail reports in the error. A draft whose reply can't be parsed fails again whenever it's
- * read or sent, so scheduling lets that error stand, as Fluxmail's own scheduling does. Saving
- * passes `evenUnreadable`, because the draft exists either way.
+ * The draft a mail server saved, from an error Fluxmail raised while reading it back. Fluxmail
+ * marks any such error, whatever its code, with `draftSaved` and the draft's ID.
  */
-export function savedDraftId(error: unknown, evenUnreadable = false): string | undefined {
+export function savedDraftId(error: unknown): string | undefined {
   if (!isEmailError(error) || error.data?.draftSaved !== true) return undefined;
-  if (typeof error.data.draftId !== "string") return undefined;
-  if (isMessageUnreadable(error)) return evenUnreadable ? error.data.draftId : undefined;
-  return error.code === "provider_unavailable" ? error.data.draftId : undefined;
+  return typeof error.data.draftId === "string" ? error.data.draftId : undefined;
 }
 
 function viewKey(input: ThreadListInput): string {

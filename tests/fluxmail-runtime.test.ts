@@ -2662,41 +2662,62 @@ describe("FluxmailRuntime draft mutations", () => {
     ).resolves.toEqual({ draftId: "saved-draft" });
   });
 
-  it("reports a saved draft the server sent back unreadable, and keeps its typed recipients", async () => {
-    const putDraftRecipientFields = vi.fn();
+  it.each([
+    ["sent back unreadable", "provider_unavailable", { reason: "message_unreadable" }],
+    ["throttled the read-back of", "rate_limited", undefined],
+  ] as const)("reports a draft the server saved but %s", async (_case, code, failure) => {
     const onCacheChanged = vi.fn();
     const runtime = createRuntime({
       service: {
         createDraft: vi.fn(async () => {
           throw new EmailError(
-            "provider_unavailable",
+            code,
             "The mail server's reply is invalid.",
             { draftSaved: true, draftId: "saved-draft" },
-            { reason: "message_unreadable" },
+            failure,
           );
         }),
       },
-      cache: { putDraftRecipientFields },
+      cache: {},
       onCacheChanged,
     });
-    const recipientFields = { to: "Friend <friend@example.com>", cc: "", bcc: "" };
 
     await expect(
       runtime.saveDraft({
         accountId: account.id,
-        to: [{ email: "friend@example.com", name: "Friend" }],
+        to: [{ email: "friend@example.com" }],
         subject: "Draft subject",
         text: "Draft body",
-        recipientFields,
       }),
     ).resolves.toEqual({ draftId: "saved-draft" });
-    expect(putDraftRecipientFields).toHaveBeenCalledWith(
-      account.id,
-      "saved-draft",
-      recipientFields,
-      expect.objectContaining({ to: [{ email: "friend@example.com", name: "Friend" }] }),
-    );
     expect(onCacheChanged).toHaveBeenCalled();
+  });
+
+  it("keeps the draft ID when an update was saved but not read back", async () => {
+    const runtime = createRuntime({
+      service: {
+        updateDraft: vi.fn(async () => {
+          throw new EmailError(
+            "provider_unavailable",
+            "The mail server stopped answering.",
+            { draftSaved: true, draftId: "draft-2" },
+            { reason: "request_timeout" },
+          );
+        }),
+      },
+      cache: {},
+      onCacheChanged: vi.fn(),
+    });
+
+    await expect(
+      runtime.saveDraft({
+        accountId: account.id,
+        draftId: "draft-1",
+        to: [{ email: "friend@example.com" }],
+        subject: "Draft subject",
+        text: "Draft body",
+      }),
+    ).resolves.toEqual({ draftId: "draft-2" });
   });
 
   it("shows a saved draft in initialized cached views", async () => {
@@ -3107,7 +3128,7 @@ describe("FluxmailRuntime draft mutations", () => {
     expect(result.draftId).toBe("saved-draft");
   });
 
-  it("doesn't schedule a saved draft the server sent back unreadable", async () => {
+  it("deletes, instead of scheduling, a draft the server sent back unreadable", async () => {
     const unreadable = new EmailError(
       "provider_unavailable",
       "The mail server's reply is invalid.",
@@ -3115,14 +3136,16 @@ describe("FluxmailRuntime draft mutations", () => {
       { reason: "message_unreadable" },
     );
     const scheduleSend = vi.fn();
+    const deleteDraft = vi.fn(async () => undefined);
     const runtime = createRuntime({
       service: {
         createDraft: vi.fn(async () => {
           throw unreadable;
         }),
         scheduleSend,
+        deleteDraft,
       },
-      cache: { putMessages: vi.fn() },
+      cache: { putMessages: vi.fn(), deleteDraft: vi.fn() },
       onCacheChanged: vi.fn(),
     });
 
@@ -3134,8 +3157,13 @@ describe("FluxmailRuntime draft mutations", () => {
         text: "Scheduled body",
         sendAt: "2026-07-21T13:30:00.000Z",
       }),
-    ).rejects.toBe(unreadable);
+    ).rejects.toMatchObject({
+      code: "provider_unavailable",
+      data: { draftSaved: false },
+      failure: { reason: "message_unreadable" },
+    });
     expect(scheduleSend).not.toHaveBeenCalled();
+    expect(deleteDraft).toHaveBeenCalledWith(account.id, "saved-draft");
   });
 
   it("keeps a failed schedule's draft visible when provider cleanup fails", async () => {
