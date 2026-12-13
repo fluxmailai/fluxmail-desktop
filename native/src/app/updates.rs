@@ -1,7 +1,7 @@
 //! Update status, as the Electron app shows it: an Updates row in Settings' About section, and in
 //! the sidebar, Downloading update while a new version downloads and Restart to update once it
-//! is ready. The sidecar runs the Electron app's updater. The GPUI shell can't install a real
-//! update yet, so outside the fake updater the row says what a development build says.
+//! is ready. The sidecar runs the Electron app's updater, and Restart to update asks it to
+//! install the update once the drafts are saved.
 
 use gpui::{ClickEvent, Context, FontWeight, IntoElement, div, prelude::*, px};
 use serde::Deserialize;

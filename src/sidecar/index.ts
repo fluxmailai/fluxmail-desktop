@@ -652,9 +652,9 @@ function inApplicationsFolder(appPath: string): boolean {
 
 /**
  * Runs the Electron app's updater. A release bundle in an Applications folder installs updates
- * from the native app's own feed with `NativeUpdateClient`. A development build uses the fake
- * update client when `FLUXMAIL_DESKTOP_FAKE_UPDATES` asks for one, so the shell's update states
- * can be tried.
+ * from the release feed, `RELEASES-darwin-<arch>.json`, with `NativeUpdateClient`. A development
+ * build uses the fake update client when `FLUXMAIL_DESKTOP_FAKE_UPDATES` asks for one, so the
+ * shell's update states can be tried.
  */
 function startUpdater(): void {
   let client: UpdateClient;
