@@ -17,7 +17,7 @@ export function isMessageUnreadable(error: unknown): boolean {
 export function publicErrorPayload(error: unknown): z.infer<typeof appErrorSchema> {
   const unreadable = isMessageUnreadable(error);
   const providerMessage = unreadable
-    ? unreadableMessage(isEmailError(error) && error.data?.draftSaved === true)
+    ? unreadableMessage(isEmailError(error) ? error.data : undefined)
     : isEmailError(error)
       ? emailErrorMessage(error.code)
       : undefined;
@@ -77,8 +77,10 @@ function compatibilityMessage(compatibility?: Record<string, unknown>): string |
   return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports formats ${minimum} through ${maximum}. Use a compatible Fluxmail version to update the shared data, then reopen Desktop. Your data was not changed.`;
 }
 
-function unreadableMessage(draftSaved: boolean): string {
-  return draftSaved
+function unreadableMessage(data?: Record<string, unknown>): string {
+  if (data?.draftDeleted === true)
+    return "The message wasn't sent, because the mail server sent it back in a form Fluxmail can't read. Trying again won't help.";
+  return data?.draftSaved === true
     ? "The draft was saved, but the mail server sent it back in a form Fluxmail can't read. Trying again won't help. Open the draft in the mail provider's own app."
     : "The mail server sent this message in a form Fluxmail can't read. Trying again won't help. Open it in the mail provider's own app.";
 }

@@ -28,6 +28,20 @@ describe("publicErrorPayload", () => {
     expect(payload.message).toMatch(/^The draft was saved/);
   });
 
+  it("says a send whose unreadable draft was removed wasn't sent", () => {
+    const payload = publicErrorPayload(
+      new EmailError(
+        "provider_unavailable",
+        "Invalid FETCH reply.",
+        { draftSaved: false, draftDeleted: true },
+        { reason: "message_unreadable" },
+      ),
+    );
+    expect(payload.retryable).toBe(false);
+    expect(payload.message).toMatch(/^The message wasn't sent/);
+    expect(payload.message).not.toMatch(/provider's own app/);
+  });
+
   it("keeps other outages retryable", () => {
     const payload = publicErrorPayload(
       new EmailError("provider_unavailable", "Timed out.", undefined, {

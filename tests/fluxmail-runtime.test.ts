@@ -2700,7 +2700,7 @@ describe("FluxmailRuntime draft mutations", () => {
           throw new EmailError(
             "provider_unavailable",
             "The mail server stopped answering.",
-            { draftSaved: true, draftId: "draft-2" },
+            { draftSaved: true, draftId: "draft-1" },
             { reason: "request_timeout" },
           );
         }),
@@ -2717,7 +2717,7 @@ describe("FluxmailRuntime draft mutations", () => {
         subject: "Draft subject",
         text: "Draft body",
       }),
-    ).resolves.toEqual({ draftId: "draft-2" });
+    ).resolves.toEqual({ draftId: "draft-1" });
   });
 
   it("shows a saved draft in initialized cached views", async () => {
@@ -3159,7 +3159,7 @@ describe("FluxmailRuntime draft mutations", () => {
       }),
     ).rejects.toMatchObject({
       code: "provider_unavailable",
-      data: { draftSaved: false },
+      data: { draftSaved: false, draftDeleted: true },
       failure: { reason: "message_unreadable" },
     });
     expect(scheduleSend).not.toHaveBeenCalled();

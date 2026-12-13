@@ -1238,6 +1238,13 @@ export class FluxmailRuntime {
           // then. Report the draft, so the next save replaces it instead of adding another copy.
           const draftId = savedDraftId(error);
           if (!draftId) throw error;
+          if (input.recipientFields)
+            this.options.cache.putDraftRecipientFields(
+              input.accountId,
+              draftId,
+              input.recipientFields,
+              { to: payload.to ?? [], cc: payload.cc ?? [], bcc: payload.bcc ?? [] },
+            );
           this.refreshDraftViews(input.accountId);
           return { value: { draftId } };
         }
@@ -1356,12 +1363,15 @@ export class FluxmailRuntime {
           this.options.onCacheChanged();
           throw restoreError;
         }
-        if (input.draftId) this.options.onCacheChanged();
-        else await this.cleanupDraftAfterScheduleFailure(account, draftId);
+        const gone =
+          !input.draftId && (await this.cleanupDraftAfterScheduleFailure(account, draftId));
+        // The cache has no copy of a draft adopted from an error, so load what the server kept.
+        if (!draft && !gone) this.refreshDraftViews(input.accountId);
+        else if (input.draftId) this.options.onCacheChanged();
         throw error;
       }
-      // The cache has no copy of a draft adopted from an error, so load it once it's scheduled.
-      if (!draft) this.refreshDraftViews(input.accountId);
+      // Likewise once it's scheduled, with Sent for a send that can still be undone.
+      if (!draft) this.refreshDraftViews(input.accountId, Boolean(input.delaySeconds));
       if (input.delaySeconds) this.undoScheduleIds.add(scheduled.scheduleId);
       this.trackScheduledCache({
         scheduleId: scheduled.scheduleId,
@@ -1508,10 +1518,11 @@ export class FluxmailRuntime {
         try {
           scheduled = await this.context.service.scheduleSend(input.accountId, { draftId }, sendAt);
         } catch (error) {
-          await this.cleanupDraftAfterScheduleFailure(account, draftId);
+          const gone = await this.cleanupDraftAfterScheduleFailure(account, draftId);
+          if (adopted && !gone) this.refreshDraftViews(input.accountId);
           throw error;
         }
-        if (adopted) this.refreshDraftViews(input.accountId);
+        if (adopted) this.refreshDraftViews(input.accountId, Boolean(input.delaySeconds));
         if (input.delaySeconds) this.undoScheduleIds.add(scheduled.scheduleId);
         this.trackScheduledCache({
           scheduleId: scheduled.scheduleId,
@@ -2080,16 +2091,24 @@ export class FluxmailRuntime {
     throw new EmailError(
       code,
       message,
-      { ...data, draftSaved: false, draftId: undefined },
+      { ...data, draftSaved: false, draftId: undefined, draftDeleted: true },
       failure,
     );
   }
 
-  /** Loads Drafts and All Mail again for a draft the cache has no copy of. */
-  private refreshDraftViews(accountId: string): void {
-    for (const view of ["drafts", "all"] as const) {
+  /**
+   * Loads Drafts and All Mail again, and Sent when asked, for a draft the cache has no copy of. A
+   * refresh already running may have listed the view before the server saved the draft, so
+   * another one follows it.
+   */
+  private refreshDraftViews(accountId: string, sent = false): void {
+    const views: MailboxView[] = ["drafts", "all", ...(sent ? (["sent"] as const) : [])];
+    for (const view of views) {
       const refresh: ThreadListInput = { view, accountIds: [accountId] };
-      this.refreshViewInBackground(refresh, backgroundRefreshKey(refresh));
+      const key = backgroundRefreshKey(refresh);
+      const running = this.backgroundViewRefreshes.get(key);
+      if (running) void running.then(() => this.refreshViewInBackground(refresh, key));
+      else this.refreshViewInBackground(refresh, key);
     }
     this.options.onCacheChanged();
   }
