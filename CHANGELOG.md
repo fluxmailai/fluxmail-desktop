@@ -6,6 +6,7 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 
 ### Changed
 
+- **Breaking:** Fluxmail is now a native macOS app instead of an Electron app. It starts faster, uses less memory and is about half the download size. Installed copies update to it like to any other version and keep their accounts, mail, drafts and settings
 - Stop showing new-mail notifications while the Fluxmail window is in front, including after you click Refresh. New mail still notifies you when you are in another app, the screen is locked or you have been away from the computer for a minute
 
 ## [0.11.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.11.0) - 2026-12-04

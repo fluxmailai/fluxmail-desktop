@@ -684,7 +684,6 @@ function startUpdater(): void {
   }
   updater = new DesktopUpdater(client, {
     arch: process.arch,
-    product: "native",
     onStatus: (status) => sendEvent({ type: "update-status", status }),
     onInstallFailed: () => undefined,
   });

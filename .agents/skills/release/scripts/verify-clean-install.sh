@@ -46,7 +46,10 @@ if [[ ! -s "$electron_licenses" ]]; then
   exit 1
 fi
 
-pnpm make
+# The release app: the native shell with its mail service, signed as the release workflow signs
+# it when the Apple variables are set, ad hoc otherwise.
+pnpm native:package
+bash native/scripts/make.sh
 
 version="$(node -p "require('./package.json').version")"
 case "$(uname -m)" in
@@ -62,8 +65,8 @@ case "$(uname -m)" in
     ;;
 esac
 
-dmg_path="out/make/dmg/${architecture}/Fluxmail-${version}-${architecture}.dmg"
-zip_path="out/make/zip/darwin/${architecture}/Fluxmail-darwin-${architecture}-${version}.zip"
+dmg_path="native/out/make/Fluxmail-${version}-${architecture}.dmg"
+zip_path="native/out/make/Fluxmail-darwin-${architecture}-${version}.zip"
 
 for artifact_path in "$dmg_path" "$zip_path"; do
   if [[ ! -s "$artifact_path" ]]; then

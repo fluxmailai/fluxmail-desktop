@@ -20,11 +20,11 @@ import {
 } from "../src/sidecar/native-updater";
 import { updateFeedUrl } from "../src/main/updater";
 
-const FEED_URL = updateFeedUrl("arm64", "native");
+const FEED_URL = updateFeedUrl("arm64");
 const ZIP_URL =
-  "https://github.com/fluxmailai/fluxmail-desktop/releases/download/v1.3.0/Fluxmail-Native-darwin-arm64-1.3.0.zip";
+  "https://github.com/fluxmailai/fluxmail-desktop/releases/download/v1.3.0/Fluxmail-darwin-arm64-1.3.0.zip";
 const REQUIREMENT =
-  'identifier "ai.fluxmail.native" and anchor apple generic and certificate leaf[subject.OU] = TEAM1234';
+  'identifier "ai.fluxmail.desktop" and anchor apple generic and certificate leaf[subject.OU] = TEAM1234';
 
 function feed(version = "1.3.0") {
   return {
@@ -44,7 +44,7 @@ describe("native updates", () => {
 
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), "fluxmail-native-update-"));
-    appPath = path.join(root, "Applications", "Fluxmail Native.app");
+    appPath = path.join(root, "Applications", "Fluxmail.app");
     mkdirSync(appPath, { recursive: true });
     workDir = path.join(root, "update");
   });
@@ -69,7 +69,7 @@ describe("native updates", () => {
     );
     const run = vi.fn<Runner>(async (command, args) => {
       if (command.endsWith("ditto")) {
-        mkdirSync(path.join(args[3]!, "Fluxmail Native.app"), { recursive: true });
+        mkdirSync(path.join(args[3]!, "Fluxmail.app"), { recursive: true });
         return { stdout: "" };
       }
       if (args[0] === "--display") {
@@ -126,9 +126,9 @@ describe("native updates", () => {
     };
   }
 
-  it("reads the native feed, not the Electron app's", () => {
+  it("reads the feed Electron installs also update from", () => {
     expect(FEED_URL).toBe(
-      "https://github.com/fluxmailai/fluxmail-desktop/releases/latest/download/RELEASES-native-darwin-arm64.json",
+      "https://github.com/fluxmailai/fluxmail-desktop/releases/latest/download/RELEASES-darwin-arm64.json",
     );
   });
 
@@ -185,7 +185,7 @@ describe("native updates", () => {
     expect(script).toBe(INSTALL_SCRIPT);
     expect(args[0]).toBe("4242");
     expect(args[1]).toBe(appPath);
-    expect(args[2]).toMatch(/Fluxmail Native\.app$/);
+    expect(args[2]).toMatch(/Fluxmail\.app$/);
     expect(existsSync(args[2])).toBe(true);
     expect(args[3]).toBe(REQUIREMENT);
     // The staged bundle is checked again just before the installer starts.
@@ -230,7 +230,7 @@ describe("native updates", () => {
   function install(signatureValid: boolean) {
     const current = appPath;
     writeFileSync(path.join(current, "version"), "old");
-    const update = path.join(workDir, "1.3.0-x", "unpacked", "Fluxmail Native.app");
+    const update = path.join(workDir, "1.3.0-x", "unpacked", "Fluxmail.app");
     mkdirSync(update, { recursive: true });
     writeFileSync(path.join(update, "version"), "new");
     // The test records `open` instead of launching anything, and decides what `codesign` says.

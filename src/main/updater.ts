@@ -19,12 +19,8 @@ export interface UpdateClient {
   quitAndInstall(): void;
 }
 
-/** The Electron app, or the GPUI shell's bundle, which releases offer from a feed of its own. */
-export type UpdateProduct = "electron" | "native";
-
 interface DesktopUpdaterOptions {
   arch: string;
-  product?: UpdateProduct;
   onStatus(status: UpdateStatus): void;
   onInstallFailed(): void;
 }
@@ -33,9 +29,12 @@ function checkFailedStatus(manual: boolean): UpdateStatus {
   return manual ? { state: "failed", stage: "check" } : { state: "idle" };
 }
 
-export function updateFeedUrl(arch: string, product: UpdateProduct = "electron"): string {
-  const prefix = product === "native" ? "RELEASES-native" : "RELEASES";
-  return `${RELEASES_URL}/latest/download/${prefix}-darwin-${arch}.json`;
+/**
+ * The feed both apps read. Releases ship the native app under the Electron app's names, so an
+ * Electron install takes the native app as its next update.
+ */
+export function updateFeedUrl(arch: string): string {
+  return `${RELEASES_URL}/latest/download/RELEASES-darwin-${arch}.json`;
 }
 
 export class DesktopUpdater {
@@ -100,7 +99,7 @@ export class DesktopUpdater {
       this.setStatus(withVersion.success ? withVersion.data : { state: "ready" });
     });
     this.client.setFeedURL({
-      url: updateFeedUrl(this.options.arch, this.options.product),
+      url: updateFeedUrl(this.options.arch),
       serverType: "json",
     });
     this.check(false);

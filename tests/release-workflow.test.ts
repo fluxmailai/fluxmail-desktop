@@ -25,14 +25,15 @@ describe("Release workflow", () => {
     expect(releaseWorkflow).toContain("-name 'RELEASES-darwin-*.json'");
   });
 
-  it("builds the native app every time but publishes it only when asked", () => {
+  it("releases the native app under the Electron app's names", () => {
     expect(releaseWorkflow).toContain("pnpm native:package && bash native/scripts/make.sh");
-    // A native failure holds up the release only once the native app is published.
-    expect(
-      releaseWorkflow.match(/continue-on-error: \$\{\{ vars\.PUBLISH_NATIVE != 'true' \}\}/g),
-    ).toHaveLength(3);
-    expect(releaseWorkflow).toContain("PUBLISH_NATIVE: ${{ vars.PUBLISH_NATIVE }}");
-    expect(releaseWorkflow).toContain("find release -type f -name 'Fluxmail-Native-*' -delete");
-    expect(releaseWorkflow).toContain("-name 'RELEASES-native-darwin-*.json'");
+    expect(releaseWorkflow).not.toContain("electron-forge make");
+    expect(releaseWorkflow).not.toContain("PUBLISH_NATIVE");
+    expect(releaseWorkflow).not.toContain("continue-on-error");
+  });
+
+  it("publishes only for a pushed tag, not a manual build", () => {
+    expect(releaseWorkflow).toContain("workflow_dispatch:");
+    expect(releaseWorkflow).toContain("if: github.event_name == 'push'");
   });
 });

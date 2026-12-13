@@ -104,20 +104,9 @@ Accept one of three modes:
 
 Stop if either group is partial or the notarization group is present without the signing group. Never create a new self-signed identity during a release. Reuse the encrypted P12 so each version keeps the same certificate and designated requirement. The maintainer confirmed on 2026-09-16 that a private backup of the current P12 and its password exists outside GitHub. Do not ask for this confirmation again during routine releases. If the signing identity or P12 secrets are replaced, confirm that the replacement has a private backup before releasing because repository secrets cannot be downloaded later.
 
-Do not describe fallback builds as unsigned. For ad hoc signing in `forge.config.ts`, use an explicit identity and disable hardened runtime and timestamping for every signed file:
+Do not describe fallback builds as unsigned. Releases are the native app: the GPUI shell in `native/` with its Node mail service. `native/scripts/make.sh` signs it from the same variables the release workflow sets, inside out: the mail service's `.node` modules, the bundled `node`, then the app. Without `APPLE_SIGNING_IDENTITY` it signs ad hoc with `--timestamp=none` and no hardened runtime. With the identity alone it signs with that identity, `--timestamp=none` and no hardened runtime. With the notarization group as well it adds the hardened runtime, a timestamp and `build/entitlements.mac.plist` on `node`, then notarizes and staples the app and the DMG.
 
-```ts
-osxSign: {
-  identity: "-",
-  identityValidation: false,
-  optionsForFile: () => ({ hardenedRuntime: false, timestamp: "none" }),
-},
-osxNotarize: undefined,
-```
-
-Do not use `osxSign: true` for this fallback. It searches for a signing identity. Do not rely on a top-level `hardenedRuntime: false`; use `optionsForFile` so nested Electron frameworks receive the same setting. Add or retain a config test that checks this behavior.
-
-For a self-signed build, set `APPLE_SIGNING_IDENTITY`, set `identityValidation: false`, disable hardened runtime and timestamping for every signed file, and leave notarization undefined. `@electron/osx-sign` otherwise searches the generic identity policy, which does not return this code-signing-only identity. Keep `continueOnError: false` so Forge cannot silently emit a broken fallback bundle. The default designated requirement must contain the stable bundle identifier and the self-signed certificate hash. Verify that requirement on both architectures with `codesign -d -r-`. Do not add `anchor trusted`; recipients do not trust a private certificate.
+The release bundle is `Fluxmail.app` with the bundle identifier `ai.fluxmail.desktop`, which the Electron app had, so Electron installs take it as their next update. Never change that identifier. For a self-signed build, the default designated requirement must contain that identifier and the self-signed certificate hash, and must match the previous release's string for string, or installed apps reject the update. Verify it on both architectures with `codesign -d -r-`. Do not add `anchor trusted`; recipients do not trust a private certificate.
 
 ## 3. Prepare the release notes
 
@@ -161,7 +150,7 @@ Self-signed builds get a `cdhash:` Keychain partition, so every new version lose
 
 ## 4. Run the release preflight
 
-Build the exact candidate tree in a temporary clean clone before running tests. This prevents an existing `node_modules` directory or an earlier Electron invocation from hiding an incomplete install:
+Build the exact candidate tree in a temporary clean clone before running tests. This prevents an existing `node_modules` directory or an earlier build from hiding an incomplete install:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -173,11 +162,16 @@ pnpm typecheck
 pnpm test
 pnpm release:notes "<version>"
 pnpm test:e2e
+cargo fmt --manifest-path native/Cargo.toml --check
+cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path native/Cargo.toml
+pnpm native:build
+bash native/scripts/demos.sh
 ```
 
-The clean-install script copies the current tracked and untracked candidate files into a temporary clone, applies the complete worktree diff, installs with the frozen lockfile, checks Electron's installed resources, and runs `pnpm make` before any test can invoke Electron. Require it to produce a DMG and ZIP for the host architecture.
+The clean-install script copies the current tracked and untracked candidate files into a temporary clone, applies the complete worktree diff, installs with the frozen lockfile, checks the installed Electron license files the notices need, and runs `pnpm native:package` and `native/scripts/make.sh`. Require it to produce a DMG and ZIP for the host architecture.
 
-Run `pnpm test:e2e` because every release affects the packaged Electron application.
+The demos drive the native app on fake mail, so they cover the app users install. `pnpm test:e2e` covers the mail service code the native app shares with the Electron app.
 
 If a check fails, diagnose it. Fix failures caused by release-related changes, rerun the narrow check, then rerun the full preflight. Do not absorb unrelated user changes into the release.
 
