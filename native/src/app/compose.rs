@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::{
     bridge::Bridge,
     demo::Step,
-    editor::{EditorKey, EditorMessage, EditorState, EditorView, OpenedDraft},
+    editor::{EditorKey, EditorMessage, EditorState, EditorView, ImagePolicy, OpenedDraft},
     model::MailtoFields,
     text_field::{TextField, TextFieldEvent},
     theme::Theme,
@@ -292,6 +292,8 @@ pub struct Composer {
     senders: sender::Senders,
     /// The message a reply answers, shown under the editor's text behind a toggle.
     quoted: Option<Value>,
+    /// Whether the quoted message's remote images load.
+    images: ImagePolicy,
     /// Whether the message being sent goes at a chosen time, for the Send button's label.
     scheduling: bool,
     draft_id: Option<String>,
@@ -414,6 +416,7 @@ impl Composer {
             scheduling: false,
             senders: sender::Senders::default(),
             quoted: None,
+            images: ImagePolicy::default(),
             draft_id: None,
             revision: 0,
             saved_revision: 0,
@@ -641,6 +644,7 @@ impl Composer {
                 if let Some(editor) = &mut self.editor {
                     let first = editor.set_loaded();
                     editor.set_theme(&theme);
+                    editor.set_image_policy(self.images);
                     if let Some(quoted) = &self.quoted {
                         editor.set_quoted(quoted);
                     }
@@ -709,12 +713,46 @@ impl Composer {
                 })
                 .detach();
             }
+            EditorMessage::Proxy { request_id, urls } => self.sign_images(request_id, urls, cx),
+            EditorMessage::Log { text } => log::info!("editor: {text}"),
             EditorMessage::Ended => {
                 if let Some(editor) = &mut self.editor {
                     editor.content_process_ended();
                 }
             }
         }
+    }
+
+    pub fn set_image_policy(&mut self, policy: ImagePolicy) {
+        if policy == self.images {
+            return;
+        }
+        self.images = policy;
+        if let Some(editor) = &mut self.editor {
+            editor.set_image_policy(policy);
+        }
+    }
+
+    /// Asks the mail service to sign the quoted message's remote image URLs through the image
+    /// relay, as the reader does, and gives the page the relay URLs.
+    fn sign_images(&mut self, request_id: u64, urls: Vec<String>, cx: &mut Context<Self>) {
+        let Some(page) = self.editor.as_ref().map(|editor| editor.page()) else {
+            return;
+        };
+        let request = super::sign_relay_urls(&self.bridge, &urls);
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            this.update(cx, |this, cx| {
+                if let Err(error) = &result {
+                    cx.emit(ComposerEvent::Error(error.to_string()));
+                }
+                if let Some(editor) = &mut this.editor {
+                    editor.relayed(page, request_id, result.as_ref().ok());
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Fills the composer from the saved draft the editor page opened. This is the saved state,
@@ -2040,8 +2078,10 @@ impl super::MailWindow {
         let theme = self.theme;
         self.menu = None;
         let accounts = bootstrap.accounts.clone();
+        let images = self.image_policy();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(bridge, theme, account_id, delay, seed, window, cx);
+            composer.set_image_policy(images);
             composer.load_senders(accounts, None, cx);
             composer
         });
@@ -2103,6 +2143,11 @@ impl super::MailWindow {
         composer.update(cx, |composer, cx| match step {
             Step::ComposeField(name, text) => composer.demo_set_field(&name, &text, window, cx),
             Step::ComposeBody(text) => composer.demo_type(&text, window, cx),
+            Step::ComposeEval(script) => {
+                if let Some(editor) = &mut composer.editor {
+                    editor.run(script);
+                }
+            }
             Step::Send => composer.send(&SendMessage, window, cx),
             Step::ScheduleSend(text) if text.is_empty() => {
                 let text = default_schedule_time(chrono::Local::now());

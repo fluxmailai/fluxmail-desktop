@@ -12,6 +12,9 @@ pub struct Account {
     /// `gmail`, `outlook` or `imap`.
     #[serde(default)]
     pub provider: String,
+    /// Whether the account's access lets Fluxmail delete mail for good, which the Trash offers.
+    #[serde(default)]
+    pub can_permanently_delete: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

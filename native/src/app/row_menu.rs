@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     MailWindow, ThreadSummary, ThreadTarget,
-    actions::{can_mark_spam, can_move, delete_action, delete_label, move_action, move_label},
+    actions::{can_mark_spam, can_move, delete_label, move_action, move_label},
     compose::ReplyKind,
     menu::MenuItem,
 };
@@ -100,7 +100,7 @@ impl MailWindow {
                 .shortcut("E"),
             );
         }
-        if let Some(action) = delete_action(view) {
+        if let Some(action) = self.delete_action_for(targets) {
             let danger = action["type"] == "delete";
             items.push(
                 MenuItem::new(

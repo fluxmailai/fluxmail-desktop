@@ -277,6 +277,7 @@ mod tests {
             email: email.into(),
             display_name: None,
             provider: "gmail".into(),
+            can_permanently_delete: false,
         }
     }
 

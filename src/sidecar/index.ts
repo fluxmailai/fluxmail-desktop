@@ -69,7 +69,8 @@ import {
   type UpdateStatus,
 } from "../shared/contracts";
 import { FakeUpdateClient } from "../main/fake-updater";
-import { DesktopUpdater } from "../main/updater";
+import { DesktopUpdater, type UpdateClient } from "../main/updater";
+import { NativeUpdateClient } from "./native-updater";
 import { PendingAttachments } from "../main/pending-attachments";
 import { formatAddresses, parseAddressField } from "../shared/addresses";
 import {
@@ -129,10 +130,10 @@ let pollTimer: NodeJS.Timeout | undefined;
 let lastSyncStartedAt: number | undefined;
 let updater: DesktopUpdater | null = null;
 /**
- * The GPUI shell has no way to install an update yet, so outside the fake updater it says what
- * the Electron app's development builds say.
+ * What Settings says when this copy can't update: a development build, or a bundle outside an
+ * Applications folder, as in the Electron app.
  */
-const unavailableUpdateStatus: UpdateStatus = { state: "unavailable", reason: "development" };
+let unavailableUpdateStatus: UpdateStatus = { state: "unavailable", reason: "development" };
 /** Whether the shell's window has focus, which it reports as it changes. */
 let windowFocused = true;
 let shuttingDown = false;
@@ -593,6 +594,7 @@ function registerHandlers(): void {
     updateStatusSchema,
     () => updater?.check() ?? unavailableUpdateStatus,
   );
+  // A failure to start the install comes back as an error, and the shell stays open.
   handle(IPC.systemInstallUpdate, z.undefined(), z.void(), () => {
     if (updater?.ready) updater.install();
   });
@@ -642,22 +644,47 @@ function registerHandlers(): void {
   );
 }
 
+/** Whether the bundle is in /Applications or ~/Applications, as Electron's `isInApplicationsFolder`. */
+function inApplicationsFolder(appPath: string): boolean {
+  const folder = path.dirname(appPath);
+  return folder === "/Applications" || folder === path.join(homedir(), "Applications");
+}
+
 /**
- * Runs the Electron app's updater with its fake update client when `FLUXMAIL_DESKTOP_FAKE_UPDATES`
- * asks for one in a development build, so the shell's update states can be tried.
+ * Runs the Electron app's updater. A release bundle in an Applications folder installs updates
+ * from the native app's own feed with `NativeUpdateClient`. A development build uses the fake
+ * update client when `FLUXMAIL_DESKTOP_FAKE_UPDATES` asks for one, so the shell's update states
+ * can be tried.
  */
 function startUpdater(): void {
+  let client: UpdateClient;
   const fakeUpdates = packaged ? undefined : process.env.FLUXMAIL_DESKTOP_FAKE_UPDATES;
-  if (!fakeUpdates) return;
-  const delayMs = Number(process.env.FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS);
-  const client = new FakeUpdateClient(
-    fakeUpdates,
-    // The shell quits once the install request returns.
-    () => undefined,
-    delayMs > 0 ? { checkMs: delayMs, downloadMs: delayMs } : undefined,
-  );
+  if (fakeUpdates) {
+    const delayMs = Number(process.env.FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS);
+    client = new FakeUpdateClient(
+      fakeUpdates,
+      // The shell quits once the install request returns.
+      () => undefined,
+      delayMs > 0 ? { checkMs: delayMs, downloadMs: delayMs } : undefined,
+    );
+  } else {
+    // Contents/Resources inside the bundle.
+    const appPath = resourcesPath ? path.resolve(resourcesPath, "../..") : "";
+    if (!packaged || !userDataDir || !appPath.endsWith(".app")) return;
+    if (!inApplicationsFolder(appPath)) {
+      unavailableUpdateStatus = { state: "unavailable", reason: "location" };
+      return;
+    }
+    client = new NativeUpdateClient({
+      appPath,
+      version: appVersion,
+      workDir: path.join(userDataDir, "update"),
+      shellPid: process.ppid,
+    });
+  }
   updater = new DesktopUpdater(client, {
     arch: process.arch,
+    product: "native",
     onStatus: (status) => sendEvent({ type: "update-status", status }),
     onInstallFailed: () => undefined,
   });

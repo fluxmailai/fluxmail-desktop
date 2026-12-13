@@ -20,7 +20,9 @@ jobs:
           - runner: macos-26-intel
             arch: x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The Electron app takes about 15 minutes and the native app's uncached release build and
+    # notarization up to about 40 more on the Intel runner.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,6 +121,30 @@ jobs:
             out/make/**/*.dmg
             out/make/**/*.zip
           if-no-files-found: error
+      # The GPUI shell's bundle, signed and notarized as the Electron app is. Every release builds
+      # it, so its packaging can't break unnoticed, and the publish job adds it to the release
+      # only when the PUBLISH_NATIVE repository variable is true. Until then a failure here
+      # doesn't hold up the Electron release.
+      - name: Install Rust
+        continue-on-error: ${{ vars.PUBLISH_NATIVE != 'true' }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Make the native app
+        continue-on-error: ${{ vars.PUBLISH_NATIVE != 'true' }}
+        timeout-minutes: 50
+        env:
+          FLUXMAIL_DESKTOP_GOOGLE_CLIENT_ID: ${{ secrets.FLUXMAIL_DESKTOP_GOOGLE_CLIENT_ID }}
+          FLUXMAIL_DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.FLUXMAIL_DESKTOP_GOOGLE_CLIENT_SECRET }}
+        run: pnpm native:package && bash native/scripts/make.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: ${{ vars.PUBLISH_NATIVE != 'true' }}
+        with:
+          name: fluxmail-native-${{ matrix.arch }}
+          path: |
+            native/out/make/*.dmg
+            native/out/make/*.zip
+          if-no-files-found: error
 
   publish:
     needs: build
@@ -143,7 +169,12 @@ jobs:
           # certificate or the API key.
           HAS_APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' }}
           HAS_APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+          PUBLISH_NATIVE: ${{ vars.PUBLISH_NATIVE }}
         run: |
+          if [[ "$PUBLISH_NATIVE" != true ]]; then
+            find release -type f -name 'Fluxmail-Native-*' -delete
+          fi
+
           signing_mode=developer-id
           if [[ "$HAS_APPLE_CERTIFICATE" != true ]]; then
             signing_mode=ad-hoc
@@ -155,7 +186,7 @@ jobs:
 
           node scripts/update-manifests.mjs "${GITHUB_REF_NAME}" release
 
-          mapfile -d '' artifacts < <(find release -type f \( -name '*.dmg' -o -name '*.zip' -o -name 'RELEASES-darwin-*.json' \) -print0)
+          mapfile -d '' artifacts < <(find release -type f \( -name '*.dmg' -o -name '*.zip' -o -name 'RELEASES-darwin-*.json' -o -name 'RELEASES-native-darwin-*.json' \) -print0)
           test "${#artifacts[@]}" -gt 0
           gh release create "${GITHUB_REF_NAME}" "${artifacts[@]}" \
             --verify-tag \

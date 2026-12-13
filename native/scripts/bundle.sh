@@ -81,6 +81,15 @@ for file in "${legal[@]}"; do
     echo "bundle.sh: warning: $file is missing, so the bundle doesn't include it." >&2
   fi
 done
+# The shell's Rust crates and their licenses, after the npm packages' notices.
+target_triple="aarch64-apple-darwin"
+[ "$arch" = "x86_64" ] && target_triple="x86_64-apple-darwin"
+rust_notices="$(mktemp)"
+"$node" "$root/scripts/native-notices.mjs" "$rust_notices" "$target_triple" > /dev/null
+notices="$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+[ -f "$notices" ] && printf '\n' >> "$notices"
+cat "$rust_notices" >> "$notices"
+rm -f "$rust_notices"
 node_license="$(dirname "$node")/../LICENSE"
 if [ -f "$node_license" ]; then
   cp "$node_license" "$app/Contents/Resources/NODE_LICENSE"

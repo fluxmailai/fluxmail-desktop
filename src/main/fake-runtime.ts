@@ -50,7 +50,9 @@ const account: AccountInfo = {
   displayName: DEMO_ACCOUNT_NAME,
   provider: "gmail",
   status: "active",
-  canPermanentlyDelete: false,
+  // Off, as for an account without full Gmail access, unless a demo of deleting from Trash
+  // asks for it.
+  canPermanentlyDelete: process.env.FLUXMAIL_DESKTOP_FAKE_PERMANENT_DELETE === "1",
 };
 
 function todayAt(hour: number): string {

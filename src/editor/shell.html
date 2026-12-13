@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src about:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; frame-src about:; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <style>
@@ -120,6 +120,25 @@
       #quoted-body {
         border-left: 2px solid var(--hairline);
         padding-left: 12px;
+      }
+      /* The reader's "Load remote images" button. */
+      .remote-images {
+        display: block;
+        width: 100%;
+        margin: 0 0 8px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 7px;
+        background: color-mix(in srgb, var(--accent) 12%, transparent);
+        color: var(--accent);
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        text-align: left;
+        cursor: default;
+      }
+      .remote-images:disabled {
+        color: var(--muted);
       }
       #quoted-body iframe {
         display: block;

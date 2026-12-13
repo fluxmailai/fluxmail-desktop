@@ -1,0 +1,35 @@
+# Replies to the welcome message, which has remote images, and opens the quoted message under the
+# reply. Its images stay blocked behind the reader's "Load remote images" button until it is
+# pressed, and tracking pixels never load. With the image relay on, the images load only through
+# relay addresses. Fake mail has no relay, so signing fails with a message and the button comes
+# back, as in the reader.
+wait 3000
+open 0
+wait 2500
+reply
+wait 2500
+compose-eval document.getElementById("quoted-toggle").click()
+wait 800
+compose-eval window.fluxmailEditor.describeQuoted()
+wait 500
+compose-eval document.querySelector("#quoted-content .remote-images").click()
+wait 800
+compose-eval window.fluxmailEditor.describeQuoted()
+wait 500
+discard-compose
+wait 800
+setting image-relay true
+wait 1000
+reply
+wait 2500
+compose-eval document.getElementById("quoted-toggle").click()
+wait 800
+compose-eval window.fluxmailEditor.describeQuoted()
+wait 500
+compose-eval document.querySelector("#quoted-content .remote-images").click()
+wait 2000
+compose-eval window.fluxmailEditor.describeQuoted()
+wait 500
+discard-compose
+wait 800
+quit

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{
     MailWindow,
-    actions::{can_mark_spam, can_move, delete_action, delete_label, move_action, move_label},
+    actions::{can_mark_spam, can_move, delete_label, move_action, move_label},
     icon_button, icon_button_with,
     menu::MenuItem,
 };
@@ -72,12 +72,16 @@ impl MailWindow {
     }
 
     pub(super) fn act_on_checked(&mut self, action: Value, cx: &mut Context<Self>) {
-        let threads = self
-            .checked_rows()
+        let threads = self.checked_threads();
+        self.act_on(threads, action, cx);
+    }
+
+    /// The checked conversations, in list order.
+    pub(super) fn checked_threads(&self) -> Vec<ThreadSummary> {
+        self.checked_rows()
             .into_iter()
             .map(|index| self.threads[index].clone())
-            .collect();
-        self.act_on(threads, action, cx);
+            .collect()
     }
 
     /// The header checkbox, then either the mailbox title and Refresh or, while rows are checked,
@@ -166,17 +170,20 @@ impl MailWindow {
                         }),
                     ))
                 })
-                .when_some(delete_action(view), |actions, action| {
-                    actions.child(icon_button(
-                        delete_label(view),
-                        "icons/trash.svg",
-                        theme.ink_soft,
-                        theme,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.act_on_checked(action.clone(), cx);
-                        }),
-                    ))
-                })
+                .when_some(
+                    self.delete_action_for(&self.checked_threads()),
+                    |actions, action| {
+                        actions.child(icon_button(
+                            delete_label(view),
+                            "icons/trash.svg",
+                            theme.ink_soft,
+                            theme,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.act_on_checked(action.clone(), cx);
+                            }),
+                        ))
+                    },
+                )
                 .child(icon_button(
                     read_label,
                     read_icon,

@@ -1,0 +1,27 @@
+# Deleting from Trash for good, for an account that allows it (run with
+# FLUXMAIL_DESKTOP_FAKE_PERMANENT_DELETE=1, as native/scripts/demos.sh does). Moves the first
+# conversation to Trash, opens Trash, shows Delete permanently in the row menu, keeps the
+# conversation when the question is canceled, then deletes it with `#`. Nothing offers Undo.
+wait 3000
+open 0
+wait 1500
+trash
+wait 1500
+mailbox trash
+wait 2000
+row-menu 0
+wait 500
+dump-menu
+keys escape
+open 0
+wait 1500
+answer 1
+keys #
+wait 1500
+dump-thread
+answer 0
+keys #
+wait 2000
+mailbox trash
+wait 1500
+quit
