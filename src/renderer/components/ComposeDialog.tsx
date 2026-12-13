@@ -122,7 +122,7 @@ export const ComposeDialog = forwardRef<ComposeDialogHandle, Props>(function Com
   );
   const attachmentsReleased = useRef(false);
   const releaseTimer = useRef<number | undefined>(undefined);
-  const saveInFlight = useRef<Promise<{ draftId: string; messageId: string }> | undefined>(
+  const saveInFlight = useRef<Promise<{ draftId: string; messageId?: string }> | undefined>(
     undefined,
   );
   const ccRef = useRef<HTMLInputElement>(null);
