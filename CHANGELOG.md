@@ -12,6 +12,8 @@ _These artifacts use Fluxmail's self-signed certificate and have not been notari
 
 - **Breaking:** Fluxmail is now a native macOS app instead of an Electron app. It starts faster, uses less memory and is about half the download size. Installed copies update to it like to any other version and keep their accounts, mail, drafts and settings ([#187](https://github.com/fluxmailai/fluxmail-desktop/pull/187), [#188](https://github.com/fluxmailai/fluxmail-desktop/pull/188), [#190](https://github.com/fluxmailai/fluxmail-desktop/pull/190))
 - Stop showing new-mail notifications while the Fluxmail window is in front, including after you click Refresh. New mail still notifies you when you are in another app, the screen is locked or you have been away from the computer for a minute ([#177](https://github.com/fluxmailai/fluxmail-desktop/pull/177))
+- Type the time for Send at as `YYYY-MM-DD HH:MM` instead of picking it from a calendar ([#188](https://github.com/fluxmailai/fluxmail-desktop/pull/188))
+- Show labels in place of the conversation menu's other entries when you open Label from a right-click, instead of in a submenu beside it ([#188](https://github.com/fluxmailai/fluxmail-desktop/pull/188))
 - Say that trying again won't help when the mail server sends a message in a form Fluxmail can't read, and suggest opening it in the mail provider's own app ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
 
 ### Fixed
@@ -20,6 +22,7 @@ _These artifacts use Fluxmail's self-signed certificate and have not been notari
 - Show new mail in the inbox before its notification appears when several accounts are connected. Before, a slow account could hold the list back for seconds ([#183](https://github.com/fluxmailai/fluxmail-desktop/pull/183))
 - Schedule a send or forward from an IMAP account when the server stops answering while Fluxmail reads back the draft it just saved. Before, the send failed and trying again saved a second copy of the draft ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
 - Keep one copy of an IMAP draft that the server saved but couldn't send back, instead of saving another copy at the next autosave ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
+- Stop naming Gmail in errors from Outlook and IMAP accounts, such as when an account's access has expired or its mail provider is busy ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
 - List every message in an IMAP folder on servers other than Gmail, even when the server's search leaves some out ([#180](https://github.com/fluxmailai/fluxmail-desktop/pull/180))
 - List and read IMAP messages that the server describes with broken syntax or a malformed flag or date, as iCloud Mail does for some messages. Before, Fluxmail left them out ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
 - Download IMAP attachments and message bodies whole from servers such as Yahoo Mail that sometimes answer part of a download with the wrong amount. Before, Fluxmail could keep only the first 64 KiB ([#189](https://github.com/fluxmailai/fluxmail-desktop/pull/189))
