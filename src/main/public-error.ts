@@ -2,8 +2,25 @@ import { isEmailError } from "@fluxmail/core";
 import type { z } from "zod";
 import { appErrorSchema } from "../shared/contracts";
 
+/**
+ * Whether the mail server's reply for one message can't be parsed, so every retry fails the same
+ * way. Fluxmail reports it as provider_unavailable with this reason.
+ */
+export function isMessageUnreadable(error: unknown): boolean {
+  return (
+    isEmailError(error) &&
+    error.code === "provider_unavailable" &&
+    error.failure?.reason === "message_unreadable"
+  );
+}
+
 export function publicErrorPayload(error: unknown): z.infer<typeof appErrorSchema> {
-  const providerMessage = isEmailError(error) ? emailErrorMessage(error.code) : undefined;
+  const unreadable = isMessageUnreadable(error);
+  const providerMessage = unreadable
+    ? unreadableMessage(isEmailError(error) && error.data?.draftSaved === true)
+    : isEmailError(error)
+      ? emailErrorMessage(error.code)
+      : undefined;
   const compatibility = (error as { compatibility?: Record<string, unknown> } | null)
     ?.compatibility;
   const incompatibleMessage = compatibilityMessage(compatibility);
@@ -19,15 +36,17 @@ export function publicErrorPayload(error: unknown): z.infer<typeof appErrorSchem
     typeof rawCode === "string" && /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(rawCode)
       ? rawCode.toLowerCase()
       : "desktop_error";
-  const retryable = ![
-    "auth_expired",
-    "invalid_request",
-    "not_found",
-    "entitlement_exceeded",
-    "permission_denied",
-    "unsupported_capability",
-    "incompatible_store",
-  ].includes(code);
+  const retryable =
+    !unreadable &&
+    ![
+      "auth_expired",
+      "invalid_request",
+      "not_found",
+      "entitlement_exceeded",
+      "permission_denied",
+      "unsupported_capability",
+      "incompatible_store",
+    ].includes(code);
   const details = compatibility
     ? Object.fromEntries(
         Object.entries(compatibility).filter(
@@ -56,6 +75,12 @@ function compatibilityMessage(compatibility?: Record<string, unknown>): string |
     return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports up to format ${maximum}. Update Fluxmail Desktop to continue. Your data was not changed.`;
   }
   return `Your Fluxmail data uses format ${storeFormat}, but this version of Fluxmail Desktop supports formats ${minimum} through ${maximum}. Use a compatible Fluxmail version to update the shared data, then reopen Desktop. Your data was not changed.`;
+}
+
+function unreadableMessage(draftSaved: boolean): string {
+  return draftSaved
+    ? "The draft was saved, but the mail server sent it back in a form Fluxmail can't read. Trying again won't help. Open the draft in the mail provider's own app."
+    : "The mail server sent this message in a form Fluxmail can't read. Trying again won't help. Open it in the mail provider's own app.";
 }
 
 function emailErrorMessage(code: string): string {

@@ -337,7 +337,8 @@ export const mailForwardInputSchema = z
 
 export const draftResultSchema = z.object({
   draftId: z.string(),
-  messageId: z.string(),
+  // Missing when the server saved the draft but Fluxmail couldn't read it back.
+  messageId: z.string().optional(),
 });
 export const sendResultSchema = z.object({
   id: z.string(),
@@ -597,7 +598,7 @@ export interface FluxmailDesktopApi {
     }): Promise<ScheduledSendResult | undefined>;
   };
   drafts: {
-    save(input: ComposeInput): Promise<{ draftId: string; messageId: string }>;
+    save(input: ComposeInput): Promise<{ draftId: string; messageId?: string }>;
     delete(input: { accountId: string; draftId: string }): Promise<void>;
     send(input: ComposeInput): Promise<{ id: string; threadId: string }>;
     schedule(input: ScheduledSendInput): Promise<ScheduledSendResult>;
