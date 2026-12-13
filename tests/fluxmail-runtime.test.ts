@@ -2662,6 +2662,43 @@ describe("FluxmailRuntime draft mutations", () => {
     ).resolves.toEqual({ draftId: "saved-draft" });
   });
 
+  it("reports a saved draft the server sent back unreadable, and keeps its typed recipients", async () => {
+    const putDraftRecipientFields = vi.fn();
+    const onCacheChanged = vi.fn();
+    const runtime = createRuntime({
+      service: {
+        createDraft: vi.fn(async () => {
+          throw new EmailError(
+            "provider_unavailable",
+            "The mail server's reply is invalid.",
+            { draftSaved: true, draftId: "saved-draft" },
+            { reason: "message_unreadable" },
+          );
+        }),
+      },
+      cache: { putDraftRecipientFields },
+      onCacheChanged,
+    });
+    const recipientFields = { to: "Friend <friend@example.com>", cc: "", bcc: "" };
+
+    await expect(
+      runtime.saveDraft({
+        accountId: account.id,
+        to: [{ email: "friend@example.com", name: "Friend" }],
+        subject: "Draft subject",
+        text: "Draft body",
+        recipientFields,
+      }),
+    ).resolves.toEqual({ draftId: "saved-draft" });
+    expect(putDraftRecipientFields).toHaveBeenCalledWith(
+      account.id,
+      "saved-draft",
+      recipientFields,
+      expect.objectContaining({ to: [{ email: "friend@example.com", name: "Friend" }] }),
+    );
+    expect(onCacheChanged).toHaveBeenCalled();
+  });
+
   it("shows a saved draft in initialized cached views", async () => {
     const cache = createCache();
     cache.setPageToken(account.id, "drafts::");
@@ -4200,6 +4237,49 @@ describe("FluxmailRuntime draft mutations", () => {
       expect.objectContaining({ id: "forward-thread" }),
     );
     expect(onCacheChanged).toHaveBeenCalledOnce();
+  });
+
+  it("schedules a forward's draft the server saved before it stopped answering", async () => {
+    const original = inboxMessage({ id: "original" });
+    const scheduleSend = vi.fn(async (_accountId, input, sendAt) => ({
+      scheduleId: "schedule-1",
+      accountId: account.id,
+      draftId: input.draftId,
+      sendAt,
+      status: "pending",
+      attempts: 0,
+    }));
+    const runtime = createRuntime({
+      service: {
+        getMessage: vi.fn(async () => original),
+        createDraft: vi.fn(async () => {
+          throw new EmailError(
+            "provider_unavailable",
+            "The mail server stopped answering.",
+            { draftSaved: true, draftId: "saved-forward" },
+            { reason: "request_timeout" },
+          );
+        }),
+        scheduleSend,
+      },
+      cache: { putMessages: vi.fn() },
+      onCacheChanged: vi.fn(),
+    });
+
+    await runtime.forward({
+      accountId: account.id,
+      messageId: original.id,
+      to: [{ email: "friend@example.com" }],
+      subject: "Fwd: Hello",
+      text: "See below",
+      delaySeconds: 10,
+    });
+
+    expect(scheduleSend).toHaveBeenCalledWith(
+      account.id,
+      { draftId: "saved-forward" },
+      expect.any(String),
+    );
   });
 
   it("caches a provider draft before scheduling a forward", async () => {

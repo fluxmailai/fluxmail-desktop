@@ -85,11 +85,12 @@ function unreadableMessage(draftSaved: boolean): string {
 
 function emailErrorMessage(code: string): string {
   const messages: Record<string, string> = {
-    auth_expired: "Gmail access has expired. Reconnect the account in Settings.",
-    rate_limited: "Gmail is busy. Try again in a moment.",
+    auth_expired: "Access to this account has expired. Reconnect it in Settings.",
+    rate_limited: "The mail provider is busy. Try again in a moment.",
     not_found: "That item is no longer available. Refresh your mailbox.",
-    invalid_request: "Gmail could not use that request. Check the details and try again.",
-    provider_unavailable: "Gmail is unavailable right now. Try again in a moment.",
+    invalid_request:
+      "The mail provider couldn't use that request. Check the details and try again.",
+    provider_unavailable: "The mail provider is unavailable right now. Try again in a moment.",
     entitlement_exceeded: "Your Fluxmail plan has reached its current limit.",
     permission_denied: "This account does not allow that action.",
     unsupported_capability: "This account does not support that action.",
