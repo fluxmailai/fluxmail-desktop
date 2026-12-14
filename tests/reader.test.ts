@@ -75,6 +75,21 @@ function imageButton(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>("button.remote-images");
 }
 
+/** Whether a message is waiting behind the image placeholder. */
+function placeholderShown(): boolean {
+  return Boolean(document.querySelector(".message-body.pending .body-placeholder"));
+}
+
+/** Writes each frame's message without firing `load`, as when its images are still loading. */
+function parseFrames(): void {
+  for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe.body")) {
+    const frameDocument = frame.contentDocument!;
+    frameDocument.open();
+    frameDocument.write(frame.srcdoc);
+    frameDocument.close();
+  }
+}
+
 function proxyRequests() {
   return posted.filter((message) => message.type === "proxy");
 }
@@ -112,14 +127,133 @@ describe("reader remote images", () => {
     imageButton()!.click();
     const [request] = proxyRequests();
     expect(request).toMatchObject({ type: "proxy", urls: [IMAGE] });
+    // The text already showed, so it stays while the relay signs the addresses.
     expect(imageButton()).toMatchObject({ disabled: true, textContent: "Loading images…" });
+    expect(placeholderShown()).toBe(false);
     expect(loadsFromSender()).toBe(false);
 
     reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+    expect(placeholderShown()).toBe(false);
     expect(imageButton()).toBeNull();
     expect(frameDocument()).toContain(` src="${RELAYED}"`);
     expect(loadsFromSender()).toBe(false);
     expect(frameDocument()).toContain("img-src data: blob: https://relay.fluxmail.test");
+  });
+
+  it("waits behind a placeholder until images that load on their own have arrived", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false }));
+    // While the relay signs the addresses, there is no image button and no message without images.
+    expect(imageButton()).toBeNull();
+    expect(document.querySelector("iframe.body")).toBeNull();
+    expect(placeholderShown()).toBe(true);
+
+    const [request] = proxyRequests();
+    reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+    expect(frameDocument()).toContain(` src="${RELAYED}"`);
+    expect(placeholderShown()).toBe(true);
+
+    loadFrames();
+    expect(placeholderShown()).toBe(false);
+  });
+
+  it("shows the message after a while even if its images are still loading", async () => {
+    vi.useFakeTimers();
+    try {
+      const reader = await loadReader();
+      reader.render(payload({ blockRemoteImages: false, imageRelay: false }));
+      expect(placeholderShown()).toBe(true);
+      parseFrames();
+      vi.advanceTimersByTime(50);
+      expect(placeholderShown()).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(placeholderShown()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the text without images when the relay is slow, then adds them", async () => {
+    vi.useFakeTimers();
+    try {
+      const reader = await loadReader();
+      const value = thread();
+      value.messages[0]!.attachments = [
+        { id: "guide", filename: "guide.pdf", mimeType: "application/pdf", sizeBytes: 48_213 },
+      ];
+      reader.render(payload({ blockRemoteImages: false, thread: value }));
+      expect(placeholderShown()).toBe(true);
+      // The message's files show while it waits.
+      expect(document.querySelectorAll("button.attachment")).toHaveLength(1);
+
+      vi.advanceTimersByTime(1000);
+      expect(placeholderShown()).toBe(false);
+      expect(imageButton()).toMatchObject({ disabled: true, textContent: "Loading images…" });
+      expect(loadsFromSender()).toBe(false);
+
+      const [request] = proxyRequests();
+      reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+      expect(placeholderShown()).toBe(false);
+      expect(frameDocument()).toContain(` src="${RELAYED}"`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows messages straight away while find is open", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ blockRemoteImages: false, imageRelay: false }));
+    expect(placeholderShown()).toBe(true);
+    reader.find("ready");
+    expect(placeholderShown()).toBe(false);
+  });
+
+  it("draws again a card that would have to move, rather than moving its frame", async () => {
+    const reader = await loadReader();
+    const base = thread().messages[0]!;
+    const message = (id: string) => ({
+      ...base,
+      id,
+      body: { text: `Message ${id}` },
+      flags: { ...base.flags, read: false },
+    });
+    reader.render(payload({ thread: { ...thread(), messages: [message("a"), message("b")] } }));
+    const frameOf = (id: string) => document.querySelector(`[data-message-id="${id}"] iframe.body`);
+    const [a, b] = [frameOf("a"), frameOf("b")];
+
+    reader.render(payload({ thread: { ...thread(), messages: [message("b"), message("a")] } }));
+    expect(
+      [...document.querySelectorAll<HTMLElement>("section.message")].map(
+        (section) => section.dataset.messageId,
+      ),
+    ).toEqual(["b", "a"]);
+    expect(frameOf("b")).toBe(b);
+    expect(frameOf("a")).not.toBe(a);
+  });
+
+  it("keeps the frames of messages that didn't change when another message's images arrive", async () => {
+    const reader = await loadReader();
+    const base = thread().messages[0]!;
+    const messages = [
+      {
+        ...base,
+        id: "plain",
+        body: { text: "No pictures here" },
+        flags: { ...base.flags, read: false },
+      },
+      { ...base, id: "pictures", flags: { ...base.flags, read: false } },
+    ];
+    reader.render(payload({ blockRemoteImages: false, thread: { ...thread(), messages } }));
+    const plain = document.querySelector('[data-message-id="plain"] iframe.body');
+    expect(plain).not.toBeNull();
+
+    const [request] = proxyRequests();
+    reader.relayed(request.requestId as number, { [IMAGE]: RELAYED });
+    expect(document.querySelector('[data-message-id="plain"] iframe.body')).toBe(plain);
+    expect(
+      document.querySelector<HTMLIFrameElement>('[data-message-id="pictures"] iframe.body')?.srcdoc,
+    ).toContain(` src="${RELAYED}"`);
+    expect(document.querySelectorAll("section.message")).toHaveLength(2);
   });
 
   it("keeps images blocked when the relay fails", async () => {

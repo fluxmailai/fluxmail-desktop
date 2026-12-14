@@ -170,6 +170,8 @@ const PALETTE = {
     hairline: "#ececec",
     accentDeep: "#24469f",
     accentFaint: "#f0f3fc",
+    placeholder: "#f2f2f2",
+    placeholderShine: "rgba(255, 255, 255, 0.7)",
   },
   dark: {
     background: "#28292c",
@@ -178,6 +180,8 @@ const PALETTE = {
     hairline: "#3a3b3e",
     accentDeep: "#aec0f5",
     accentFaint: "#2b3246",
+    placeholder: "#323337",
+    placeholderShine: "rgba(255, 255, 255, 0.05)",
   },
 };
 
@@ -186,7 +190,49 @@ let current: RenderPayload | undefined;
 const requestedImages = new Set<string>();
 const remoteImages = new Map<string, { policy: string; state: RemoteImages }>();
 let nextRequestId = 1;
-let cleanups: Array<() => void> = [];
+/** Undoes what `attachFrame` set up for each frame on the page. */
+const frameCleanups = new Map<HTMLIFrameElement, () => void>();
+/** What each message card was drawn from, so `render` keeps a card that would come out the same. */
+const renderKeys = new WeakMap<HTMLElement, string>();
+/** Each message body's height while `render` replaces it, by message ID. */
+let seedHeights = new Map<string, number>();
+/** Messages in the open conversation whose text has shown, which never wait for images again. */
+const revealed = new Set<string>();
+/** The deadline of each message waiting for its images, by message ID. */
+const holdTimers = new Map<string, number>();
+/** Shows a waiting card's frame, for cards whose frame is already on the page. */
+const revealers = new WeakMap<HTMLElement, () => void>();
+/**
+ * How long a message showing for the first time waits for the relay and its remote images
+ * before it shows without the ones still loading. Those fade in as they arrive.
+ */
+const REVEAL_TIMEOUT_MS = 1000;
+
+/** Starts the deadline of a message that waits for its images, once. */
+function holdBack(messageId: string): void {
+  if (holdTimers.has(messageId)) return;
+  holdTimers.set(
+    messageId,
+    window.setTimeout(() => revealMessage(messageId), REVEAL_TIMEOUT_MS),
+  );
+}
+
+/**
+ * Shows a waiting message: its frame, or while the relay is still signing, its text without
+ * images, which arrive once the relay answers.
+ */
+function revealMessage(messageId: string): void {
+  if (revealed.has(messageId)) return;
+  revealed.add(messageId);
+  window.clearTimeout(holdTimers.get(messageId));
+  const section = [...document.querySelectorAll<HTMLElement>("section.message")].find(
+    (item) => item.dataset.messageId === messageId,
+  );
+  if (!section?.querySelector(".message-body.pending")) return;
+  const reveal = revealers.get(section);
+  if (reveal) reveal();
+  else if (current) render(current);
+}
 /** Messages reported unread since the conversation opened, which stay expanded. */
 let unreadIds: ReadonlySet<string> = NO_MESSAGE_IDS;
 /** Messages the reader expanded or collapsed in the open conversation. */
@@ -263,6 +309,8 @@ function applyTheme(dark: boolean): void {
   root.setProperty("--hairline", palette.hairline);
   root.setProperty("--accent-deep", palette.accentDeep);
   root.setProperty("--accent-faint", palette.accentFaint);
+  root.setProperty("--placeholder", palette.placeholder);
+  root.setProperty("--placeholder-shine", palette.placeholderShine);
   document.documentElement.style.colorScheme = dark ? "dark" : "light";
 }
 
@@ -295,7 +343,10 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   }
   header.append(avatar, meta, element("time", "date", formatDate(message.date)));
   section.append(header);
-  if (!expanded) return section;
+  if (!expanded) {
+    renderKeys.set(section, renderKey(message, expanded));
+    return section;
+  }
 
   // As in the Electron reading pane, the first message shows in full, and so does a forwarded
   // one, which is what the sender wants read.
@@ -309,56 +360,103 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
     );
   const images = remoteImageState(message.id, rawHtml, payload);
   const loadImages = images.status === "loaded";
-  if (!loadImages && hasRemoteImages(rawHtml)) {
+  const remote = hasRemoteImages(rawHtml);
+  const body = element("div", "message-body");
+  // A message drawn again, as when its images arrive, keeps its height until its new body is
+  // laid out, so the page below it doesn't jump up and back.
+  const height = seedHeights.get(message.id);
+  const loading = images.status === "loading";
+  // Until a message's text has shown in this conversation, it waits behind a placeholder while
+  // the relay signs its image addresses and the images load, for REVEAL_TIMEOUT_MS at most, so
+  // it appears whole rather than piece by piece. Text the reader has already seen never hides.
+  // While find is open it scrolls to matches, which must be on screen.
+  const holds = !revealed.has(message.id) && !findQuery && (loading || (loadImages && remote));
+  if (holds) {
+    holdBack(message.id);
+    body.classList.add("pending");
+    body.setAttribute("aria-busy", "true");
+    if (height) body.style.minHeight = `${height}px`;
+    body.append(placeholder());
+  }
+  let banner: { label: string; disabled: boolean } | undefined;
+  if (!loadImages && remote && !holds) {
     const unavailable = payload.imageRelay && !payload.imageRelayAvailable;
-    const label = unavailable
-      ? "Image relay unavailable"
-      : images.status === "loading"
-        ? "Loading images…"
-        : "Load remote images";
-    const banner = element("button", "remote-images", label);
-    banner.type = "button";
-    banner.disabled = unavailable || images.status === "loading";
-    banner.addEventListener("click", () => {
+    banner = {
+      label: unavailable
+        ? "Image relay unavailable"
+        : loading
+          ? "Loading images…"
+          : "Load remote images",
+      disabled: unavailable || loading,
+    };
+    const button = element("button", "remote-images", banner.label);
+    button.type = "button";
+    button.disabled = banner.disabled;
+    button.addEventListener("click", () => {
       requestedImages.add(message.id);
       remoteImages.delete(message.id);
       if (current) render(current);
     });
-    section.append(banner);
+    section.append(button);
   }
+  const key = (holding: boolean, source: string) =>
+    renderKey(message, expanded, JSON.stringify([source, banner, holding]));
 
-  const frame = element("iframe", "body");
-  frame.setAttribute("sandbox", "allow-same-origin");
-  frame.setAttribute("referrerpolicy", "no-referrer");
-  frame.title = message.subject || "Message";
-  frame.srcdoc = buildEmailDocument(
-    rawHtml,
-    payload.inlineImages?.[message.id] ?? {},
-    loadImages,
-    payload.darkMode,
-    images.status === "loaded" ? images.relayUrls : undefined,
-    collapseQuotes,
-  );
-  frames.set(message.id, frame);
-  const quotes = element("button", "quoted-history");
-  quotes.type = "button";
-  quotes.title = "Show quoted text";
-  quotes.setAttribute("aria-label", "Show quoted text");
-  quotes.innerHTML = ELLIPSIS;
-  quotes.hidden = true;
-  quotes.addEventListener("click", () => {
-    openQuotes.add(message.id);
-    showQuotes(message.id, frame, quotes);
-  });
-  frame.addEventListener("load", () => {
-    attachFrame(frame);
-    showQuotes(message.id, frame, quotes);
-    if (findQuery) {
-      highlightFrame(message.id, frame);
-      updateFind();
+  let source = "loading";
+  if (!(holds && loading)) {
+    const frame = element("iframe", "body");
+    frame.setAttribute("sandbox", "allow-same-origin");
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.title = message.subject || "Message";
+    frame.srcdoc = buildEmailDocument(
+      rawHtml,
+      payload.inlineImages?.[message.id] ?? {},
+      loadImages,
+      payload.darkMode,
+      images.status === "loaded" ? images.relayUrls : undefined,
+      collapseQuotes,
+    );
+    source = frame.srcdoc;
+    frames.set(message.id, frame);
+    const quotes = element("button", "quoted-history");
+    quotes.type = "button";
+    quotes.title = "Show quoted text";
+    quotes.setAttribute("aria-label", "Show quoted text");
+    quotes.innerHTML = ELLIPSIS;
+    quotes.hidden = true;
+    quotes.addEventListener("click", () => {
+      openQuotes.add(message.id);
+      showQuotes(message.id, frame, quotes);
+    });
+    if (holds) {
+      // Showing the frame leaves the card as it would be drawn now, so `render` can keep it.
+      revealers.set(section, () => {
+        body.classList.remove("pending");
+        body.removeAttribute("aria-busy");
+        body.style.minHeight = "";
+        renderKeys.set(section, key(false, frame.srcdoc));
+      });
+    } else {
+      revealed.add(message.id);
+      if (height) frame.style.height = `${height}px`;
     }
-  });
-  section.append(frame, quotes);
+    watchFrame(
+      frame,
+      () => {
+        attachFrame(frame);
+        showQuotes(message.id, frame, quotes);
+        if (findQuery) {
+          highlightFrame(message.id, frame);
+          updateFind();
+        }
+      },
+      () => revealMessage(message.id),
+    );
+    body.prepend(frame);
+    section.append(body, quotes);
+  } else {
+    section.append(body);
+  }
 
   // As in the Electron reading pane, inline parts show in the body, not as files.
   const files = (message.attachments ?? []).filter(
@@ -382,6 +480,7 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
     }
     section.append(list);
   }
+  renderKeys.set(section, key(holds, source));
   return section;
 }
 
@@ -491,9 +590,83 @@ function relayed(requestId: number, relayUrls: Record<string, string> | null): v
   }
 }
 
+/**
+ * Calls `ready` once the frame's message is parsed and can be measured, which is before its
+ * images load, and `loaded` once they have.
+ */
+function watchFrame(frame: HTMLIFrameElement, ready: () => void, loaded: () => void): void {
+  let parsed = false;
+  const check = () => {
+    if (parsed) return true;
+    const frameDocument = frame.contentDocument;
+    // Until the srcdoc document replaces it, the frame holds an empty about:blank document.
+    if (!frameDocument?.getElementById("email-root") || frameDocument.readyState === "loading") {
+      return false;
+    }
+    parsed = true;
+    ready();
+    return true;
+  };
+  // A frame `render` built but didn't keep is never on the page, so the first check stops.
+  const poll = () => {
+    if (frame.isConnected && !check()) requestAnimationFrame(poll);
+  };
+  requestAnimationFrame(poll);
+  frame.addEventListener("load", () => {
+    if (check()) loaded();
+  });
+}
+
+/** The placeholder a message shows while its images are on their way. */
+function placeholder(): HTMLElement {
+  const node = element("div", "body-placeholder");
+  node.setAttribute("aria-hidden", "true");
+  for (const shape of ["image", "line", "line", "line short"]) node.append(element("span", shape));
+  return node;
+}
+
+function renderKey(message: MailMessage, expanded: boolean, body = ""): string {
+  return JSON.stringify([message, expanded, Boolean(findQuery), body]);
+}
+
+const FADING_ATTRIBUTE = "data-fluxmail-fading";
+/** How long images wait to fade in before they show however far they have loaded. */
+const FADE_LIMIT_MS = 3000;
+
+/**
+ * Fades in the frame's images that are still loading as each arrives, instead of popping in.
+ * WebKit runs no listeners inside a frame without scripts, even the reader's, so this checks the
+ * images on each animation frame until they are all in.
+ */
+function fadeInImages(frame: HTMLIFrameElement, frameDocument: Document): void {
+  let loading = [...frameDocument.images].filter(
+    (image) => image.getAttribute("src") && !image.complete,
+  );
+  if (!loading.length) return;
+  const style = frameDocument.createElement("style");
+  style.textContent = `img[${FADING_ATTRIBUTE}]{transition:opacity 200ms ease}img[${FADING_ATTRIBUTE}="pending"]{opacity:0!important}@media (prefers-reduced-motion:reduce){img[${FADING_ATTRIBUTE}]{transition:none}}`;
+  frameDocument.head.append(style);
+  for (const image of loading) image.setAttribute(FADING_ATTRIBUTE, "pending");
+  const started = performance.now();
+  const check = () => {
+    if (!frame.isConnected) return;
+    // An image that hasn't finished by then, such as a lazy one below the fold, shows as it is.
+    const late = performance.now() - started > FADE_LIMIT_MS;
+    loading = loading.filter((image) => {
+      if (!image.complete && !late) return true;
+      image.setAttribute(FADING_ATTRIBUTE, "shown");
+      window.setTimeout(() => image.removeAttribute(FADING_ATTRIBUTE), 250);
+      return false;
+    });
+    if (loading.length) requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}
+
 function attachFrame(frame: HTMLIFrameElement): void {
   const frameDocument = frame.contentDocument;
-  if (!frameDocument) return;
+  if (!frameDocument || frameCleanups.has(frame)) return;
+  fadeInImages(frame, frameDocument);
   const resize = () => {
     const scale = applyContentScaling(frameDocument, frame.clientWidth);
     const root = frameDocument.getElementById("email-root");
@@ -517,7 +690,7 @@ function attachFrame(frame: HTMLIFrameElement): void {
   frameDocument.addEventListener("click", openLink);
   frameDocument.addEventListener("keydown", forwardKey);
   frameDocument.addEventListener("contextmenu", limitContextMenu);
-  cleanups.push(() => {
+  frameCleanups.set(frame, () => {
     observer.disconnect();
     frameDocument.removeEventListener("click", openLink);
     frameDocument.removeEventListener("keydown", forwardKey);
@@ -534,13 +707,21 @@ function render(payload: RenderPayload): void {
     unreadIds = NO_MESSAGE_IDS;
     expandedOverrides.clear();
     openQuotes.clear();
+    revealed.clear();
+    for (const timer of holdTimers.values()) window.clearTimeout(timer);
+    holdTimers.clear();
     findQuery = "";
   }
+  const root = document.getElementById("conversation") ?? document.body;
+  seedHeights = new Map();
+  if (!opened) {
+    for (const section of root.querySelectorAll<HTMLElement>("section.message")) {
+      const body = section.querySelector<HTMLElement>(":scope > .message-body");
+      if (body?.offsetHeight) seedHeights.set(section.dataset.messageId!, body.offsetHeight);
+    }
+  }
   frames.clear();
-  findCounts.clear();
   current = payload;
-  for (const cleanup of cleanups) cleanup();
-  cleanups = [];
   applyTheme(payload.darkMode);
   unreadIds = withUnreadMessageIds(unreadIds, messages);
   latestMessageId = messages.at(-1)?.id;
@@ -548,11 +729,75 @@ function render(payload: RenderPayload): void {
   // The first message and the two newest keep their cards even when the conversation changed
   // since the fold was chosen. Once shown, they stay shown.
   unfold([...messages.slice(0, 1), ...messages.slice(-2)].map((message) => message.id));
-  const root = document.getElementById("conversation") ?? document.body;
-  root.replaceChildren(...renderConversation(messages, payload));
+  const items = renderConversation(messages, payload);
+  seedHeights = new Map();
+  const kept = opened ? new Set<HTMLElement>() : keepUnchanged(root, items);
+  const keptIds = new Set<string>();
+  for (const item of kept) {
+    const messageId = item.dataset.messageId!;
+    keptIds.add(messageId);
+    const frame = item.querySelector<HTMLIFrameElement>("iframe.body");
+    if (frame) frames.set(messageId, frame);
+    else frames.delete(messageId);
+  }
+  for (const messageId of findCounts.keys()) {
+    if (!keptIds.has(messageId)) findCounts.delete(messageId);
+  }
+  replaceItems(root, items);
+  for (const [frame, cleanup] of frameCleanups) {
+    if (frame.isConnected) continue;
+    cleanup();
+    frameCleanups.delete(frame);
+  }
   // Loading images or switching themes renders again; only a new conversation starts at the top.
   if (opened) window.scrollTo(0, 0);
   post({ type: "ready", threadId: payload.thread.id });
+}
+
+/**
+ * Swaps into `items` the message cards on the page that would be drawn the same, as when only
+ * another message's images arrived. A kept card's frame isn't loaded again. Returns those cards.
+ */
+function keepUnchanged(root: HTMLElement, items: HTMLElement[]): Set<HTMLElement> {
+  const shown = new Map<string, HTMLElement>();
+  for (const child of root.children) {
+    if (child instanceof HTMLElement && child.dataset.messageId) {
+      shown.set(child.dataset.messageId, child);
+    }
+  }
+  const order = new Map([...root.children].map((child, index) => [child, index]));
+  const kept = new Set<HTMLElement>();
+  // Only cards that keep their order among the kept ones stay: `replaceItems` would have to move
+  // any other, and WebKit would load its frame again.
+  let last = -1;
+  items.forEach((item, index) => {
+    const previous = item.dataset.messageId ? shown.get(item.dataset.messageId) : undefined;
+    const key = renderKeys.get(item);
+    if (!previous || key === undefined || renderKeys.get(previous) !== key) return;
+    const position = order.get(previous)!;
+    if (position < last) return;
+    last = position;
+    items[index] = previous;
+    kept.add(previous);
+  });
+  return kept;
+}
+
+/**
+ * Puts `items` on the page without taking out any that are already there, since WebKit loads a
+ * frame again when it leaves the page, even if it comes straight back.
+ */
+function replaceItems(root: HTMLElement, items: readonly HTMLElement[]): void {
+  const keep = new Set(items);
+  // `children` is live, so this takes a copy before removing any.
+  for (const child of Array.from(root.children)) {
+    if (!keep.has(child as HTMLElement)) child.remove();
+  }
+  let cursor = root.firstElementChild;
+  for (const item of items) {
+    if (item === cursor) cursor = cursor.nextElementSibling;
+    else root.insertBefore(item, cursor);
+  }
 }
 
 /** Highlights find's matches in a loaded message, and counts them. */
