@@ -307,7 +307,9 @@ function renderQuoted(): void {
     body.append(banner);
   }
   const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-same-origin");
+  // Without allow-top-navigation-to-custom-protocols, WebKit drops a click on a mailto link in
+  // the sandboxed frame before the web view's navigation delegate can hand it to the shell.
+  frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-to-custom-protocols");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.title = quotedMessage.subject || "Quoted message";
   frame.srcdoc = buildEmailDocument(

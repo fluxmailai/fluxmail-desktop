@@ -661,3 +661,17 @@ describe("reader attachments", () => {
     ]);
   });
 });
+
+describe("reader links", () => {
+  it("sandboxes each message frame so a clicked link reaches the shell and nothing else runs", async () => {
+    const reader = await loadReader();
+    reader.render(payload());
+    const frame = document.querySelector<HTMLIFrameElement>("iframe.body")!;
+    // The web view's navigation delegate only hears of a mailto click when the sandbox lets the
+    // frame navigate to custom protocols. It cancels every navigation that isn't to `about:`.
+    expect(frame.getAttribute("sandbox")?.split(" ").sort()).toEqual([
+      "allow-same-origin",
+      "allow-top-navigation-to-custom-protocols",
+    ]);
+  });
+});
