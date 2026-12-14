@@ -857,6 +857,11 @@ impl Render for AccountSetup {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.close(&CloseAccountSetup, window, cx)),
             )
+            .child(super::titlebar_drag(
+                "account-setup-titlebar-drag",
+                window,
+                cx,
+            ))
             .child(
                 div()
                     .id("account-setup")

@@ -416,6 +416,9 @@ fn main() -> Result<()> {
                         traffic_light_position: Some(point(px(16.), px(16.))),
                     }),
                     window_min_size: Some(size(px(900.), px(560.))),
+                    // The window's own titlebar strip moves it, so a press in the search field
+                    // selects text instead of moving the window (`app::titlebar_drag`).
+                    app_owns_titlebar_drag: true,
                     show: !hidden,
                     focus: !hidden,
                     ..Default::default()
