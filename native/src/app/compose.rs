@@ -1849,6 +1849,7 @@ impl Render for Composer {
             .items_end()
             .justify_end()
             .p(px(24.))
+            .child(super::titlebar_drag("compose-titlebar-drag", window, cx))
             .child(panel.w(width).h(height).rounded(px(17.)).shadow_lg())
             .into_any_element()
     }

@@ -12,10 +12,10 @@ use chrono::{DateTime, Local};
 use futures::{FutureExt as _, future::LocalBoxFuture};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
-    MouseButton, MouseDownEvent, PromptLevel, Render, ScrollStrategy, SharedString, Subscription,
-    Task, UniformListScrollHandle, Window, WindowAppearance, WindowControlArea, actions, div,
-    point, prelude::*, px, svg, uniform_list,
+    AnyElement, App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, Focusable,
+    FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PromptLevel, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
+    Window, WindowAppearance, actions, canvas, div, point, prelude::*, px, svg, uniform_list,
 };
 use serde_json::{Value, json};
 
@@ -1674,7 +1674,6 @@ impl MailWindow {
                     .items_center()
                     .justify_end()
                     .px(px(8.))
-                    .window_control_area(WindowControlArea::Drag)
                     .child(
                         div()
                             .id("compose")
@@ -1685,6 +1684,9 @@ impl MailWindow {
                             .rounded(px(7.))
                             .text_color(theme.muted)
                             .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_compose(&Compose, window, cx)
                             }))
@@ -1971,7 +1973,6 @@ impl MailWindow {
                     .flex_none()
                     .px(px(12.))
                     .pt(px(8.))
-                    .window_control_area(WindowControlArea::Drag)
                     .child(
                         div()
                             .relative()
@@ -2052,7 +2053,6 @@ impl MailWindow {
                     .when(open.is_some() || self.draft.is_some(), |bar| {
                         bar.border_b_1().border_color(theme.hairline_soft)
                     })
-                    .window_control_area(WindowControlArea::Drag)
                     // The Electron app's reading pane toolbar, which always acts on the open
                     // conversation, even while others are checked.
                     .when(open.is_some(), |toolbar| {
@@ -2426,6 +2426,65 @@ fn icon_button(
     )
 }
 
+/// The strip across the top of the window, or of an overlay that covers it, that moves the window
+/// as a titlebar would. The window handles titlebar drags itself (`app_owns_titlebar_drag`),
+/// because AppKit would otherwise move it from any press near its top edge, such as one that
+/// selects text in the search field. Painted under the titlebar's controls, it skips a press that
+/// a control claims with `prevent_default`, as focusable elements such as the search field and
+/// the icon buttons do. A press it takes doesn't reach what lies under it, so it neither moves
+/// focus nor closes an overlay.
+fn titlebar_drag(id: &'static str, window: &mut Window, cx: &mut App) -> gpui::Stateful<gpui::Div> {
+    // Whether the left button went down here, so moving the pointer moves the window.
+    let pressed = window.use_keyed_state(id, cx, |_, _| false);
+    // The pointer can leave the strip before its first move, as in a quick drag down, so the move
+    // that starts the drag and the release that ends a press are heard anywhere in the window.
+    let listeners = canvas(|_, _, _| {}, {
+        let pressed = pressed.clone();
+        move |_, _, window, _| {
+            window.on_mouse_event({
+                let pressed = pressed.clone();
+                move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && pressed.update(cx, |pressed, _| std::mem::take(pressed))
+                        && event.pressed_button == Some(MouseButton::Left)
+                    {
+                        window.start_window_move();
+                    }
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    pressed.update(cx, |pressed, _| *pressed = false);
+                }
+            });
+        }
+    })
+    .size_full();
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(TITLEBAR_HEIGHT))
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, cx| {
+                let claimed = window.default_prevented();
+                let double = event.click_count == 2;
+                pressed.update(cx, |pressed, _| *pressed = !claimed && !double);
+                if claimed {
+                    return;
+                }
+                cx.stop_propagation();
+                if double {
+                    window.titlebar_double_click();
+                }
+            },
+        )
+        .child(listeners)
+}
+
 /// An icon button showing `icon`, such as one that animates.
 fn icon_button_with(
     id: &'static str,
@@ -2562,6 +2621,8 @@ impl Render for MailWindow {
             .bg(theme.sidebar)
             .text_color(theme.ink)
             .font_family(".SystemUIFont");
+        // Painted first, so the titlebar's controls get the pointer before it does.
+        let root = root.child(titlebar_drag("titlebar-drag", window, cx));
         match &self.status {
             Status::Failed {
                 message,
