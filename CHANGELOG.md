@@ -2,19 +2,28 @@
 
 Fluxmail Desktop records user-facing changes in this file. The format follows [Common Changelog](https://common-changelog.org/).
 
-## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.12.0...HEAD)
+## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.13.0...HEAD)
+
+## [0.13.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.13.0) - 2026-12-14
+
+_These artifacts use Fluxmail's self-signed certificate and have not been notarized by Apple, so macOS will require approval before opening the app._
 
 ### Changed
 
-- Scroll the subject and labels with the conversation, and show the labels beside the subject when they fit
+- Scroll the subject and labels with the conversation, and show the labels beside the subject when they fit ([#203](https://github.com/fluxmailai/fluxmail-desktop/pull/203))
+- Keep Settings and account setup open when you click near the top of the window. That click now moves the window, and clicking the bare titlebar leaves the search field focused ([#198](https://github.com/fluxmailai/fluxmail-desktop/pull/198))
 
 ### Added
 
-- Show a scrollbar on the conversation list, the sidebar, menus, Settings, the reading pane and the composer while the pointer is over them, the same everywhere. Drag it to scroll
+- Show a scrollbar on the conversation list, the sidebar, menus, Settings, account setup, the reading pane and the composer while the pointer is over them or you move through the list with the keyboard, the same everywhere. Drag it to scroll ([#203](https://github.com/fluxmailai/fluxmail-desktop/pull/203))
+- Add an Edit menu with Cut, Copy, Paste and Select All ([#197](https://github.com/fluxmailai/fluxmail-desktop/pull/197))
 
 ### Fixed
 
-- Show a placeholder while a message's remote images load, then the whole message, instead of showing it without its images and redrawing it as each one arrives
+- Open links you click in a message. Web links open in your browser and email links start a new message to that address ([#202](https://github.com/fluxmailai/fluxmail-desktop/pull/202))
+- Copy text from an open message, and paste, cut or select all in a message you're writing. Before, Command-C, Command-V, Command-X and Command-A did nothing there ([#197](https://github.com/fluxmailai/fluxmail-desktop/pull/197))
+- Show a placeholder for up to a second while a message's remote images load, instead of showing the message without its images and redrawing it as each one arrives ([#200](https://github.com/fluxmailai/fluxmail-desktop/pull/200))
+- Select text in the search field by dragging across it. Before, the drag moved the window ([#198](https://github.com/fluxmailai/fluxmail-desktop/pull/198))
 
 ## [0.12.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.12.0) - 2026-12-13
 
