@@ -1713,12 +1713,18 @@ impl MailWindow {
             this.update(cx, |this, cx| {
                 // The service keeps only the latest change's undo, so an earlier one comes back
                 // not undone.
-                match result {
-                    Ok(result) if result["undone"].as_bool() != Some(false) => {}
-                    Ok(_) => this.show_notice(UNDO_FAILED.into(), cx),
-                    Err(error) => this.show_notice(error.to_string(), cx),
-                }
-                if let Some(failed) = failed {
+                let undone = match result {
+                    Ok(result) if result["undone"].as_bool() != Some(false) => true,
+                    Ok(_) => {
+                        this.show_notice(UNDO_FAILED.into(), cx);
+                        false
+                    }
+                    Err(error) => {
+                        this.show_notice(error.to_string(), cx);
+                        false
+                    }
+                };
+                if let Some(failed) = failed.filter(|_| !undone) {
                     failed(this, cx);
                 }
                 this.refresh_threads(cx);
