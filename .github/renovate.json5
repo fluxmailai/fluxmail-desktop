@@ -59,6 +59,14 @@
       groupSlug: "electron",
     },
     {
+      // Both crates come from the same gpui repository. If their revisions
+      // differ, Cargo builds two copies of gpui and the native app won't compile.
+      matchManagers: ["cargo"],
+      matchPackageNames: ["gpui", "gpui_platform"],
+      groupName: "GPUI",
+      groupSlug: "gpui",
+    },
+    {
       // fluxmail pins this exact version. Update it with fluxmail.
       matchPackageNames: ["google-auth-library"],
       enabled: false,
