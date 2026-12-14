@@ -7,7 +7,7 @@ import {
   groupScheduledThreadsByDate,
   ThreadRow,
 } from "../src/renderer/components/ThreadListPane";
-import { calculateScrollThumb } from "../src/renderer/components/OverlayScrollbar";
+import { calculateScrollThumb } from "../src/renderer/scroll-thumb";
 import type { ThreadSummary } from "../src/shared/contracts";
 
 afterEach(cleanup);

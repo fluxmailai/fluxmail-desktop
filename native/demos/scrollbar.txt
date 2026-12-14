@@ -1,0 +1,15 @@
+# The conversation list's scrollbar shows while the pointer is over the list and darkens under it.
+# Dragging the thumb scrolls the list and doesn't open the row under it, and dragging back up
+# returns to the top. The thumb sits on the list's right edge, which ends at x 637.
+wait 1500
+point 420 400
+wait 800
+point 633 200
+wait 800
+drag 633 200 633 650
+wait 1000
+drag 633 650 633 150
+wait 1000
+point 120 600
+wait 800
+quit

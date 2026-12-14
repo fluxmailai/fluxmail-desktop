@@ -882,19 +882,27 @@ impl Render for AccountSetup {
                     .text_color(theme.ink)
                     .child(header)
                     .child(
-                        div()
-                            .id("account-setup-content")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .px(px(22.))
-                            .pt(px(4.))
-                            .pb(px(24.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(14.))
-                            .child(body),
+                        super::scrollbar::with_scrollbar(
+                            "account-setup-scrollbar",
+                            div()
+                                .id("account-setup-content")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .px(px(22.))
+                                .pt(px(4.))
+                                .pb(px(24.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(14.))
+                                .child(body),
+                            &self.scroll,
+                            theme.muted,
+                            window,
+                            cx,
+                        )
+                        .flex_1()
+                        .min_h_0(),
                     ),
             )
     }

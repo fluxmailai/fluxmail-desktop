@@ -14,8 +14,9 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
     AnyElement, App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, Focusable,
     FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PromptLevel, Render, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle,
-    Window, WindowAppearance, actions, canvas, div, point, prelude::*, px, svg, uniform_list,
+    PromptLevel, Render, ScrollHandle, ScrollStrategy, SharedString, Subscription, Task,
+    UniformListScrollHandle, Window, WindowAppearance, actions, canvas, div, point, prelude::*, px,
+    svg, uniform_list,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +32,7 @@ mod menu;
 mod reply;
 mod row_actions;
 mod row_menu;
+mod scrollbar;
 mod search;
 mod selection;
 mod settings;
@@ -187,15 +189,16 @@ pub struct MailWindow {
     reader: Option<ReaderView>,
     settings: Settings,
     list_scroll: UniformListScrollHandle,
+    sidebar_scroll: ScrollHandle,
     theme: Theme,
     window_appearance: WindowAppearance,
     /// Set by a scripted demo to show an appearance without changing the saved preference.
     appearance_override: Option<String>,
     _appearance: Subscription,
     _activation: Subscription,
-    /// Tells the app's termination handler whether quitting has to save first. It follows every
-    /// change, since a hidden window doesn't render.
-    _unsaved: Subscription,
+    /// Tells the app's termination handler whether quitting has to save first, and sends the
+    /// reader its header. It follows every change, since a hidden window doesn't render.
+    _observe_self: Subscription,
     /// Whether the open mailbox is syncing on its own, outside the app-wide sync.
     view_syncing: bool,
     /// The find bar, while find in the conversation is open.
@@ -344,15 +347,19 @@ impl MailWindow {
             reader,
             settings,
             list_scroll: UniformListScrollHandle::new(),
+            sidebar_scroll: ScrollHandle::new(),
             theme,
             window_appearance: window.appearance(),
             appearance_override: None,
             _appearance: appearance,
             _activation: activation,
-            _unsaved: cx.observe_self(|this, _| {
+            _observe_self: cx.observe_self(|this, _| {
                 crate::termination::set_unsaved(
                     this.composer.is_some() || this.draft.is_some() || this.reply.is_some(),
-                )
+                );
+                // After each change rather than at the next frame, which a hidden window can put
+                // off.
+                this.sync_reader_header();
             }),
             view_syncing: false,
             find: None,
@@ -507,6 +514,39 @@ impl MailWindow {
                     draw_now(cx);
                     continue;
                 }
+                if let Step::Drag(x, y, to_x, to_y) = step {
+                    use crate::native_events::DragPhase;
+                    const MOVES: u32 = 30;
+                    for index in 0..=MOVES + 1 {
+                        draw_now(cx);
+                        let Ok(Some((window, height))) = this.update_in(cx, |this, window, _| {
+                            let ns_window = this.reader.as_ref()?.ns_window()?;
+                            Some((ns_window, f64::from(window.viewport_size().height)))
+                        }) else {
+                            return;
+                        };
+                        let (phase, done) = match index {
+                            0 => (DragPhase::Down, 0.),
+                            index if index > MOVES => (DragPhase::Up, 1.),
+                            index => (DragPhase::Move, f64::from(index) / f64::from(MOVES)),
+                        };
+                        // SAFETY: `window` is the live window this view is in, on the main thread.
+                        unsafe {
+                            crate::native_events::drag(
+                                &window,
+                                phase,
+                                x + (to_x - x) * done,
+                                y + (to_y - y) * done,
+                                height,
+                            );
+                        }
+                        cx.background_executor()
+                            .timer(Duration::from_millis(30))
+                            .await;
+                    }
+                    draw_now(cx);
+                    continue;
+                }
                 if let Step::Press(letters) | Step::Shortcut(letters) = &step {
                     let command = matches!(step, Step::Shortcut(_));
                     let Ok(Some(window)) = this.update(cx, |this, _| {
@@ -557,7 +597,8 @@ impl MailWindow {
                     | Step::Press(_)
                     | Step::Shortcut(_)
                     | Step::Click(..)
-                    | Step::Point(..) => {}
+                    | Step::Point(..)
+                    | Step::Drag(..) => {}
                     Step::OpenSettings => this.open_settings(&OpenSettings, window, cx),
                     Step::Setting(control, value) => this.change_setting(control, value, cx),
                     Step::License(key) => this.demo_license(&key, window, cx),
@@ -774,12 +815,14 @@ impl MailWindow {
                 if let Some(reader) = &mut self.reader
                     && !reader.set_loaded()
                 {
-                    // A reloaded page is blank and light, so bring back the theme and the open
-                    // conversation.
+                    // A reloaded page is blank and light, so bring back the theme, the open
+                    // conversation and its header.
+                    reader.reloaded();
                     reader.set_dark_mode(options.dark_mode);
                     if let Some(thread) = &self.open_thread {
                         reader.show(thread, options, &self.inline_images);
                     }
+                    self.sync_reader_header();
                     self.restore_find(cx);
                 }
             }
@@ -788,6 +831,7 @@ impl MailWindow {
             ReaderMessage::Log { text } => log::info!("reader: {text}"),
             ReaderMessage::Find { total, active } => self.find_counted(total, active, cx),
             ReaderMessage::Key(_) => {}
+            ReaderMessage::RemoveLabel { label } => self.remove_chip_label(label, cx),
             ReaderMessage::Save {
                 message_id,
                 attachment_id,
@@ -1176,6 +1220,9 @@ impl MailWindow {
             return;
         };
         let thread = draft::without_drafts(thread, self.pending_send_draft());
+        // With the conversation, rather than at the next frame, which a hidden window can put
+        // off for a while.
+        self.sync_reader_header();
         if let Some(reader) = &mut self.reader {
             reader.show(&thread, options, &self.inline_images);
         }
@@ -1656,7 +1703,7 @@ impl MailWindow {
         (count > 0).then_some(count)
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let account =
             self.bootstrap
@@ -1725,33 +1772,43 @@ impl MailWindow {
                     .child(account)
             }))
             .child(
-                div()
-                    .id("sidebar-nav")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(8.))
-                    .pb(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(Mailbox::ALL.into_iter().map(|mailbox| {
-                        let selected =
-                            self.query.is_none() && self.label.is_none() && mailbox == self.mailbox;
-                        nav_item(
-                            mailbox.view().into(),
-                            mailbox.icon(),
-                            mailbox.title().into(),
-                            selected,
-                            self.count_for(mailbox),
-                            theme,
-                            cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.open_mailbox(mailbox, cx)
-                            }),
-                        )
-                        .into_any_element()
-                    }))
-                    .children(self.render_sidebar_labels(cx)),
+                scrollbar::with_scrollbar(
+                    "sidebar-scrollbar",
+                    div()
+                        .id("sidebar-nav")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.sidebar_scroll)
+                        .px(px(8.))
+                        .pb(px(8.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(Mailbox::ALL.into_iter().map(|mailbox| {
+                            let selected = self.query.is_none()
+                                && self.label.is_none()
+                                && mailbox == self.mailbox;
+                            nav_item(
+                                mailbox.view().into(),
+                                mailbox.icon(),
+                                mailbox.title().into(),
+                                selected,
+                                self.count_for(mailbox),
+                                theme,
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.open_mailbox(mailbox, cx)
+                                }),
+                            )
+                            .into_any_element()
+                        }))
+                        .children(self.render_sidebar_labels(cx)),
+                    &self.sidebar_scroll,
+                    theme.muted,
+                    window,
+                    cx,
+                )
+                .flex_1()
+                .min_h_0(),
             )
             .child(
                 div()
@@ -1969,7 +2026,7 @@ impl MailWindow {
             .into_any_element()
     }
 
-    fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let count = self.threads.len();
         div()
@@ -2021,23 +2078,57 @@ impl MailWindow {
                     )
                     .into_any_element()
             } else {
-                uniform_list(
-                    "threads",
-                    count,
-                    cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                        if range.end + 10 >= this.threads.len() {
-                            this.load_more(cx);
-                        }
-                        range
-                            .filter(|index| *index < this.threads.len())
-                            .map(|index| this.render_row(index, cx))
-                            .collect::<Vec<_>>()
-                    }),
+                let handle = self.list_scroll.0.borrow().base_handle.clone();
+                scrollbar::with_scrollbar(
+                    "threads-scrollbar",
+                    uniform_list(
+                        "threads",
+                        count,
+                        cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                            if range.end + 10 >= this.threads.len() {
+                                this.load_more(cx);
+                            }
+                            range
+                                .filter(|index| *index < this.threads.len())
+                                .map(|index| this.render_row(index, cx))
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .track_scroll(&self.list_scroll)
+                    .size_full(),
+                    &handle,
+                    theme.muted,
+                    window,
+                    cx,
                 )
-                .track_scroll(&self.list_scroll)
                 .flex_1()
+                .min_h_0()
                 .into_any_element()
             })
+    }
+
+    /// Whether the reading pane shows the reader: not while a draft fills it.
+    fn reader_shown(&self) -> bool {
+        self.draft
+            .as_ref()
+            .is_none_or(|draft| draft.beside_messages)
+    }
+
+    /// The subject and label chips for the reader to show above the open conversation.
+    fn reader_header(&self) -> Option<crate::reader::ReaderHeader> {
+        let thread = self.open_thread.as_ref()?;
+        Some(crate::reader::ReaderHeader {
+            subject: subject(thread),
+            labels: self.chip_labels(),
+        })
+    }
+
+    /// Sends the reader the open conversation's header, which it skips if it shows it already.
+    fn sync_reader_header(&mut self) {
+        let header = self.reader_header();
+        if let Some(reader) = &mut self.reader {
+            reader.set_header(header);
+        }
     }
 
     fn render_reading_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2156,40 +2247,34 @@ impl MailWindow {
                     }),
             )
             .child(match open {
-                Some(thread) => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(self.render_find_bar(cx))
-                    .child(
-                        div()
-                            .px(px(12.))
-                            .pt(px(14.))
-                            .pb(px(6.))
-                            .child(
+                Some(thread) => {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .children(self.render_find_bar(cx))
+                        // The reader shows the subject above the messages, where it scrolls with
+                        // them. A draft that fills the pane has no reader, so it goes here.
+                        .when(!self.reader_shown(), |pane| {
+                            pane.child(
                                 div()
-                                    .text_size(px(22.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.ink)
+                                    .px(px(12.))
+                                    .pt(px(14.))
+                                    .pb(px(6.))
                                     .child(
-                                        thread
-                                            .get("subject")
-                                            .and_then(Value::as_str)
-                                            .filter(|subject| !subject.is_empty())
-                                            .unwrap_or("(no subject)")
-                                            .to_string(),
-                                    ),
+                                        div()
+                                            .text_size(px(22.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme.ink)
+                                            .child(subject(thread)),
+                                    )
+                                    .children(self.render_label_chips(cx)),
                             )
-                            .children(self.render_label_chips(cx)),
-                    )
-                    // A draft goes under the conversation, or fills the pane when it is all the
-                    // conversation has.
-                    .when(
-                        self.draft
-                            .as_ref()
-                            .is_none_or(|draft| draft.beside_messages),
-                        |pane| {
+                        })
+                        // A draft goes under the conversation, or fills the pane when it is all the
+                        // conversation has.
+                        .when(self.reader_shown(), |pane| {
                             // The web view sizes itself to its parent, so the parent needs a
                             // definite size rather than one that flex layout works out.
                             pane.child(div().flex_1().min_h(px(140.)).relative().child(
@@ -2197,30 +2282,30 @@ impl MailWindow {
                                     self.reader.as_ref().map(|reader| reader.view.clone()),
                                 ),
                             ))
-                        },
-                    )
-                    .children(self.draft.as_ref().map(|draft| {
-                        div()
-                            .when(draft.beside_messages, |slot| slot.flex_none().h(px(380.)))
-                            .when(!draft.beside_messages, |slot| slot.flex_1().min_h_0())
-                            .px(px(12.))
-                            .pt(px(8.))
-                            .pb(px(12.))
-                            .child(draft.composer.clone())
-                    }))
-                    .when(self.draft.is_none(), |pane| match &self.reply {
-                        Some(reply) => pane.child(
+                        })
+                        .children(self.draft.as_ref().map(|draft| {
                             div()
-                                .flex_none()
-                                .h(px(330.))
+                                .when(draft.beside_messages, |slot| slot.flex_none().h(px(380.)))
+                                .when(!draft.beside_messages, |slot| slot.flex_1().min_h_0())
                                 .px(px(12.))
                                 .pt(px(8.))
                                 .pb(px(12.))
-                                .child(reply.composer.clone()),
-                        ),
-                        None => pane.children(self.render_reply_actions(cx)),
-                    })
-                    .into_any_element(),
+                                .child(draft.composer.clone())
+                        }))
+                        .when(self.draft.is_none(), |pane| match &self.reply {
+                            Some(reply) => pane.child(
+                                div()
+                                    .flex_none()
+                                    .h(px(330.))
+                                    .px(px(12.))
+                                    .pt(px(8.))
+                                    .pb(px(12.))
+                                    .child(reply.composer.clone()),
+                            ),
+                            None => pane.children(self.render_reply_actions(cx)),
+                        })
+                        .into_any_element()
+                }
                 None => div()
                     .flex_1()
                     .flex()
@@ -2648,14 +2733,24 @@ impl Render for MailWindow {
                 .children(account_setup)
                 .children(self.render_toasts(cx)),
             _ => root
-                .child(self.render_sidebar(cx))
+                .child(self.render_sidebar(window, cx))
                 .child(self.render_list(window, cx))
                 .child(self.render_reading_pane(cx))
                 .children(self.render_settings(window, cx))
                 .children(account_setup)
                 .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
                 .children(self.render_toasts(cx))
-                .children(self.render_menu(cx)),
+                .children(self.render_menu(window, cx)),
         }
     }
+}
+
+/// A conversation's subject as the reading pane shows it.
+fn subject(thread: &Value) -> String {
+    thread
+        .get("subject")
+        .and_then(Value::as_str)
+        .filter(|subject| !subject.is_empty())
+        .unwrap_or("(no subject)")
+        .to_string()
 }

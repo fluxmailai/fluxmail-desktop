@@ -675,3 +675,25 @@ describe("reader links", () => {
     ]);
   });
 });
+
+describe("reader header", () => {
+  it("shows the subject with a chip for each label, and a chip click asks to remove its label", async () => {
+    document.body.innerHTML =
+      '<header id="conversation-title" hidden></header><main id="conversation"></main>';
+    const reader = await loadReader();
+    reader.setHeader({ subject: "Renewal", labels: ["Customers/Globex", "Finance"] });
+    const title = document.getElementById("conversation-title")!;
+    expect(title.hidden).toBe(false);
+    expect(title.querySelector("h1")?.textContent).toBe("Renewal");
+    const chips = [...title.querySelectorAll<HTMLButtonElement>(".label-chip")];
+    expect(chips.map((chip) => chip.textContent)).toEqual(["Customers/Globex", "Finance"]);
+    expect(chips[1]!.title).toBe("Remove Finance");
+
+    chips[1]!.click();
+    expect(posted).toContainEqual({ type: "removeLabel", label: "Finance" });
+
+    reader.setHeader(null);
+    expect(title.hidden).toBe(true);
+    expect(title.childElementCount).toBe(0);
+  });
+});
