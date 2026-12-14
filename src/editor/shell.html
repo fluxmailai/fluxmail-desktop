@@ -2,9 +2,12 @@
 <html>
   <head>
     <meta charset="utf-8" />
+    <!-- frame-src lets a clicked link in a message frame reach the web view's navigation
+         delegate, which cancels it and hands web and mailto links to the shell. Without those
+         schemes the policy drops the click before the delegate sees it. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; frame-src about:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; frame-src about: http: https: mailto:; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <style>

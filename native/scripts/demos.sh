@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the shell's demos on a debug build, each with fake mail, a new profile and its window kept
-# off the screen, and fails if one panics, logs an error or doesn't quit in time. CI runs it after
-# `pnpm native:build`.
+# off the screen, and fails if one panics, logs an error, reports a script error in the reading pane
+# or doesn't quit in time. CI runs it after `pnpm native:build`.
 # Usage: native/scripts/demos.sh [demo files]   (default: every file in native/demos)
 # Logs go to $FLUXMAIL_DEMO_LOGS, or a new temporary directory, one file per demo.
 # $FLUXMAIL_DEMO_JOBS sets how many run at once (default 8).
@@ -15,6 +15,8 @@ limit="${FLUXMAIL_DEMO_LIMIT:-150}"
 # fit on CI's 3-core macOS runner.
 parallel="${FLUXMAIL_DEMO_JOBS:-8}"
 logs="${FLUXMAIL_DEMO_LOGS:-$(mktemp -d)}"
+# Log lines that fail a demo: a panic, an error, or a script error in the reading pane.
+failure='panicked| ERROR |the reader failed'
 mkdir -p "$logs"
 [ -x "$binary" ] || { echo "demos.sh: $binary is missing. Run pnpm native:build first." >&2; exit 1; }
 
@@ -76,14 +78,14 @@ run_demo() {
   if [ -z "$problem" ] && [ "$status" -ne 0 ]; then
     problem="exited with status $status"
   fi
-  errors="$(grep -cE 'panicked| ERROR ' "$log")"
+  errors="$(grep -cE "$failure" "$log")"
   if [ -z "$problem" ] && [ "$errors" -ne 0 ]; then
     problem="logged $errors errors"
   fi
   rm -rf "$profile"
   if [ -n "$problem" ]; then
     report="FAIL  $name: $problem ($log)"
-    error_lines="$(grep -E 'panicked| ERROR ' "$log" | head -5 | sed 's/^/      /')"
+    error_lines="$(grep -E "$failure" "$log" | head -5 | sed 's/^/      /')"
     [ -n "$error_lines" ] && report="$report
 $error_lines"
     # One write, so lines from demos running at once don't interleave.

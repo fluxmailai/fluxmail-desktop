@@ -1,0 +1,17 @@
+# A message frame stays on its own document when something other than a click tries to move it:
+# a script navigation and a refresh tag. The shell's CSP and the frame's sandbox let a clicked link
+# start a navigation, so the web view's navigation delegate is all that stops a message from
+# loading a remote page. A frame that leaves its document reports a reader error, which fails the
+# demo. A demo can't send a real click to the web view, so clicked links are checked by hand.
+wait 3000
+open 0
+wait 2500
+reader-eval window.checkMessageFrame = (after) => { const frame = document.querySelector("iframe.body"); let url = "unreadable"; try { url = frame.contentDocument ? frame.contentDocument.URL : "none"; } catch {} const stayed = url === "about:srcdoc" && frame.contentDocument.getElementById("email-root"); window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify(stayed ? {type: "log", text: `the message stayed after ${after}`} : {type: "error", message: `${after} moved the message frame to ${url}`})); }
+reader-eval document.querySelector("iframe.body").contentWindow.location = "https://example.com/"
+wait 2000
+reader-eval window.checkMessageFrame("a script navigation")
+reader-eval document.querySelector("iframe.body").contentDocument.head.insertAdjacentHTML("beforeend", '<meta http-equiv="refresh" content="0;url=https://example.com/">')
+wait 2500
+reader-eval window.checkMessageFrame("a refresh tag")
+wait 1000
+quit

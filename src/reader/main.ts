@@ -405,7 +405,9 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   let source = "loading";
   if (!(holds && loading)) {
     const frame = element("iframe", "body");
-    frame.setAttribute("sandbox", "allow-same-origin");
+    // Without allow-top-navigation-to-custom-protocols, WebKit drops a click on a mailto link in
+    // the sandboxed frame before the web view's navigation delegate can hand it to the shell.
+    frame.setAttribute("sandbox", "allow-same-origin allow-top-navigation-to-custom-protocols");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.title = message.subject || "Message";
     frame.srcdoc = buildEmailDocument(

@@ -120,6 +120,9 @@ impl WebView {
                 setValue: &*draws_background,
                 forKey: &*ns_string("drawsBackground")
             ];
+            // A force click on a link would otherwise load the page in WebKit's preview, which
+            // the navigation delegate never sees.
+            let _: () = msg_send![&*web_view, setAllowsLinkPreview: false];
             let navigation_delegate = navigation_delegate(sender, shell);
             let _: () = msg_send![&*web_view, setNavigationDelegate: &*navigation_delegate];
             let _: *mut AnyObject = msg_send![
@@ -355,6 +358,11 @@ struct DelegateState {
 /// Creates a navigation delegate that allows only `about:` documents: the shell page loaded with
 /// no base URL, and `about:srcdoc` frames such as the reader's message bodies. It reports a
 /// clicked link as [`WebEvent::Link`] and blocks every other navigation, such as a refresh tag.
+///
+/// The shell pages' CSP lets message frames start navigations to web and mailto addresses, and
+/// their sandbox lets them reach custom protocols, so that clicked links get here. That makes
+/// this delegate the only thing that stops a message from loading a remote page: never allow
+/// another scheme here. `native/demos/links.txt` checks that a message frame stays put.
 fn navigation_delegate(
     sender: mpsc::UnboundedSender<WebEvent>,
     shell: &'static str,
