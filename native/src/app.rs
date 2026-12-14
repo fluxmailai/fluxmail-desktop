@@ -507,7 +507,8 @@ impl MailWindow {
                     draw_now(cx);
                     continue;
                 }
-                if let Step::Press(letters) = &step {
+                if let Step::Press(letters) | Step::Shortcut(letters) = &step {
+                    let command = matches!(step, Step::Shortcut(_));
                     let Ok(Some(window)) = this.update(cx, |this, _| {
                         let reader = this.reader.as_ref()?;
                         reader.log_first_responder();
@@ -518,7 +519,12 @@ impl MailWindow {
                     // Sent outside `this.update`, since GPUI handles the events on this view.
                     for letter in letters.chars() {
                         // SAFETY: `window` is the live window this view is in, on the main thread.
-                        if !unsafe { crate::native_events::press(&window, letter) } {
+                        let pressed = if command {
+                            unsafe { crate::native_events::choose_menu_shortcut(&window, letter) }
+                        } else {
+                            unsafe { crate::native_events::press(&window, letter) }
+                        };
+                        if !pressed {
                             log::warn!("the demo can't press {letter:?}");
                         }
                         cx.background_executor()
@@ -549,6 +555,7 @@ impl MailWindow {
                     Step::Wait(_)
                     | Step::Keys(_)
                     | Step::Press(_)
+                    | Step::Shortcut(_)
                     | Step::Click(..)
                     | Step::Point(..) => {}
                     Step::OpenSettings => this.open_settings(&OpenSettings, window, cx),
@@ -579,6 +586,13 @@ impl MailWindow {
                         if let Some(reader) = &mut this.reader {
                             reader.run(script);
                         }
+                    }
+                    Step::Clipboard(text) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    }
+                    Step::DumpClipboard => {
+                        let text = cx.read_from_clipboard().and_then(|item| item.text());
+                        log::info!("demo: clipboard {text:?}");
                     }
                     Step::KillReader => {
                         if let Some(reader) = &this.reader {
@@ -627,6 +641,7 @@ impl MailWindow {
                     | Step::ComposeField(..)
                     | Step::ComposeBody(_)
                     | Step::ComposeEval(_)
+                    | Step::FocusEditor
                     | Step::Send
                     | Step::CloseCompose
                     | Step::DiscardCompose

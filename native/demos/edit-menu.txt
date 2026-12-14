@@ -1,0 +1,37 @@
+# The Edit menu: Copy from a message the reader shows, then Paste, Select All and Cut in the
+# composer's message, and Copy in the search field. The reading pane and the composer are web
+# views, which take these only from the menu bar. Each `dump-clipboard` logs what was copied.
+# This writes the clipboard, so demos.sh skips it. Run it with native/scripts/capture.sh. It starts
+# by putting a marker on the clipboard, so a copy that fails logs the marker, not what was there.
+clipboard edit-menu-demo
+wait 1500
+open 0
+wait 2500
+focus-reader
+wait 500
+reader-eval (() => { const frame = document.querySelector("iframe.body"); const doc = frame.contentDocument; const range = doc.createRange(); range.selectNodeContents(doc.body); frame.contentWindow.focus(); const selection = frame.contentWindow.getSelection(); selection.removeAllRanges(); selection.addRange(range); })();
+wait 800
+shortcut c
+wait 1500
+dump-clipboard
+compose
+wait 2500
+focus-editor
+wait 600
+shortcut v
+wait 2500
+dump-compose
+shortcut a
+wait 300
+shortcut x
+wait 600
+dump-compose
+dump-clipboard
+wait 300
+discard-compose
+wait 1500
+keys cmd-k h e l l o cmd-a cmd-c escape
+wait 600
+dump-clipboard
+wait 800
+quit

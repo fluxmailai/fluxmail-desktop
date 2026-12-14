@@ -2148,6 +2148,7 @@ impl super::MailWindow {
                     editor.run(script);
                 }
             }
+            Step::FocusEditor => composer.focus_editor(window, cx),
             Step::Send => composer.send(&SendMessage, window, cx),
             Step::ScheduleSend(text) if text.is_empty() => {
                 let text = default_schedule_time(chrono::Local::now());

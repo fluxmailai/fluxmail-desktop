@@ -22,9 +22,9 @@ for demo in "$@"; do
   name="$(basename "$demo" .txt)"
   extra=()
   case "$name" in
-    # restart needs a database from a newer Fluxmail, and save-panel opens a panel on the real
-    # screen, so both run only by hand.
-    restart | save-panel)
+    # restart needs a database from a newer Fluxmail, save-panel opens a panel on the real screen
+    # and edit-menu writes the clipboard, so these run only by hand.
+    restart | save-panel | edit-menu)
       echo "skip  $name"
       continue
       ;;
