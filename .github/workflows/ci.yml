@@ -139,9 +139,42 @@ jobs:
             test-results/
           if-no-files-found: ignore
 
+  # Whether the native job has anything to check. A pull request runs it only when it changes a
+  # file the native app builds from or a file scripts/native-ci-paths.mjs doesn't know about.
+  # Pushes to main always run it, so main's Rust build cache stays current.
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.native.outputs.needed }}
+    steps:
+      # A pull request checks out the merge commit, whose first parent is the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      # Anything but a clean `false` from the script, such as a crash, runs the job. Without
+      # rename detection, a moved file is listed at its old path too.
+      - id: native
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] &&
+            changed="$(git diff --name-only --no-renames HEAD^1 HEAD)" &&
+            needed="$(printf '%s\n' "$changed" | node scripts/native-ci-paths.mjs)" &&
+            [ "$needed" = "false" ]; then
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # The GPUI shell in native/: Rust formatting, lint and tests, then every demo on a debug build
   # with fake mail and its window kept off the screen.
   native:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-26
     # A run without cached Rust builds takes about 15 minutes.
     timeout-minutes: 45
