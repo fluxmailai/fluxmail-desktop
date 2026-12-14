@@ -4,16 +4,16 @@
 # `pnpm native:build`.
 # Usage: native/scripts/demos.sh [demo files]   (default: every file in native/demos)
 # Logs go to $FLUXMAIL_DEMO_LOGS, or a new temporary directory, one file per demo.
-# $FLUXMAIL_DEMO_JOBS sets how many run at once (default: the CPU count, up to 4).
+# $FLUXMAIL_DEMO_JOBS sets how many run at once (default 8).
 set -uo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 binary="$root/native/target/debug/fluxmail"
 limit="${FLUXMAIL_DEMO_LIMIT:-150}"
-# How many demos run at once: one a CPU, up to 4. Each waits on timers more than it computes, but
-# its steps assume the app keeps up with them.
-cpus="$(sysctl -n hw.ncpu 2> /dev/null || echo 1)"
-parallel="${FLUXMAIL_DEMO_JOBS:-$((cpus < 4 ? cpus : 4))}"
+# How many demos run at once. A demo spends nearly all its time in its `wait` steps: with its
+# WebKit processes and mail service it averages a few percent of one core and about 150 MB, so 8
+# fit on CI's 3-core macOS runner.
+parallel="${FLUXMAIL_DEMO_JOBS:-8}"
 logs="${FLUXMAIL_DEMO_LOGS:-$(mktemp -d)}"
 mkdir -p "$logs"
 [ -x "$binary" ] || { echo "demos.sh: $binary is missing. Run pnpm native:build first." >&2; exit 1; }
@@ -21,6 +21,27 @@ mkdir -p "$logs"
 if [ "$#" -eq 0 ]; then
   set -- "$root"/native/demos/*.txt
 fi
+
+# Each demo as an absolute path, since the app starts from the repository root.
+demos=()
+for demo in "$@"; do
+  [ -r "$demo" ] || { echo "demos.sh: can't read $demo" >&2; exit 1; }
+  demos+=("$(cd "$(dirname "$demo")" && pwd)/$(basename "$demo")")
+done
+
+# Longest first, by the time each demo's `wait` steps add up to, so a long demo doesn't start
+# last and hold up the end of the run.
+ordered=()
+while IFS= read -r demo; do
+  ordered+=("$demo")
+done < <(for demo in "${demos[@]}"; do
+  awk -v file="$demo" '$1 == "wait" { total += $2 } END { printf "%d\t%s\n", total, file }' < "$demo"
+done | sort -rn | cut -f2-)
+if [ "${#ordered[@]}" -ne "${#demos[@]}" ]; then
+  echo "demos.sh: couldn't order the demos" >&2
+  exit 1
+fi
+set -- "${ordered[@]}"
 
 # Runs one demo and prints its result. Each demo has its own profile and a hidden window, so
 # several can run at once.
