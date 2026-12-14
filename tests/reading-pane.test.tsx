@@ -203,7 +203,7 @@ describe("ReadingPane", () => {
     await screen.findByRole("heading", { name: "Handoff subject" });
     fireEvent.click(screen.getByRole("button", { name: "Reply" }));
     await writeReply("Thanks");
-    expect(onQuickReplyDirtyChange).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(onQuickReplyDirtyChange).toHaveBeenLastCalledWith(true));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(send).toHaveBeenCalledOnce());
 
