@@ -163,11 +163,13 @@ pnpm test
 pnpm release:notes "<version>"
 pnpm test:e2e
 cargo fmt --manifest-path native/Cargo.toml --check
+pnpm native:build
 cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path native/Cargo.toml
-pnpm native:build
 bash native/scripts/demos.sh
 ```
+
+Run `pnpm native:build` before clippy and the Rust tests, as CI does. The shell embeds the reader and editor scripts from `.vite/`, so the crate doesn't compile in a fresh checkout until that build has written them.
 
 The clean-install script copies the current tracked and untracked candidate files into a temporary clone, applies the complete worktree diff, installs with the frozen lockfile, checks the installed Electron license files the notices need, and runs `pnpm native:package` and `native/scripts/make.sh`. Require it to produce a DMG and ZIP for the host architecture.
 
