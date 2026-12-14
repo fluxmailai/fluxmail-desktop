@@ -1,5 +1,6 @@
 # Labels on fake mail. Opens the sidebar's Labels section and the first label, removes the label
-# from a conversation with its chip and brings it back with Undo, applies a second label from the
+# from a conversation with its chip and brings it back with Undo (the chip is in the reader's page,
+# which a demo can't click, so a script clicks it), applies a second label from the
 # reading pane's Apply label menu, then applies it to two checked inbox conversations from the
 # selection header and opens that label. Run with RUST_LOG=fluxmail=debug to log each state.
 wait 1500
@@ -9,7 +10,7 @@ click 114 450
 wait 1500
 open 0
 wait 1500
-click 680 117
+reader-eval document.querySelector('.label-chip').click()
 wait 2000
 keys z
 wait 2000

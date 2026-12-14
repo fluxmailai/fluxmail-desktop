@@ -38,6 +38,7 @@ import {
 } from "../renderer/email/quoted-reply";
 import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
 import { collectRemoteImageUrls } from "../renderer/email/remote-images";
+import { attachOverlayScrollbar } from "../renderer/web-view-scrollbar";
 
 interface RenderPayload {
   thread: MailThread;
@@ -63,6 +64,8 @@ type ShellMessage =
   | { type: "ready"; threadId: string }
   | { type: "error"; message: string }
   | { type: "save"; messageId: string; attachmentId: string }
+  /** The user clicked a label chip to take the label off the conversation. */
+  | { type: "removeLabel"; label: string }
   /** What the page shows, for the shell's demos. */
   | { type: "log"; text: string }
   /** How many matches find shows, and which of them is current. */
@@ -150,6 +153,7 @@ declare global {
   interface Window {
     fluxmailReader: {
       render(payload: RenderPayload): void;
+      setHeader(header: ConversationHeader | null): void;
       setDarkMode(dark: boolean): void;
       relayed(requestId: number, relayUrls: Record<string, string> | null): void;
       describe(): void;
@@ -162,12 +166,19 @@ declare global {
   }
 }
 
+/** The subject and the labels the shell shows chips for. */
+interface ConversationHeader {
+  subject: string;
+  labels: string[];
+}
+
 const PALETTE = {
   light: {
     background: "#ffffff",
     ink: "#232323",
     muted: "#777777",
     hairline: "#ececec",
+    accent: "#315ece",
     accentDeep: "#24469f",
     accentFaint: "#f0f3fc",
     placeholder: "#f2f2f2",
@@ -178,6 +189,7 @@ const PALETTE = {
     ink: "#eeeeee",
     muted: "#a0a0a0",
     hairline: "#3a3b3e",
+    accent: "#6f91ed",
     accentDeep: "#aec0f5",
     accentFaint: "#2b3246",
     placeholder: "#323337",
@@ -307,6 +319,7 @@ function applyTheme(dark: boolean): void {
   root.setProperty("--ink", palette.ink);
   root.setProperty("--muted", palette.muted);
   root.setProperty("--hairline", palette.hairline);
+  root.setProperty("--accent", palette.accent);
   root.setProperty("--accent-deep", palette.accentDeep);
   root.setProperty("--accent-faint", palette.accentFaint);
   root.setProperty("--placeholder", palette.placeholder);
@@ -884,6 +897,7 @@ window.addEventListener("error", (event) =>
 // Keys pressed outside a message, such as on its header, go to the shell too.
 document.addEventListener("keydown", forwardKey);
 document.addEventListener("contextmenu", limitContextMenu);
+attachOverlayScrollbar(document.documentElement);
 
 /** Runs a call from the shell, which never sees the page's exceptions, reporting any failure. */
 function reported<A extends unknown[]>(run: (...args: A) => void): (...args: A) => void {
@@ -896,8 +910,51 @@ function reported<A extends unknown[]>(run: (...args: A) => void): (...args: A) 
   };
 }
 
+const SVG = "http://www.w3.org/2000/svg";
+
+/** An `x` icon, as the shell's `icons/x.svg` draws it. */
+function closeIcon(): SVGSVGElement {
+  const icon = document.createElementNS(SVG, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "2");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("aria-hidden", "true");
+  for (const d of ["M18 6 6 18", "m6 6 12 12"]) {
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", d);
+    icon.append(path);
+  }
+  return icon;
+}
+
+/** Shows the subject and a chip for each label, which takes the label off when clicked. */
+function setHeader(header: ConversationHeader | null): void {
+  const title = document.getElementById("conversation-title");
+  if (!title) return;
+  title.hidden = !header;
+  if (!header) {
+    title.replaceChildren();
+    return;
+  }
+  const subject = element("h1");
+  subject.textContent = header.subject;
+  const chips = header.labels.map((label) => {
+    const chip = element("button", "label-chip");
+    chip.type = "button";
+    chip.title = `Remove ${label}`;
+    chip.append(label, closeIcon());
+    chip.addEventListener("click", () => post({ type: "removeLabel", label }));
+    return chip;
+  });
+  title.replaceChildren(subject, ...chips);
+}
+
 window.fluxmailReader = {
   render: reported(render),
+  setHeader: reported(setHeader),
   relayed: reported(relayed),
   find: reported(find),
   findStep: reported(findStep),

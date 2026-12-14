@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, Context, FontWeight, IntoElement, MouseButton, Pixels, Point, SharedString, Window,
-    actions, anchored, deferred, div, point, prelude::*, px, svg,
+    Anchor, Context, FontWeight, IntoElement, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Window, actions, anchored, deferred, div, point, prelude::*, px, svg,
 };
 
 use super::MailWindow;
@@ -24,6 +24,7 @@ pub(super) struct Menu {
     items: Vec<MenuItem>,
     /// The conversation a right-click opened the menu on, which its row shows while it is open.
     row: Option<String>,
+    scroll: ScrollHandle,
 }
 
 /// An entry that runs `select`, or without one, a heading or, with no label either, a separator.
@@ -99,6 +100,7 @@ impl MailWindow {
             align_right,
             items,
             row: None,
+            scroll: ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -116,6 +118,7 @@ impl MailWindow {
             align_right: false,
             items,
             row,
+            scroll: ScrollHandle::new(),
         });
         cx.notify();
     }
@@ -183,7 +186,11 @@ impl MailWindow {
         self.menu.is_some()
     }
 
-    pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_menu(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let menu = self.menu.as_ref()?;
         let theme = self.theme;
         let items = menu
@@ -295,20 +302,32 @@ impl MailWindow {
             .snap_to_window_with_margin(px(8.))
             .child(
                 div()
-                    .id("menu")
                     .occlude()
                     .min_w(px(174.))
-                    // Electron's menus grow with their items. A long label list scrolls here
-                    // instead, as Electron's context submenus do, so it stays on screen.
-                    .max_h(px(360.))
-                    .overflow_y_scroll()
                     .border_1()
                     .border_color(theme.hairline)
                     .rounded(px(10.))
-                    .p(px(4.))
+                    // Above and below the scrolling part, so the scrollbar clears the corners.
+                    .py(px(4.))
                     .bg(theme.paper)
                     .shadow_lg()
-                    .children(items),
+                    .child(super::scrollbar::with_scrollbar(
+                        "menu-scrollbar",
+                        div()
+                            .id("menu")
+                            // Electron's menus grow with their items. A long label list scrolls
+                            // here instead, as Electron's context submenus do, so it stays on
+                            // screen.
+                            .max_h(px(352.))
+                            .overflow_y_scroll()
+                            .track_scroll(&menu.scroll)
+                            .px(px(4.))
+                            .children(items),
+                        &menu.scroll,
+                        theme.muted,
+                        window,
+                        cx,
+                    )),
             );
         // Over the whole window, without a hitbox of its own.
         Some(

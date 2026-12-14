@@ -21,6 +21,7 @@ import { editorHtmlFromEmail, emailHtmlFromEditor } from "../renderer/email/edit
 import { linkMessage, type LinkMessage } from "../renderer/email/link-message";
 import { isReplySubject, quotedReplyTarget } from "../renderer/email/quoted-reply";
 import { collectRemoteImageUrls } from "../renderer/email/remote-images";
+import { attachOverlayScrollbar } from "../renderer/web-view-scrollbar";
 import { quotedReplyCitation } from "../shared/quoted-reply";
 
 type Command =
@@ -467,3 +468,6 @@ window.fluxmailEditor = {
 
 showPlaceholder();
 postState();
+// The body's overflow passes to the viewport, so the document is what scrolls.
+attachOverlayScrollbar(document.documentElement);
+attachOverlayScrollbar(quotedContent);

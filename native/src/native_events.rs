@@ -12,6 +12,7 @@ use crate::web_view::ns_string;
 const LEFT_MOUSE_DOWN: usize = 1;
 const LEFT_MOUSE_UP: usize = 2;
 const MOUSE_MOVED: usize = 5;
+const LEFT_MOUSE_DRAGGED: usize = 6;
 const KEY_DOWN: usize = 10;
 const KEY_UP: usize = 11;
 
@@ -222,6 +223,65 @@ pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
             }
         }
     }
+}
+
+/// One step of a drag at a point in the window's content, in points from its top left corner:
+/// the press, a move with the button down, or the release. Like a click, it goes to the window
+/// when it's on screen and otherwise to the view under the point.
+///
+/// # Safety
+/// `window` must be a live `NSWindow`, used on the main thread.
+pub unsafe fn drag(window: &AnyObject, phase: DragPhase, x: f64, y: f64, content_height: f64) {
+    let location = CGPoint {
+        x,
+        y: content_height - y,
+    };
+    let kind = match phase {
+        DragPhase::Down => LEFT_MOUSE_DOWN,
+        DragPhase::Move => LEFT_MOUSE_DRAGGED,
+        DragPhase::Up => LEFT_MOUSE_UP,
+    };
+    unsafe {
+        let visible: bool = msg_send![window, isVisible];
+        let event: Option<Retained<AnyObject>> = msg_send![
+            class!(NSEvent),
+            mouseEventWithType: kind,
+            location: location,
+            modifierFlags: 0usize,
+            timestamp: 0f64,
+            windowNumber: window_number(window),
+            context: std::ptr::null::<AnyObject>(),
+            eventNumber: 0isize,
+            clickCount: 1isize,
+            pressure: 1f32
+        ];
+        let Some(event) = event else { return };
+        if visible {
+            let _: () = msg_send![window, sendEvent: &*event];
+            return;
+        }
+        let content: Retained<AnyObject> = msg_send![window, contentView];
+        let view: Option<Retained<AnyObject>> = msg_send![&*content, hitTest: location];
+        let Some(view) = view else { return };
+        match phase {
+            DragPhase::Down => {
+                let _: () = msg_send![&*view, mouseDown: &*event];
+            }
+            DragPhase::Move => {
+                let _: () = msg_send![&*view, mouseDragged: &*event];
+            }
+            DragPhase::Up => {
+                let _: () = msg_send![&*view, mouseUp: &*event];
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum DragPhase {
+    Down,
+    Move,
+    Up,
 }
 
 unsafe fn window_number(window: &AnyObject) -> isize {

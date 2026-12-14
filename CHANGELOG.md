@@ -4,6 +4,14 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 
 ## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.12.0...HEAD)
 
+### Changed
+
+- Scroll the subject and labels with the conversation, and show the labels beside the subject when they fit
+
+### Added
+
+- Show a scrollbar on the conversation list, the sidebar, menus, Settings, the reading pane and the composer while the pointer is over them, the same everywhere. Drag it to scroll
+
 ### Fixed
 
 - Show a placeholder while a message's remote images load, then the whole message, instead of showing it without its images and redrawing it as each one arrives

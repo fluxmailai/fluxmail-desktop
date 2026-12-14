@@ -502,8 +502,7 @@ impl MailWindow {
             ));
         let content = div()
             .id("settings-content")
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings.scroll)
             .px(px(22.))
@@ -525,6 +524,16 @@ impl MailWindow {
             .child(self.render_sending(bootstrap, cx))
             .child(self.render_privacy(bootstrap, cx))
             .child(self.render_about(bootstrap, cx));
+        let content = super::scrollbar::with_scrollbar(
+            "settings-scrollbar",
+            content,
+            &self.settings.scroll,
+            theme.muted,
+            window,
+            cx,
+        )
+        .flex_1()
+        .min_h_0();
         Some(
             div()
                 .id("settings-backdrop")

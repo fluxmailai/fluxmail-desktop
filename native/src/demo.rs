@@ -13,7 +13,8 @@
 //! text), `kill-reader` (ends WebKit's content process, as a crash would), `save <n>` (opens the
 //! save panel for the open conversation's nth file), `save-to <n> <path>` (saves it there without
 //! the panel), `click <x> <y>` (an AppKit click at that point
-//! in the window, in points from its top left corner), `settings` (opens Settings), `setting
+//! in the window, in points from its top left corner), `drag <x> <y> <to x> <to y>` (presses
+//! there, moves to the second point in steps and lets go), `settings` (opens Settings), `setting
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
 //! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
 //! Enter), `scroll-settings <points>` (scrolls Settings that far from the top), `appearance <light|dark|system>`, `notify <title> | <body>` (handles new mail as a
@@ -58,6 +59,9 @@ pub enum Step {
     /// Moves the pointer to a point in the window without clicking, showing hover styles and
     /// tooltips there.
     Point(f64, f64),
+    /// Presses the left button at one point in the window, moves to another in steps and lets go
+    /// there, as dragging with the mouse does.
+    Drag(f64, f64, f64, f64),
     OpenSettings,
     Setting(Control, serde_json::Value),
     License(String),
@@ -262,6 +266,16 @@ fn parse(line: &str) -> Result<Step> {
                 .split_once(' ')
                 .context("point takes an x and a y")?;
             Step::Point(x.parse()?, y.trim().parse()?)
+        }
+        "drag" => {
+            let points = argument
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<f64>, _>>()?;
+            let [x, y, to_x, to_y] = points[..] else {
+                bail!("drag takes a starting x and y and an ending x and y");
+            };
+            Step::Drag(x, y, to_x, to_y)
         }
         "settings" => Step::OpenSettings,
         "setting" => {

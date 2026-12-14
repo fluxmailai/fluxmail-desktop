@@ -111,16 +111,30 @@ impl MailWindow {
         section
     }
 
-    /// The open conversation's labels, under its subject. Clicking one removes it.
-    pub(super) fn render_label_chips(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let theme = self.theme;
+    /// The open conversation's labels that get a chip: those its account still has.
+    pub(super) fn chip_labels(&self) -> Vec<String> {
         let available = self.available_labels();
-        let labels: Vec<String> = self
-            .open_target()?
-            .labels
+        self.open_target()
+            .map(|target| target.labels)
+            .unwrap_or_default()
             .into_iter()
             .filter(|label| available.contains(label))
-            .collect();
+            .collect()
+    }
+
+    /// Takes `label` off the open conversation, from its chip in the reading pane.
+    pub(super) fn remove_chip_label(&mut self, label: String, cx: &mut Context<Self>) {
+        // Only a label the page was given a chip for.
+        if self.chip_labels().contains(&label) {
+            self.act_on_open(json!({ "type": "removeLabels", "labels": [label] }), cx);
+        }
+    }
+
+    /// The open conversation's labels under its subject, where clicking one removes it. The reader
+    /// draws them itself, so these show only while a draft fills the pane.
+    pub(super) fn render_label_chips(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let theme = self.theme;
+        let labels = self.chip_labels();
         if labels.is_empty() {
             return None;
         }

@@ -51,6 +51,10 @@ pub enum ReaderMessage {
     },
     /// A key pressed while the reading pane has keyboard input, for the window's shortcuts.
     Key(ReaderKey),
+    /// The user clicked a label chip to take the label off the conversation.
+    RemoveLabel {
+        label: String,
+    },
     /// The user clicked an attachment to save it.
     Save {
         #[serde(rename = "messageId")]
@@ -137,8 +141,17 @@ pub struct ReaderOptions {
     pub image_relay_available: bool,
 }
 
+/// The subject and label chips above the messages, which scroll with them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReaderHeader {
+    pub subject: String,
+    pub labels: Vec<String>,
+}
+
 pub struct ReaderView {
     web: WebView,
+    /// What the page's header shows, so an unchanged one isn't sent again.
+    header: Option<Option<ReaderHeader>>,
 }
 
 impl ReaderView {
@@ -158,7 +171,7 @@ impl ReaderView {
                 })
             })
             .boxed_local();
-        Ok((Self { web }, messages))
+        Ok((Self { web, header: None }, messages))
     }
 
     /// Shows a thread as `src/shared/contracts.ts` describes it, with the `cid:` images loaded so
@@ -202,6 +215,22 @@ impl ReaderView {
         let direction = direction.signum();
         self.web
             .run(format!("window.fluxmailReader.findStep({direction});"));
+    }
+
+    /// Shows `header` above the messages, or none, if the page doesn't show it already.
+    pub fn set_header(&mut self, header: Option<ReaderHeader>) {
+        if self.header.as_ref() == Some(&header) {
+            return;
+        }
+        let payload = serde_json::to_string(&header).unwrap_or_else(|_| "null".into());
+        self.web
+            .run(format!("window.fluxmailReader.setHeader({payload});"));
+        self.header = Some(header);
+    }
+
+    /// Forgets what the page showed, after it reloaded blank.
+    pub fn reloaded(&mut self) {
+        self.header = None;
     }
 
     pub fn set_dark_mode(&mut self, dark_mode: bool) {
