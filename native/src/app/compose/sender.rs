@@ -220,7 +220,7 @@ impl Composer {
                             .gap(px(6.))
                             // The background reaches past the text, which stays where it was.
                             .px(px(6.))
-                            .mx(px(-6.))
+                            .ml(px(-6.))
                             .py(px(4.))
                             .rounded(px(6.))
                             .group_hover("from", |pill| pill.bg(theme.field))

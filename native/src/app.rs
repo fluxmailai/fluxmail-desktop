@@ -2433,9 +2433,11 @@ impl MailWindow {
             .children(action.map(|(label, on_click)| {
                 div()
                     .id("action")
-                    // The hover background reaches past the text without making the toast taller.
+                    // The hover background reaches past the text without moving it or making the
+                    // toast bigger.
                     .px(px(7.))
                     .py(px(3.))
+                    .mx(px(-7.))
                     .my(px(-3.))
                     .rounded(px(6.))
                     .font_weight(FontWeight::SEMIBOLD)
