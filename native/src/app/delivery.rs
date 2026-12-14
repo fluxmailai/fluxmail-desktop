@@ -4,10 +4,16 @@
 
 use std::time::Duration;
 
-use gpui::{ClickEvent, Context, IntoElement, SharedString, Task};
+use std::rc::Rc;
+
+use gpui::{ClickEvent, Context, SharedString, Task};
 use serde_json::{Value, json};
 
-use super::{MailWindow, TOAST_DURATION, compose::Delivery};
+use super::{
+    MailWindow, TOAST_DURATION,
+    compose::Delivery,
+    toasts::{Handler, ToastEntry},
+};
 
 pub(super) struct DeliveryNotice {
     /// The schedule's ID while it can be canceled, and a number of its own for a sent message.
@@ -111,6 +117,13 @@ impl MailWindow {
         cx.notify();
     }
 
+    /// A notice of its own in the stack, which leaves the latest toast and its Undo in place.
+    pub(super) fn show_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.delivery_sequence += 1;
+        let id = format!("notice-{}", self.delivery_sequence);
+        self.show_delivery(id, &text, None, TOAST_DURATION, cx);
+    }
+
     fn dismiss_delivery(&mut self, id: &str, cx: &mut Context<Self>) {
         self.deliveries.retain(|notice| notice.id != id);
         cx.notify();
@@ -181,23 +194,27 @@ impl MailWindow {
 
     /// The notices, oldest first, each with Undo or Cancel while it has one and a button that
     /// dismisses it.
-    pub(super) fn render_deliveries(&self, cx: &mut Context<Self>) -> Vec<impl IntoElement> {
+    pub(super) fn delivery_toasts(&self, cx: &mut Context<Self>) -> Vec<ToastEntry> {
         self.deliveries
             .iter()
             .map(|notice| {
                 let undo = notice.schedule_id.is_some().then(|| {
                     let id = notice.id.clone();
-                    let undo = cx
-                        .listener(move |this, _: &ClickEvent, _, cx| this.undo_send(Some(&id), cx));
+                    let undo: Handler = Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.undo_send(Some(&id), cx)
+                    }));
                     (notice.action, undo)
                 });
                 let id = notice.id.clone();
-                self.render_toast(
-                    gpui::ElementId::Name(format!("delivery-{}", notice.id).into()),
-                    notice.text.clone(),
-                    undo,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_delivery(&id, cx)),
-                )
+                ToastEntry {
+                    key: format!("delivery-{}", notice.id).into(),
+                    version: notice.text.clone(),
+                    text: notice.text.clone(),
+                    action: undo,
+                    on_dismiss: Rc::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.dismiss_delivery(&id, cx)
+                    })),
+                }
             })
             .collect()
     }

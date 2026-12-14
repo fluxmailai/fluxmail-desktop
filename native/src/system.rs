@@ -96,6 +96,42 @@ pub fn set_dock_badge(count: Option<u32>) {
     }
 }
 
+/// Whether Reduce Motion is on in System Settings' Accessibility pane, which the Electron app
+/// reads as `prefers-reduced-motion`.
+pub fn reduce_motion() -> bool {
+    // SAFETY: `sharedWorkspace` is always there, and the property only reads a setting.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let reduce: Bool = msg_send![workspace, accessibilityDisplayShouldReduceMotion];
+        reduce.as_bool()
+    }
+}
+
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: *mut AnyObject;
+}
+
+/// Calls `changed` on the main thread whenever an Accessibility display option such as Reduce
+/// Motion changes, for as long as the app runs.
+pub fn observe_reduce_motion(changed: impl Fn() + 'static) {
+    let block = RcBlock::new(move |_notification: *mut AnyObject| changed());
+    // SAFETY: Called on the main thread. The notification center copies the block and keeps the
+    // observer until it is removed, which it never is.
+    unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let center: *mut AnyObject = msg_send![workspace, notificationCenter];
+        let queue: *mut AnyObject = msg_send![class!(NSOperationQueue), mainQueue];
+        let _: *mut AnyObject = msg_send![
+            center,
+            addObserverForName: NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+            object: std::ptr::null::<AnyObject>(),
+            queue: queue,
+            usingBlock: &*block
+        ];
+    }
+}
+
 /// Takes the app out of the Dock and the app switcher, for a headless run.
 pub fn hide_dock_icon() {
     // NSApplicationActivationPolicyAccessory
