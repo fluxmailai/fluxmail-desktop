@@ -273,16 +273,24 @@ pub(super) fn checkbox(
                 .rounded(px(4.))
                 .border_1()
                 .when(filled, |indicator| {
-                    indicator.border_color(theme.accent).bg(theme.accent).child(
-                        svg()
-                            .path(if state == CheckState::Checked {
-                                "icons/check.svg"
-                            } else {
-                                "icons/minus.svg"
-                            })
-                            .size(px(12.))
-                            .text_color(gpui::white()),
-                    )
+                    indicator
+                        .border_color(theme.accent)
+                        .bg(theme.accent)
+                        .group_hover("checkbox", |indicator| {
+                            indicator
+                                .border_color(theme.accent_hover)
+                                .bg(theme.accent_hover)
+                        })
+                        .child(
+                            svg()
+                                .path(if state == CheckState::Checked {
+                                    "icons/check.svg"
+                                } else {
+                                    "icons/minus.svg"
+                                })
+                                .size(px(12.))
+                                .text_color(gpui::white()),
+                        )
                 })
                 .when(!filled, |indicator| {
                     indicator

@@ -197,26 +197,41 @@ impl Composer {
             .border_color(theme.hairline_soft)
             .child(field_label("From", theme))
             .child(
+                // The whole rest of the row opens the list, while the hover background stays
+                // around the address.
                 div()
                     .id("from")
+                    .group("from")
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(theme.ink)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.senders.open = !this.senders.open;
                         cx.notify();
                     }))
-                    .child(div().truncate().child(selected))
                     .child(
-                        svg()
-                            .path("icons/chevron-down.svg")
-                            .size(px(14.))
-                            .flex_none()
-                            .text_color(theme.muted),
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            // The background reaches past the text, which stays where it was.
+                            .px(px(6.))
+                            .mx(px(-6.))
+                            .py(px(4.))
+                            .rounded(px(6.))
+                            .group_hover("from", |pill| pill.bg(theme.field))
+                            .child(div().truncate().child(selected))
+                            .child(
+                                svg()
+                                    .path("icons/chevron-down.svg")
+                                    .size(px(14.))
+                                    .flex_none()
+                                    .text_color(theme.muted),
+                            ),
                     ),
             );
         let locked = self.locks_account();
