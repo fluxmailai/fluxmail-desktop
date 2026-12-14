@@ -4,6 +4,10 @@ Fluxmail Desktop records user-facing changes in this file. The format follows [C
 
 ## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.12.0...HEAD)
 
+### Fixed
+
+- Show a placeholder while a message's remote images load, then the whole message, instead of showing it without its images and redrawing it as each one arrives
+
 ## [0.12.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.12.0) - 2026-12-13
 
 _These artifacts use Fluxmail's self-signed certificate and have not been notarized by Apple, so macOS will require approval before opening the app._

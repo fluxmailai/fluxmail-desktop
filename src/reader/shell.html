@@ -15,6 +15,8 @@
         --hairline: #ececec;
         --accent-deep: #24469f;
         --accent-faint: #f0f3fc;
+        --placeholder: #f2f2f2;
+        --placeholder-shine: rgba(255, 255, 255, 0.7);
         font:
           14px/1.5 -apple-system,
           BlinkMacSystemFont,
@@ -158,6 +160,74 @@
         width: 100%;
         height: 40px;
         border: 0;
+        transition:
+          opacity 180ms ease,
+          visibility 180ms;
+      }
+      .message-body {
+        position: relative;
+      }
+      .message-body.pending {
+        min-height: 188px;
+      }
+      /* Hidden rather than only transparent, so nothing in it takes a click or focus. */
+      .message-body.pending iframe.body {
+        opacity: 0;
+        visibility: hidden;
+      }
+      .body-placeholder {
+        position: absolute;
+        inset: 4px 0 auto;
+        display: grid;
+        gap: 10px;
+        pointer-events: none;
+        transition: opacity 180ms ease;
+      }
+      .message-body:not(.pending) .body-placeholder {
+        opacity: 0;
+      }
+      .message-body:not(.pending) .body-placeholder span {
+        animation: none;
+      }
+      .body-placeholder span {
+        display: block;
+        height: 12px;
+        border-radius: 6px;
+        background:
+          linear-gradient(90deg, transparent 0%, var(--placeholder-shine) 50%, transparent 100%) 0
+            0 / 200% 100% no-repeat,
+          var(--placeholder);
+        animation: placeholder-shine 1.4s ease-in-out infinite;
+      }
+      .body-placeholder .image {
+        height: 120px;
+        margin-bottom: 6px;
+        border-radius: 8px;
+      }
+      .body-placeholder .short {
+        width: 60%;
+      }
+      @keyframes placeholder-shine {
+        from {
+          background-position:
+            150% 0,
+            0 0;
+        }
+        to {
+          background-position:
+            -50% 0,
+            0 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        iframe.body {
+          transition: none;
+        }
+        .body-placeholder,
+        .body-placeholder span {
+          transition: none;
+          animation: none;
+        }
       }
       .quoted-history {
         display: grid;
