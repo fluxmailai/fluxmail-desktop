@@ -26,7 +26,7 @@ use std::{
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
+    App, AssetSource, Bounds, KeyBinding, Menu, MenuItem, OsAction, SharedString, TitlebarOptions,
     WindowBounds, WindowOptions, actions, point, prelude::*, px, size,
 };
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
@@ -379,11 +379,23 @@ fn main() -> Result<()> {
             text_field::bind_keys(cx);
             // Without the window to save first, Quit goes through the same check as the Dock's.
             cx.on_action(|_: &Quit, _| termination::terminate());
-            cx.set_menus([Menu::new("Fluxmail").items([
-                MenuItem::action("Settings…", OpenSettings),
-                MenuItem::separator(),
-                MenuItem::action("Quit Fluxmail", Quit),
-            ])]);
+            // The Edit menu is how AppKit sends Cut, Copy, Paste and Select All to the reading
+            // pane and the composer, whose web views take them as `copy:` and the like. GPUI
+            // handles the text fields' own shortcuts first, and the menu sends it the rest. The
+            // shortcuts shown come from the text field's bindings, so this follows them.
+            cx.set_menus([
+                Menu::new("Fluxmail").items([
+                    MenuItem::action("Settings…", OpenSettings),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Fluxmail", Quit),
+                ]),
+                Menu::new("Edit").items([
+                    MenuItem::os_action("Cut", text_field::Cut, OsAction::Cut),
+                    MenuItem::os_action("Copy", text_field::Copy, OsAction::Copy),
+                    MenuItem::os_action("Paste", text_field::Paste, OsAction::Paste),
+                    MenuItem::os_action("Select All", text_field::SelectAll, OsAction::SelectAll),
+                ]),
+            ]);
 
             let shutdown_bridge = bridge.clone();
             cx.on_app_quit(move |_| {
@@ -404,6 +416,9 @@ fn main() -> Result<()> {
                         traffic_light_position: Some(point(px(16.), px(16.))),
                     }),
                     window_min_size: Some(size(px(900.), px(560.))),
+                    // The window's own titlebar strip moves it, so a press in the search field
+                    // selects text instead of moving the window (`app::titlebar_drag`).
+                    app_owns_titlebar_drag: true,
                     show: !hidden,
                     focus: !hidden,
                     ..Default::default()

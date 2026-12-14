@@ -1849,6 +1849,7 @@ impl Render for Composer {
             .items_end()
             .justify_end()
             .p(px(24.))
+            .child(super::titlebar_drag("compose-titlebar-drag", window, cx))
             .child(panel.w(width).h(height).rounded(px(17.)).shadow_lg())
             .into_any_element()
     }
@@ -2148,6 +2149,7 @@ impl super::MailWindow {
                     editor.run(script);
                 }
             }
+            Step::FocusEditor => composer.focus_editor(window, cx),
             Step::Send => composer.send(&SendMessage, window, cx),
             Step::ScheduleSend(text) if text.is_empty() => {
                 let text = default_schedule_time(chrono::Local::now());

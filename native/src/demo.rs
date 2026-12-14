@@ -7,9 +7,12 @@
 //! search), `keys <keystrokes>` (presses each, such as `keys cmd-k a enter`, through the keymap
 //! as typing does), `focus-reader` (gives the reading pane's web view keyboard input, as a click
 //! in a message does), `press <letters>` (AppKit key events sent to the window, so they reach the
-//! web view when it has keyboard input), `kill-reader` (ends WebKit's content process, as a crash
-//! would), `save <n>` (opens the save panel for the open conversation's nth file), `save-to <n>
-//! <path>` (saves it there without the panel), `click <x> <y>` (an AppKit click at that point
+//! web view when it has keyboard input), `shortcut <letters>` (sends the action of the menu bar
+//! item whose shortcut is Command and each letter, without the key's route to the menu),
+//! `clipboard <text>` (puts the text on the clipboard), `dump-clipboard` (logs the clipboard's
+//! text), `kill-reader` (ends WebKit's content process, as a crash would), `save <n>` (opens the
+//! save panel for the open conversation's nth file), `save-to <n> <path>` (saves it there without
+//! the panel), `click <x> <y>` (an AppKit click at that point
 //! in the window, in points from its top left corner), `settings` (opens Settings), `setting
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
 //! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
@@ -45,6 +48,12 @@ pub enum Step {
     Save(usize),
     SaveTo(usize, std::path::PathBuf),
     Press(String),
+    /// Sends the action of the menu bar item with each letter's Command shortcut.
+    Shortcut(String),
+    /// Puts the text on the general pasteboard, so a demo never logs what was there before.
+    Clipboard(String),
+    /// Logs the text on the general pasteboard.
+    DumpClipboard,
     Click(f64, f64),
     /// Moves the pointer to a point in the window without clicking, showing hover styles and
     /// tooltips there.
@@ -68,6 +77,8 @@ pub enum Step {
     /// Types into the composer's message. The hidden demo window can't make the web view first
     /// responder, so this inserts the text in the page as an input method would.
     ComposeBody(String),
+    /// Gives the composer's message keyboard input, as a click in it does.
+    FocusEditor,
     Send,
     CloseCompose,
     DiscardCompose,
@@ -172,6 +183,7 @@ fn parse(line: &str) -> Result<Step> {
             Step::ComposeField(name.to_string(), text.trim().to_string())
         }
         "compose-body" => Step::ComposeBody(argument.to_string()),
+        "focus-editor" => Step::FocusEditor,
         "send" => Step::Send,
         "close-compose" => Step::CloseCompose,
         "discard-compose" => Step::DiscardCompose,
@@ -217,6 +229,9 @@ fn parse(line: &str) -> Result<Step> {
         "schedule-send" => Step::ScheduleSend(argument.to_string()),
         "search" => Step::Search(argument.to_string()),
         "press" => Step::Press(argument.to_string()),
+        "shortcut" => Step::Shortcut(argument.to_string()),
+        "clipboard" => Step::Clipboard(argument.to_string()),
+        "dump-clipboard" => Step::DumpClipboard,
         "focus-reader" => Step::FocusReader,
         "kill-reader" => Step::KillReader,
         "save" => Step::Save(argument.parse()?),

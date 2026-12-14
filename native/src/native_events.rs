@@ -80,6 +80,69 @@ pub unsafe fn press(window: &AnyObject, character: char) -> bool {
     true
 }
 
+/// Sends the action of the menu bar item whose shortcut is Command and this letter, as the item
+/// would once chosen: up the responder chain from the window's first responder, then to the app,
+/// whose delegate hands `copy:` and the like to GPUI. A capture keeps the window from becoming
+/// key, so typed keys never reach the menu there. This skips the item's validation and the key's
+/// route through the views before the menu, so it shows that the item exists and that the focused
+/// view takes its action, not that a typed key gets to it. Returns false if no item has the
+/// shortcut or nothing took the action.
+///
+/// # Safety
+/// `window` must be a live `NSWindow`, used on the main thread.
+pub unsafe fn choose_menu_shortcut(window: &AnyObject, character: char) -> bool {
+    const COMMAND: usize = 1 << 20;
+    const MODIFIERS: usize = 0xffff_0000;
+    unsafe fn find(menu: &AnyObject, key: &str) -> Option<Retained<AnyObject>> {
+        unsafe {
+            let count: isize = msg_send![menu, numberOfItems];
+            for index in 0..count {
+                let item: Retained<AnyObject> = msg_send![menu, itemAtIndex: index];
+                let submenu: Option<Retained<AnyObject>> = msg_send![&*item, submenu];
+                if let Some(found) = submenu.and_then(|submenu| find(&submenu, key)) {
+                    return Some(found);
+                }
+                let equivalent: Retained<AnyObject> = msg_send![&*item, keyEquivalent];
+                let mask: usize = msg_send![&*item, keyEquivalentModifierMask];
+                let utf8: *const std::ffi::c_char = msg_send![&*equivalent, UTF8String];
+                let equivalent = std::ffi::CStr::from_ptr(utf8).to_string_lossy();
+                if equivalent == key && mask & MODIFIERS == COMMAND {
+                    return Some(item);
+                }
+            }
+            None
+        }
+    }
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let menu: Option<Retained<AnyObject>> = msg_send![&*app, mainMenu];
+        let Some(item) = menu.and_then(|menu| find(&menu, &character.to_string())) else {
+            log::info!("demo: no menu item has cmd-{character}");
+            return false;
+        };
+        let action: Option<objc2::runtime::Sel> = msg_send![&*item, action];
+        let Some(action) = action else { return false };
+        let responder: Option<Retained<AnyObject>> = msg_send![window, firstResponder];
+        let Some(responder) = responder else {
+            return false;
+        };
+        let mut performed: bool = msg_send![&*responder, tryToPerform: action, with: &*item];
+        if !performed {
+            performed = msg_send![
+                &*app,
+                sendAction: action,
+                to: std::ptr::null::<AnyObject>(),
+                from: &*item
+            ];
+        }
+        log::info!(
+            "demo: cmd-{character} chose {} ({performed})",
+            action.name().to_string_lossy()
+        );
+        performed
+    }
+}
+
 /// Moves the pointer, as far as the window knows, to a point in its content, in points from its
 /// top left corner. The event goes to the view under the point, as AppKit's tracking would send
 /// it, so hover styles and tooltips appear there.

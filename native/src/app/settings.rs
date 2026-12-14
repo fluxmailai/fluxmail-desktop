@@ -463,7 +463,7 @@ impl MailWindow {
 
     pub(super) fn render_settings(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !self.settings.open {
@@ -541,6 +541,7 @@ impl MailWindow {
                         this.close_settings(&CloseSettings, window, cx)
                     }),
                 )
+                .child(super::titlebar_drag("settings-titlebar-drag", window, cx))
                 .child(
                     div()
                         .id("settings")
