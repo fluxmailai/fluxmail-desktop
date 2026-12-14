@@ -20,7 +20,7 @@ runtime_shaders = ["gpui_platform/runtime_shaders"]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "cb549019fb2982acbfc92f86cf8db6347cf2a188" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "b0c463b31c2548c3387f92b499a9b180a73968be" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "cb549019fb2982acbfc92f86cf8db6347cf2a188", features = ["font-kit"] }
 libc = "0.2"
 log = "0.4"
