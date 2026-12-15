@@ -1,7 +1,7 @@
 //! How the composers come and go. A reply rises out of the Reply and Forward buttons under the
 //! conversation, its place growing to full height as the messages above make room, and when it
-//! closes slides down off the buttons as its place shrinks back to theirs. The new message dialog rises over a backdrop that darkens in, and
-//! sinks as the backdrop clears. The message is a web view, which GPUI's opacity doesn't reach, so
+//! closes slides down off the buttons as its place shrinks back to theirs. The new message dialog
+//! rises over a backdrop that darkens in, and sinks as the backdrop clears. The message is a web view, which GPUI's opacity doesn't reach, so
 //! the composers move and are clipped rather than fade. With Reduce Motion on, they appear and go
 //! at once, as GPUI draws an animation's end state then.
 
@@ -16,6 +16,9 @@ use super::{MailWindow, compose::Composer, toasts::cubic_bezier};
 
 /// How long a composer takes to come in, and to go.
 pub(super) const DURATION: Duration = Duration::from_millis(160);
+/// How much longer a closing composer stays than its animation takes. The animation starts when
+/// the composer is next drawn, a frame or so after it closes, and its last frame must show.
+const SETTLE: Duration = Duration::from_millis(34);
 /// The height of the reply under the conversation.
 pub(super) const REPLY_HEIGHT: f32 = 330.;
 /// The height of the row of Reply and Forward buttons, which a reply rises from and sinks into.
@@ -36,7 +39,7 @@ pub(super) enum Closing {
 
 impl MailWindow {
     /// Keeps `composer`, which has just closed, on screen while it goes, unless Reduce Motion is
-    /// on. It takes no input meanwhile.
+    /// on. It takes no input meanwhile. A reply shows only under the conversation it was for.
     pub(super) fn keep_closing(
         &mut self,
         composer: Entity<Composer>,
@@ -49,21 +52,26 @@ impl MailWindow {
         composer.update(cx, |composer, cx| composer.set_closing(cx));
         let id = composer.entity_id();
         match which {
-            Closing::Reply => self.closing_reply = Some(composer),
+            Closing::Reply => {
+                let thread = self.open_summary.as_ref().map(|summary| summary.id.clone());
+                self.closing_reply = Some((composer, thread));
+            }
             Closing::Dialog => self.closing_composer = Some(composer),
         }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DURATION).await;
+            cx.background_executor().timer(DURATION + SETTLE).await;
             this.update(cx, |this, cx| {
-                let slot = match which {
-                    Closing::Reply => &mut this.closing_reply,
-                    Closing::Dialog => &mut this.closing_composer,
+                let gone = match which {
+                    Closing::Reply => this
+                        .closing_reply
+                        .take_if(|(composer, _)| composer.entity_id() == id)
+                        .is_some(),
+                    Closing::Dialog => this
+                        .closing_composer
+                        .take_if(|composer| composer.entity_id() == id)
+                        .is_some(),
                 };
-                if slot
-                    .as_ref()
-                    .is_some_and(|composer| composer.entity_id() == id)
-                {
-                    *slot = None;
+                if gone {
                     cx.notify();
                 }
             })

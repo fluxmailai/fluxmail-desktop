@@ -145,7 +145,8 @@ pub struct MailWindow {
     /// The addresses each account sends from, which composers show from their first frame.
     known_senders: KnownSenders,
     /// A reply or a new message that has closed, kept while it animates out.
-    closing_reply: Option<Entity<Composer>>,
+    /// The reply goes with the ID of the conversation it was for.
+    closing_reply: Option<(Entity<Composer>, Option<String>)>,
     closing_composer: Option<Entity<Composer>>,
     mailbox: Mailbox,
     /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
@@ -2515,13 +2516,19 @@ impl MailWindow {
                                 (Some(reply), _) => {
                                     pane.child(self.render_reply_slot(&reply.composer, reply.rises))
                                 }
-                                (None, Some(closing)) => {
+                                (None, Some((closing, thread)))
+                                    if thread.as_deref()
+                                        == self
+                                            .open_summary
+                                            .as_ref()
+                                            .map(|summary| summary.id.as_str()) =>
+                                {
                                     let actions = self
                                         .render_reply_actions(cx)
                                         .map(IntoElement::into_any_element);
                                     pane.child(self.render_closing_reply(closing, actions))
                                 }
-                                (None, None) => pane.children(self.render_reply_actions(cx)),
+                                (None, _) => pane.children(self.render_reply_actions(cx)),
                             }
                         })
                         .into_any_element()

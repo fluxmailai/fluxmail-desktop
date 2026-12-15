@@ -127,6 +127,7 @@ impl Default for ImagePolicy {
 
 pub struct EditorView {
     web: WebView,
+    placeholder: Option<String>,
 }
 
 impl EditorView {
@@ -153,7 +154,13 @@ impl EditorView {
                 })
             })
             .boxed_local();
-        Ok((Self { web }, messages))
+        Ok((
+            Self {
+                web,
+                placeholder: placeholder.map(str::to_owned),
+            },
+            messages,
+        ))
     }
 
     /// Replaces the text with `html`, an email body as the editor wrote it, and puts the caret at
@@ -243,6 +250,9 @@ impl EditorView {
         });
         self.web
             .run(format!("window.fluxmailEditor.setTheme({colors});"));
+        // A page that loads again, after its content process ends, starts in these colors too.
+        self.web
+            .set_start_script(&start_script(theme, self.placeholder.as_deref()));
     }
 }
 

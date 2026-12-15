@@ -2128,6 +2128,8 @@ impl super::MailWindow {
         if self.composer.is_some() {
             return;
         }
+        // One still going would cover the new one and take its clicks.
+        self.closing_composer = None;
         let Some(bootstrap) = &self.bootstrap else {
             return;
         };

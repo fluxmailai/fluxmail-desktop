@@ -22,6 +22,39 @@ use objc2::{
 #[link(name = "WebKit", kind = "framework")]
 unsafe extern "C" {}
 
+/// Installs the scripts each page load runs: `start_script`, if any, before the page draws, then
+/// `page_script` and the script that posts `{"type":"loaded"}` once it has loaded.
+///
+/// # Safety
+///
+/// `controller` must be a live WKUserContentController, used on the main thread.
+unsafe fn add_user_scripts(controller: &AnyObject, start_script: Option<&str>, page_script: &str) {
+    const AT_DOCUMENT_START: isize = 0;
+    const AT_DOCUMENT_END: isize = 1;
+    let add = |source: &str, injection_time: isize| {
+        // SAFETY: WKUserScript comes from the linked WebKit framework, and the caller vouches
+        // for `controller`.
+        unsafe {
+            let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
+            let script: Retained<AnyObject> = msg_send![
+                script,
+                initWithSource: &*ns_string(source),
+                injectionTime: injection_time,
+                forMainFrameOnly: true
+            ];
+            let _: () = msg_send![controller, addUserScript: &*script];
+        }
+    };
+    if let Some(start_script) = start_script {
+        add(start_script, AT_DOCUMENT_START);
+    }
+    add(page_script, AT_DOCUMENT_END);
+    add(
+        "window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify({type: 'loaded'}));",
+        AT_DOCUMENT_END,
+    );
+}
+
 /// What a web view reports.
 pub enum WebEvent {
     /// A message the page posted, as a JSON string.
@@ -38,6 +71,9 @@ pub struct WebView {
     pub view: NativeView,
     web_view: Retained<AnyObject>,
     _navigation_delegate: Retained<AnyObject>,
+    /// The script injected once each page has loaded, kept to install again with a new start
+    /// script.
+    page_script: String,
     loaded: bool,
     queued: Vec<String>,
     /// Counts the pages loaded. A reloaded page numbers its requests from 1 again, so an answer
@@ -86,36 +122,7 @@ impl WebView {
             let configuration: Retained<AnyObject> = msg_send![configuration, init];
             let content_controller: Retained<AnyObject> =
                 msg_send![&*configuration, userContentController];
-            const AT_DOCUMENT_START: isize = 0;
-            const AT_DOCUMENT_END: isize = 1;
-            if let Some(start_script) = start_script {
-                let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
-                let script: Retained<AnyObject> = msg_send![
-                    script,
-                    initWithSource: &*ns_string(start_script),
-                    injectionTime: AT_DOCUMENT_START,
-                    forMainFrameOnly: true
-                ];
-                let _: () = msg_send![&*content_controller, addUserScript: &*script];
-            }
-            let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
-            let script: Retained<AnyObject> = msg_send![
-                script,
-                initWithSource: &*ns_string(page_script),
-                injectionTime: AT_DOCUMENT_END,
-                forMainFrameOnly: true
-            ];
-            let _: () = msg_send![&*content_controller, addUserScript: &*script];
-            let loaded: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
-            let loaded: Retained<AnyObject> = msg_send![
-                loaded,
-                initWithSource: &*ns_string(
-                    "window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify({type: 'loaded'}));"
-                ),
-                injectionTime: AT_DOCUMENT_END,
-                forMainFrameOnly: true
-            ];
-            let _: () = msg_send![&*content_controller, addUserScript: &*loaded];
+            add_user_scripts(&content_controller, start_script, page_script);
             let _: () = msg_send![
                 &*content_controller,
                 addScriptMessageHandler: &*message_handler(sender.clone()),
@@ -153,12 +160,25 @@ impl WebView {
                 view,
                 web_view,
                 _navigation_delegate: navigation_delegate,
+                page_script: page_script.to_owned(),
                 loaded: false,
                 queued: Vec::new(),
                 page: 0,
             },
             receiver,
         ))
+    }
+
+    /// Replaces the start script that runs before the page draws, for the next time the page
+    /// loads, such as after its content process ends. The page showing now keeps its own.
+    pub fn set_start_script(&self, start_script: &str) {
+        // SAFETY: `web_view` is the live WKWebView this owns, on the main thread.
+        unsafe {
+            let configuration: Retained<AnyObject> = msg_send![&*self.web_view, configuration];
+            let controller: Retained<AnyObject> = msg_send![&*configuration, userContentController];
+            let _: () = msg_send![&*controller, removeAllUserScripts];
+            add_user_scripts(&controller, Some(start_script), &self.page_script);
+        }
     }
 
     /// Holds scripts until the reloaded page posts `Loaded`, after the content process ended.

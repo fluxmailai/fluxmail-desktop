@@ -2,7 +2,11 @@
 //! account sends from, shown only when there is more than one to choose. Once a draft exists the
 //! other accounts can't be chosen, since the draft belongs to its account.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
@@ -29,17 +33,27 @@ pub(crate) struct Identity {
 /// Google the first time in ten minutes, so a composer starts from these and From shows in its
 /// first frame instead of appearing once the answer arrives.
 #[derive(Clone, Default)]
-pub struct KnownSenders(Rc<RefCell<HashMap<String, Vec<Identity>>>>);
+pub struct KnownSenders(Rc<RefCell<Known>>);
+
+#[derive(Default)]
+struct Known {
+    known: HashMap<String, Vec<Identity>>,
+    /// The accounts [`KnownSenders::prefetch`] has asked about, whether or not they answered. A
+    /// composer that opens still asks for its account.
+    prefetched: HashSet<String>,
+}
 
 impl KnownSenders {
-    /// Loads the addresses of the accounts in `accounts` that aren't known yet.
+    /// Loads the addresses of the accounts in `accounts` not asked about before. It runs whenever
+    /// the accounts load again, so an account whose addresses fail to load isn't asked again
+    /// until a composer opens for it.
     pub fn prefetch(&self, bridge: &Bridge, accounts: &[Account], cx: &mut App) {
         let ids: Vec<&str> = {
-            let known = self.0.borrow();
+            let mut senders = self.0.borrow_mut();
             accounts
                 .iter()
                 .map(|account| account.id.as_str())
-                .filter(|id| !known.contains_key(*id))
+                .filter(|id| senders.prefetched.insert((*id).to_owned()))
                 .collect()
         };
         if ids.is_empty() {
@@ -58,14 +72,14 @@ impl KnownSenders {
     }
 
     fn remember(&self, loaded: impl IntoIterator<Item = AccountSenders>) {
-        let mut known = self.0.borrow_mut();
+        let known = &mut self.0.borrow_mut().known;
         for account in loaded {
             known.insert(account.account_id, account.identities);
         }
     }
 
     fn get(&self, account_id: &str) -> Option<Vec<Identity>> {
-        self.0.borrow().get(account_id).cloned()
+        self.0.borrow().known.get(account_id).cloned()
     }
 }
 
