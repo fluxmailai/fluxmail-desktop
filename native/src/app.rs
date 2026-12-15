@@ -21,6 +21,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
+mod account_filter;
 mod account_setup;
 mod accounts;
 mod actions;
@@ -153,6 +154,8 @@ pub struct MailWindow {
     query: Option<String>,
     /// The open label, shown instead of the mailbox until a mailbox opens.
     label: Option<String>,
+    /// The account the account picker limits the mail to, or `None` for every account.
+    account: Option<String>,
     labels_open: bool,
     search: Entity<TextField>,
     suggestions: Suggestions,
@@ -369,6 +372,7 @@ impl MailWindow {
             mailbox: Mailbox::Inbox,
             query: None,
             label: None,
+            account: None,
             labels_open: false,
             search,
             suggestions: Suggestions::default(),
@@ -787,6 +791,7 @@ impl MailWindow {
                     Step::FocusWindow(focused) => this.window_focus_changed(focused, cx),
                     Step::CheckForUpdates => this.check_for_updates(cx),
                     Step::InstallUpdate => this.install_update(cx),
+                    Step::DumpList => log::info!("list: {}", this.describe_list()),
                     Step::DumpMenu => match this.describe_menu() {
                         Some(menu) => log::info!("menu: {menu}"),
                         None => log::info!("no menu is open"),
@@ -990,6 +995,10 @@ impl MailWindow {
                         .prefetch(&this.bridge, &bootstrap.accounts, cx);
                     this.bootstrap = Some(bootstrap);
                     this.close_removed_accounts(cx);
+                    // The first bootstrap loads the list below.
+                    if this.forget_removed_account() && !first {
+                        this.start_list(cx);
+                    }
                     this.status = Status::Ready;
                     // The saved appearance and image settings arrive with the bootstrap.
                     this.update_theme(cx);
@@ -1051,6 +1060,9 @@ impl MailWindow {
             params["query"] = json!(query);
         } else if let Some(label) = &self.label {
             params["label"] = json!(label);
+        }
+        if let Some(account) = &self.account {
+            params["accountIds"] = json!([account]);
         }
         if let Some(cursor) = cursor {
             params["cursor"] = json!(cursor);
@@ -1279,6 +1291,12 @@ impl MailWindow {
         self.mailbox = mailbox;
         self.label = label;
         self.query = query;
+        self.start_list(cx);
+    }
+
+    /// Empties the list, closes the open conversation and loads the list from the top for the
+    /// mailbox, label or search and the account now chosen. A search asks the mail provider again.
+    fn start_list(&mut self, cx: &mut Context<Self>) {
         self.threads.clear();
         self.list_context += 1;
         self.checked.clear();
@@ -1286,7 +1304,7 @@ impl MailWindow {
         self.total_count = 0;
         self.close_thread(cx);
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.load_threads(search, false, cx);
+        self.load_threads(self.query.is_some(), false, cx);
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
@@ -1877,11 +1895,11 @@ impl MailWindow {
     }
 
     fn count_for(&self, mailbox: Mailbox) -> Option<u32> {
-        let bootstrap = self.bootstrap.as_ref()?;
+        let counts = self.sidebar_counts();
         let count = match mailbox {
-            Mailbox::Inbox => bootstrap.unread_count,
-            Mailbox::Drafts => bootstrap.draft_count,
-            Mailbox::Scheduled => bootstrap.scheduled_count,
+            Mailbox::Inbox => counts.unread_count,
+            Mailbox::Drafts => counts.draft_count,
+            Mailbox::Scheduled => counts.scheduled_count,
             _ => 0,
         };
         (count > 0).then_some(count)
@@ -1920,19 +1938,6 @@ impl MailWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = self.theme;
-        let account =
-            self.bootstrap
-                .as_ref()
-                .and_then(|bootstrap| match bootstrap.accounts.as_slice() {
-                    [] => None,
-                    [account] => Some(
-                        account
-                            .display_name
-                            .clone()
-                            .unwrap_or_else(|| account.email.clone()),
-                    ),
-                    _ => Some("All accounts".to_string()),
-                });
         div()
             .flex_none()
             .w(px(width))
@@ -1955,16 +1960,7 @@ impl MailWindow {
                     .child(self.sidebar_toggle(cx))
                     .child(self.compose_button(cx)),
             )
-            .children(account.map(|account| {
-                div()
-                    .px(px(18.))
-                    .pb(px(10.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.ink_soft)
-                    .truncate()
-                    .child(account)
-            }))
+            .children(self.render_account_picker(width, cx))
             .child(
                 scrollbar::with_scrollbar(
                     "sidebar-scrollbar",
