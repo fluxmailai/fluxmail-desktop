@@ -64,8 +64,11 @@ impl MailWindow {
                     let schedule_id = schedule_id.clone();
                     cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(until + SENDING_GRACE).await;
-                        this.update(cx, |this, _| {
-                            this.pending_sends.retain(|(id, _)| *id != schedule_id)
+                        this.update(cx, |this, cx| {
+                            this.pending_sends.retain(|(id, _)| *id != schedule_id);
+                            // A send that failed leaves its draft, which shows as a draft again.
+                            this.show_open_thread_if_changed();
+                            cx.notify();
                         })
                         .ok();
                     })

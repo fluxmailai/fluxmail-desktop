@@ -315,11 +315,15 @@ impl MailWindow {
             seed.open["recipientFields"] = recipient_fields;
             let shown = cx.update_window(window, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    // A reply opened meanwhile keeps the pane, as `open_reply` keeps a draft.
+                    // A reply opened meanwhile keeps the pane, as `open_reply` keeps a draft. An
+                    // undone send's draft that this load was opening tries again once it closes.
                     if generation != this.thread_generation
                         || this.draft.is_some()
                         || this.reply.is_some()
                     {
+                        if this.reopen_started == Some(generation) {
+                            this.reopen_started = None;
+                        }
                         return false;
                     }
                     this.show_draft(summary.id, account_id, beside_messages, seed, window, cx);
