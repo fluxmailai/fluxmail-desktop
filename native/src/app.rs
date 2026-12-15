@@ -1084,24 +1084,28 @@ impl MailWindow {
         self.load_threads(false, true, cx);
     }
 
-    /// `search` asks the mail provider for the first page, as submitting a search does in the
-    /// Electron app. Later pages and reloads read the results the service keeps.
-    fn load_threads(&mut self, search: bool, keep_open: bool, cx: &mut Context<Self>) {
+    /// `opened` is true when the list was just opened. Its first page then asks the mail provider
+    /// for a search, or has the service sync any other list but Inbox in the background, as
+    /// [`sync::first_page_request`] says, and only that page loads. Later pages and reloads read
+    /// what the service keeps.
+    fn load_threads(&mut self, opened: bool, keep_open: bool, cx: &mut Context<Self>) {
         self.list_generation += 1;
         self.loading_list = true;
         let generation = self.list_generation;
-        let wanted = self.threads.len().max(PAGE_SIZE as usize);
-        let first = self.list_params(None);
+        // A list just opened shows its first page at once, as the Electron app's first load
+        // does, and loads more as it scrolls. Asking for a later page here would wait for the
+        // background sync the first one started. A reload asks for as many rows as are shown.
+        let wanted = if opened {
+            0
+        } else {
+            self.threads.len().max(PAGE_SIZE as usize)
+        };
+        let (mut channel, first) = sync::first_page_request(self.list_params(None), opened);
         let bridge = self.bridge.clone();
         cx.spawn(async move |this, cx| {
             let mut params = first;
             let mut threads: Vec<ThreadSummary> = Vec::new();
             let mut known = std::collections::HashSet::new();
-            let mut channel = if search {
-                "fluxmail:mail:search"
-            } else {
-                "fluxmail:mail:list"
-            };
             let result = loop {
                 // Always a full page, as the Electron app asks: the service keeps the size of
                 // the last list request for its background sync of this view.
@@ -1304,7 +1308,7 @@ impl MailWindow {
         self.total_count = 0;
         self.close_thread(cx);
         self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
-        self.load_threads(self.query.is_some(), false, cx);
+        self.load_threads(true, false, cx);
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {

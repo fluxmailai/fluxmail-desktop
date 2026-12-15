@@ -32,6 +32,25 @@ pub(super) fn threads_to_prefetch(threads: &[ThreadSummary], selected: Option<&s
         .collect()
 }
 
+/// The request for the first page of a list. `params` are the list's, from `list_params`.
+/// `opened` is true when the list was just opened, as when a mailbox, label, search or account is
+/// chosen, and false when a list already shown loads again.
+///
+/// A search just opened asks the mail provider. Any other list just opened, except Inbox, asks
+/// the service to sync it in the background, as the Electron renderer does: the service serves a
+/// view it has synced before from its cache, which can be hours or sessions old, and says the
+/// cache changed once the sync ends, which reloads the list. Inbox needs no such sync, since
+/// every sync covers it.
+pub(super) fn first_page_request(mut params: Value, opened: bool) -> (&'static str, Value) {
+    if opened && params.get("query").is_some() {
+        return ("fluxmail:mail:search", params);
+    }
+    if opened && params["view"] != "inbox" {
+        params["backgroundRefresh"] = json!(true);
+    }
+    ("fluxmail:mail:list", params)
+}
+
 /// The Refresh icon, spinning as Electron's does while a sync runs.
 pub(super) fn refresh_icon(spinning: bool, theme: Theme) -> gpui::AnyElement {
     spinning_icon(
@@ -134,6 +153,45 @@ mod tests {
             .iter()
             .map(|target| target["threadId"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn syncs_a_list_just_opened_unless_it_is_the_inbox() {
+        let all = json!({ "view": "all", "pageSize": 100 });
+        assert_eq!(
+            first_page_request(all.clone(), true),
+            (
+                "fluxmail:mail:list",
+                json!({ "view": "all", "pageSize": 100, "backgroundRefresh": true })
+            )
+        );
+        let label = json!({ "view": "label", "label": "Work", "pageSize": 100 });
+        assert_eq!(first_page_request(label, true).1["backgroundRefresh"], true);
+
+        // A reload of the list shown doesn't sync again, or each sync's reload would start one.
+        assert_eq!(
+            first_page_request(all.clone(), false),
+            ("fluxmail:mail:list", all)
+        );
+        // Every sync covers Inbox.
+        let inbox = json!({ "view": "inbox", "pageSize": 100 });
+        assert_eq!(
+            first_page_request(inbox.clone(), true),
+            ("fluxmail:mail:list", inbox)
+        );
+    }
+
+    #[test]
+    fn asks_the_provider_for_a_search_just_opened() {
+        let search = json!({ "view": "search", "query": "invoice", "pageSize": 100 });
+        assert_eq!(
+            first_page_request(search.clone(), true),
+            ("fluxmail:mail:search", search.clone())
+        );
+        assert_eq!(
+            first_page_request(search.clone(), false),
+            ("fluxmail:mail:list", search)
+        );
     }
 
     #[test]

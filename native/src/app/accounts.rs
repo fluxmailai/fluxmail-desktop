@@ -77,9 +77,11 @@ impl MailWindow {
         cx.notify();
     }
 
+    /// Loads the list again as if just opened, as the Electron app does when an account is added,
+    /// so the open mailbox syncs the accounts it already had too.
     fn account_connected(&mut self, cx: &mut Context<Self>) {
         self.load_bootstrap(false, cx);
-        self.reload_threads(cx);
+        self.load_threads(true, false, cx);
     }
 
     /// Opens the Outlook or IMAP setup dialog, to add an account or reconnect `reconnect`.
