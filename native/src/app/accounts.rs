@@ -180,6 +180,9 @@ impl MailWindow {
                             .retain(|account| account.id != account_id);
                     }
                     this.close_removed_accounts(cx);
+                    if this.forget_removed_account() {
+                        this.start_list(cx);
+                    }
                     if this.onboarding() {
                         window.focus(&this.focus, cx);
                     }

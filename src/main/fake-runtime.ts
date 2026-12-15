@@ -55,6 +55,19 @@ const account: AccountInfo = {
   canPermanentlyDelete: process.env.FLUXMAIL_DESKTOP_FAKE_PERMANENT_DELETE === "1",
 };
 
+// A second account, for demos of more than one account such as filtering the list by account.
+const secondAccount: AccountInfo | undefined =
+  process.env.FLUXMAIL_DESKTOP_FAKE_SECOND_ACCOUNT === "1"
+    ? {
+        id: "demo-outlook-account",
+        email: "john.carter@northwind.example.com",
+        displayName: "John Carter",
+        provider: "outlook",
+        status: "active",
+        canPermanentlyDelete: false,
+      }
+    : undefined;
+
 function todayAt(hour: number): string {
   const date = new Date();
   date.setHours(hour, 0, 0, 0);
@@ -169,10 +182,48 @@ const fakeAttachmentContent: Record<string, string> = {
     "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAU0lEQVR42u3WsQ0AIAgEQIZxFtd0RRNbCxfA0lhwCSUJVz0frY905trpvN4PICCgcqBfh2/7QEBA9UCSGggISB/yOoCA9CFJDQQEpA95HUBApUEHnKGVADV94McAAAAASUVORK5CYII=",
 };
 
+function secondAccountMessages(second: AccountInfo): Message[] {
+  return [
+    {
+      id: "northwind-offsite-message",
+      threadId: "northwind-offsite-thread",
+      accountId: second.id,
+      folder: { id: "INBOX", name: "Inbox", role: "inbox" },
+      labels: ["Travel"],
+      from: { name: "Priya Shah", email: "priya@northwind.example.com" },
+      to: [{ email: second.email }],
+      subject: "Offsite flights are booked",
+      date: todayAt(16),
+      snippet: "Your flight to Denver leaves Thursday at 8:05 AM.",
+      body: { html: "<p>Your flight to Denver leaves Thursday at 8:05 AM.</p>" },
+      flags: { read: false, starred: false, draft: false },
+    },
+    {
+      id: "northwind-review-message",
+      threadId: "northwind-review-thread",
+      accountId: second.id,
+      folder: { id: "INBOX", name: "Inbox", role: "inbox" },
+      from: { name: "Marco Diaz", email: "marco@northwind.example.com" },
+      to: [{ email: second.email }],
+      subject: "Q1 planning review",
+      date: todayAt(13),
+      snippet: "Notes from today's review are in the shared folder.",
+      body: { html: "<p>Notes from today's review are in the shared folder.</p>" },
+      flags: { read: true, starred: false, draft: false },
+    },
+  ];
+}
+
 const seedMessages: Message[] = [
   ...(process.env.FLUXMAIL_DESKTOP_E2E_HEADLESS === "1" ? e2eMessages : []),
   ...buildDemoMessages(),
+  ...(secondAccount ? secondAccountMessages(secondAccount) : []),
 ];
+
+/** The fake account a message or request belongs to. */
+function accountFor(accountId: string | undefined): AccountInfo {
+  return secondAccount && accountId === secondAccount.id ? secondAccount : account;
+}
 
 export class FakeFluxmailRuntime {
   async imageRelayLicenseLease(_forceRefresh = false): Promise<string> {
@@ -186,6 +237,7 @@ export class FakeFluxmailRuntime {
   }
 
   private connected = true;
+  private secondConnected = Boolean(secondAccount);
   private outlookConfigured = false;
   private messages = structuredClone(seedMessages);
   private readonly draftRecipientValues = new Map<string, DraftRecipientFields>();
@@ -225,7 +277,10 @@ export class FakeFluxmailRuntime {
   }
 
   accounts(): AccountInfo[] {
-    return this.connected ? [account] : [];
+    return [
+      ...(this.connected ? [account] : []),
+      ...(secondAccount && this.secondConnected ? [secondAccount] : []),
+    ];
   }
 
   maxAttachmentBytes(): number {
@@ -233,8 +288,9 @@ export class FakeFluxmailRuntime {
   }
 
   unreadCount(accountIds?: string[]): number {
-    if (accountIds?.length && !accountIds.includes(account.id)) return 0;
-    return this.inboxUnreadCount();
+    return this.inboxUnreadCount(
+      accountIds?.length ? this.accounts().filter(({ id }) => accountIds.includes(id)) : undefined,
+    );
   }
 
   async bootstrap(
@@ -252,15 +308,16 @@ export class FakeFluxmailRuntime {
       unreadCount: this.inboxUnreadCount(),
       draftCount: this.draftCount(),
       scheduledCount: this.scheduledCount(),
-      countsByAccount: this.connected
-        ? {
-            [account.id]: {
-              unreadCount: this.inboxUnreadCount(),
-              draftCount: this.draftCount(),
-              scheduledCount: this.scheduledCount(),
-            },
-          }
-        : {},
+      countsByAccount: Object.fromEntries(
+        this.accounts().map((connected) => [
+          connected.id,
+          {
+            unreadCount: this.inboxUnreadCount([connected]),
+            draftCount: this.draftCount([connected]),
+            scheduledCount: this.scheduledCount([connected]),
+          },
+        ]),
+      ),
       sync,
       telemetry: this.options.analytics.status(),
       license: this.licenseValue,
@@ -281,25 +338,34 @@ export class FakeFluxmailRuntime {
   }
 
   async folders(_force = false): Promise<BootstrapState["folders"]> {
-    if (!this.connected) return [];
-    const customLabels = [...new Set(this.messages.flatMap((message) => message.labels ?? []))]
-      .filter(
-        (label) =>
-          label !== "IMPORTANT" && !label.startsWith("CATEGORY_") && !label.startsWith("Fluxmail/"),
-      )
-      .sort((left, right) => left.localeCompare(right));
-    return [
-      {
-        accountId: account.id,
-        id: "INBOX",
-        name: "Inbox",
-        role: "inbox",
-        unreadCount: this.inboxUnreadCount(),
-      },
-      { accountId: account.id, id: "SENT", name: "Sent", role: "sent" },
-      { accountId: account.id, id: "DRAFT", name: "Drafts", role: "drafts" },
-      ...customLabels.map((label) => ({ accountId: account.id, id: label, name: label })),
-    ];
+    return this.accounts().flatMap((owner) => {
+      const customLabels = [
+        ...new Set(
+          this.messages
+            .filter((message) => message.accountId === owner.id)
+            .flatMap((message) => message.labels ?? []),
+        ),
+      ]
+        .filter(
+          (label) =>
+            label !== "IMPORTANT" &&
+            !label.startsWith("CATEGORY_") &&
+            !label.startsWith("Fluxmail/"),
+        )
+        .sort((left, right) => left.localeCompare(right));
+      return [
+        {
+          accountId: owner.id,
+          id: "INBOX",
+          name: "Inbox",
+          role: "inbox",
+          unreadCount: this.inboxUnreadCount([owner]),
+        },
+        { accountId: owner.id, id: "SENT", name: "Sent", role: "sent" },
+        { accountId: owner.id, id: "DRAFT", name: "Drafts", role: "drafts" },
+        ...customLabels.map((label) => ({ accountId: owner.id, id: label, name: label })),
+      ];
+    });
   }
 
   async connectGmail(_accountId?: string): Promise<AccountInfo> {
@@ -341,15 +407,18 @@ export class FakeFluxmailRuntime {
     return this.connectGmail(accountId);
   }
 
-  async sendAs(_accountId: string): Promise<SendAsIdentity[]> {
+  async sendAs(accountId: string): Promise<SendAsIdentity[]> {
+    if (secondAccount && accountId === secondAccount.id)
+      return [{ email: secondAccount.email, name: secondAccount.displayName, isPrimary: true }];
     return [
       { email: account.email, name: account.displayName, isPrimary: true },
       { email: DEMO_ALIAS_EMAIL, name: account.displayName, isPrimary: false },
     ];
   }
 
-  removeAccount(_accountId: string): void {
-    this.connected = false;
+  removeAccount(accountId: string): void {
+    if (secondAccount && accountId === secondAccount.id) this.secondConnected = false;
+    else this.connected = false;
     this.options.onCacheChanged();
   }
 
@@ -409,7 +478,7 @@ export class FakeFluxmailRuntime {
                   "No recipients",
                 senderEmail: recipients[0]?.email ?? "",
                 participants: undefined,
-                snippet: readableSnippet(account.provider, draft.snippet ?? ""),
+                snippet: readableSnippet(accountFor(draft.accountId).provider, draft.snippet ?? ""),
                 date: schedule.sendAt,
                 hasAttachments: Boolean(draft.attachments?.length),
               },
@@ -469,10 +538,11 @@ export class FakeFluxmailRuntime {
   async getThread(_accountId: string, threadId: string): Promise<MailThread> {
     const messages = this.messages.filter((message) => message.threadId === threadId);
     if (!messages.length) throw new Error("This test conversation no longer exists.");
+    const owner = accountFor(messages[0]!.accountId);
     return {
       id: threadId,
-      accountId: account.id,
-      accountEmail: account.email,
+      accountId: owner.id,
+      accountEmail: owner.email,
       subject: messages[0]!.subject,
       messages,
     };
@@ -584,20 +654,21 @@ export class FakeFluxmailRuntime {
       ? this.messages.find((message) => message.id === input.replyToMessageId)
       : undefined;
     // Like the engine, a reply draft saved without recipients gets the reply's.
+    const sender = accountFor(input.accountId);
     const derived =
       replyTarget && !input.to.length
-        ? replyRecipients(account.email, replyTarget, Boolean(input.replyAll))
+        ? replyRecipients(sender.email, replyTarget, Boolean(input.replyAll))
         : undefined;
     const cc = input.cc?.length ? input.cc : derived?.cc;
     const draft: Message = {
       id: messageId,
       threadId: existing?.threadId ?? replyTarget?.threadId ?? messageId,
-      accountId: account.id,
+      accountId: sender.id,
       draftId,
       folder: { id: "DRAFT", name: "Drafts", role: "drafts" },
       from: {
-        name: account.displayName,
-        email: input.from ?? existing?.from?.email ?? account.email,
+        name: sender.displayName,
+        email: input.from ?? existing?.from?.email ?? sender.email,
       },
       to: derived?.to ?? input.to,
       ...(cc?.length ? { cc } : {}),
@@ -641,7 +712,7 @@ export class FakeFluxmailRuntime {
         ...(input.text === undefined ? {} : { text: input.text }),
         ...(input.html === undefined ? {} : { html: input.html }),
       },
-      withReadableSnippet(account.provider, original),
+      withReadableSnippet(accountFor(original.accountId).provider, original),
     );
     return {
       ...input,
@@ -662,17 +733,18 @@ export class FakeFluxmailRuntime {
     const replyTarget = input.replyToMessageId
       ? this.messages.find((message) => message.id === input.replyToMessageId)
       : undefined;
+    const sender = accountFor(input.accountId);
     const derived =
       replyTarget && !input.to.length
-        ? replyRecipients(account.email, replyTarget, Boolean(input.replyAll))
+        ? replyRecipients(sender.email, replyTarget, Boolean(input.replyAll))
         : undefined;
     const cc = input.cc?.length ? input.cc : derived?.cc;
     this.messages.push({
       id,
       threadId: replyTarget?.threadId ?? id,
-      accountId: account.id,
+      accountId: sender.id,
       folder: { id: "SENT", name: "Sent", role: "sent" },
-      from: { name: account.displayName, email: input.from ?? account.email },
+      from: { name: sender.displayName, email: input.from ?? sender.email },
       to: derived?.to ?? input.to,
       ...(cc?.length ? { cc } : {}),
       subject: input.subject,
@@ -734,15 +806,16 @@ export class FakeFluxmailRuntime {
     const subject = input.subject || original?.subject || "";
     const scheduled = Boolean(input.sendAt || input.delaySeconds);
     const draftId = scheduled ? `test-draft-${id}` : undefined;
+    const sender = accountFor(input.accountId);
     this.messages.push({
       id,
       threadId: id,
-      accountId: account.id,
+      accountId: sender.id,
       ...(draftId ? { draftId } : {}),
       folder: draftId
         ? { id: "DRAFT", name: "Drafts", role: "drafts" }
         : { id: "SENT", name: "Sent", role: "sent" },
-      from: { email: input.from ?? account.email },
+      from: { email: input.from ?? sender.email },
       to: input.to,
       ...(input.cc?.length ? { cc: input.cc } : {}),
       ...(input.bcc?.length ? { bcc: input.bcc } : {}),
@@ -852,12 +925,15 @@ export class FakeFluxmailRuntime {
     const messages = this.messages
       .filter((message) => message.threadId === threadId)
       .sort((left, right) => Date.parse(left.date) - Date.parse(right.date));
-    return threadParticipants(messages, account.email).search;
+    return threadParticipants(messages, accountFor(messages[0]?.accountId).email).search;
   }
 
   private summaries(): ThreadSummary[] {
     const messagesByThread = new Map<string, Message[]>();
+    // A removed account takes its mail with it.
+    const shown = new Set(this.accounts().map(({ id }) => id));
     for (const message of this.messages) {
+      if (!shown.has(message.accountId)) continue;
       const messages = messagesByThread.get(message.threadId) ?? [];
       messages.push(message);
       messagesByThread.set(message.threadId, messages);
@@ -869,16 +945,17 @@ export class FakeFluxmailRuntime {
           (left, right) => Date.parse(left.date) - Date.parse(right.date),
         );
         const latest = sortedMessages.at(-1)!;
-        const participants = threadParticipants(sortedMessages, account.email);
+        const owner = accountFor(latest.accountId);
+        const participants = threadParticipants(sortedMessages, owner.email);
         return {
           id: threadId,
-          accountId: account.id,
-          accountEmail: account.email,
+          accountId: owner.id,
+          accountEmail: owner.email,
           subject: latest.subject,
           senderName: participants.text,
           senderEmail: participants.email,
           ...(participants.labels.length ? { participants: participants.labels } : {}),
-          snippet: readableSnippet(account.provider, latest.snippet || ""),
+          snippet: readableSnippet(owner.provider, latest.snippet || ""),
           date: latest.date,
           unread: sortedMessages.some((message) => !message.flags.read),
           starred: sortedMessages.some((message) => message.flags.starred),
@@ -898,21 +975,36 @@ export class FakeFluxmailRuntime {
       .sort((left, right) => Date.parse(right.date) - Date.parse(left.date));
   }
 
-  private inboxUnreadCount(): number {
+  /** Counts for `owners`, or for every connected account without them. */
+  private inboxUnreadCount(owners?: AccountInfo[]): number {
     return this.summaries().filter(
-      (thread) => thread.folderRoles.includes("inbox") && thread.unread,
+      (thread) =>
+        thread.folderRoles.includes("inbox") &&
+        thread.unread &&
+        (!owners || owners.some(({ id }) => id === thread.accountId)),
     ).length;
   }
 
-  private scheduledCount(): number {
-    return [...this.scheduled.values()].filter((item) => item.visible).length;
+  private scheduledCount(owners = this.accounts()): number {
+    return [...this.scheduled.values()].filter(
+      (item) =>
+        item.visible &&
+        owners.some(
+          ({ id }) =>
+            accountFor(this.messages.find((message) => message.draftId === item.draftId)?.accountId)
+              .id === id,
+        ),
+    ).length;
   }
 
-  private draftCount(): number {
+  private draftCount(owners = this.accounts()): number {
     const scheduledDraftIds = new Set([...this.scheduled.values()].map((item) => item.draftId));
     return new Set(
       this.messages.flatMap((message) =>
-        message.flags.draft && message.draftId && !scheduledDraftIds.has(message.draftId)
+        message.flags.draft &&
+        message.draftId &&
+        !scheduledDraftIds.has(message.draftId) &&
+        owners.some(({ id }) => id === message.accountId)
           ? [message.threadId]
           : [],
       ),

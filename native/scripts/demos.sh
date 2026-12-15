@@ -114,6 +114,9 @@ for demo in "$@"; do
     delete-forever)
       extra=(FLUXMAIL_DESKTOP_FAKE_PERMANENT_DELETE=1)
       ;;
+    account-filter)
+      extra=(FLUXMAIL_DESKTOP_FAKE_SECOND_ACCOUNT=1)
+      ;;
   esac
   # Bash 3.2, which macOS ships, has no `wait -n`, so this checks for a free slot each second.
   while [ "$(jobs -pr | wc -l)" -ge "$parallel" ]; do

@@ -2102,11 +2102,12 @@ impl super::MailWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_new_message(None, Seed::New, window, cx);
+        // From the account the list shows, as Electron's `openCompose` picks it.
+        self.open_new_message(self.account.clone(), Seed::New, window, cx);
     }
 
-    /// Opens a new message from a clicked mailto link, from the open conversation's account, as
-    /// the Electron app's `openMailto` does.
+    /// Opens a new message from a clicked mailto link, from the open conversation's account or
+    /// else the account the list shows, as the Electron app's `openMailto` does.
     pub(super) fn open_mailto(
         &mut self,
         mailto: MailtoFields,
@@ -2114,7 +2115,7 @@ impl super::MailWindow {
         cx: &mut Context<Self>,
     ) {
         log::debug!("opening a mailto link");
-        let account_id = self.open_account_id();
+        let account_id = self.open_account_id().or_else(|| self.account.clone());
         self.open_new_message(account_id, Seed::Mailto(mailto), window, cx);
     }
 

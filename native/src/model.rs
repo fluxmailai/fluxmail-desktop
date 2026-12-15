@@ -72,12 +72,26 @@ pub struct Bootstrap {
     pub license: License,
     pub telemetry: Telemetry,
     pub folders: Vec<Folder>,
+    /// The counts above for each account, by account ID, which the sidebar shows while the list
+    /// is filtered to one account.
+    #[serde(default)]
+    pub counts_by_account: std::collections::HashMap<String, Counts>,
+}
+
+/// One account's mailbox counts.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Counts {
+    pub unread_count: u32,
+    pub draft_count: u32,
+    pub scheduled_count: u32,
 }
 
 /// A mailbox or label. Labels are the folders with no role.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
+    pub account_id: String,
     pub name: String,
     pub role: Option<String>,
 }

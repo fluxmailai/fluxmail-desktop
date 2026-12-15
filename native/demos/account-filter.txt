@@ -1,0 +1,73 @@
+# Filtering by account with the picker at the top of the sidebar, with a second fake account (run
+# with FLUXMAIL_DESKTOP_FAKE_SECOND_ACCOUNT=1, as native/scripts/demos.sh does). Picks the second
+# account, which limits the list, the counts and the labels to it and keeps the open mailbox or
+# search. A new message starts from that account. Keeping an unsent reply leaves the filter alone,
+# and removing the chosen account goes back to All accounts.
+wait 3000
+dump-list
+click 100 64
+wait 600
+dump-menu
+pick-menu john.carter@northwind.example.com
+wait 1500
+dump-list
+mailbox starred
+wait 1500
+dump-list
+mailbox inbox
+wait 1500
+search flight
+wait 1500
+dump-list
+click 100 64
+wait 600
+dump-menu
+pick-menu All accounts
+wait 1500
+dump-list
+search review
+wait 1500
+dump-list
+mailbox inbox
+wait 1500
+click 100 64
+wait 600
+pick-menu john.carter@northwind.example.com
+wait 1500
+compose
+wait 2500
+dump-compose
+discard-compose
+wait 1500
+open 0
+wait 2500
+reply reply
+wait 2500
+compose-body Not sent yet.
+wait 800
+answer 1
+click 100 64
+wait 600
+pick-menu john@acme.example.com
+wait 1500
+dump-list
+answer 0
+click 100 64
+wait 600
+pick-menu john@acme.example.com
+wait 1500
+dump-list
+click 100 64
+wait 600
+pick-menu john.carter@northwind.example.com
+wait 1500
+dump-list
+settings
+wait 800
+answer 0
+remove-account 1
+wait 2500
+keys escape
+wait 800
+dump-list
+quit

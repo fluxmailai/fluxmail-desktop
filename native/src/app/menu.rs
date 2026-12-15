@@ -24,6 +24,10 @@ pub(super) struct Menu {
     items: Vec<MenuItem>,
     /// The conversation a right-click opened the menu on, which its row shows while it is open.
     row: Option<String>,
+    /// The width of a menu as wide as the button that opened it, such as the account picker's.
+    width: Option<Pixels>,
+    /// The control that opened the menu, which looks pressed while it is open.
+    pub(super) opener: Option<&'static str>,
     scroll: ScrollHandle,
 }
 
@@ -100,6 +104,31 @@ impl MailWindow {
             align_right,
             items,
             row: None,
+            width: None,
+            opener: None,
+            scroll: ScrollHandle::new(),
+        });
+        cx.notify();
+    }
+
+    /// Opens a menu whose top left corner is at `position`, `width` wide, under the control
+    /// `opener`, as Electron's account menu opens under the account picker at its width.
+    pub(super) fn open_menu_under(
+        &mut self,
+        items: Vec<MenuItem>,
+        position: Point<Pixels>,
+        width: Pixels,
+        opener: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        log::debug!("menu opened with {} items", items.len());
+        self.menu = Some(Menu {
+            position,
+            align_right: false,
+            items,
+            row: None,
+            width: Some(width),
+            opener: Some(opener),
             scroll: ScrollHandle::new(),
         });
         cx.notify();
@@ -118,6 +147,8 @@ impl MailWindow {
             align_right: false,
             items,
             row,
+            width: None,
+            opener: None,
             scroll: ScrollHandle::new(),
         });
         cx.notify();
@@ -304,6 +335,7 @@ impl MailWindow {
                 div()
                     .occlude()
                     .min_w(px(174.))
+                    .when_some(menu.width, |panel, width| panel.w(width))
                     .border_1()
                     .border_color(theme.hairline)
                     .rounded(px(10.))

@@ -12,14 +12,21 @@ use super::{MailWindow, menu::MenuItem, nav_item};
 
 impl MailWindow {
     /// The labels the Apply label menu offers, as Electron's `availableLabels` lists them: the
-    /// folders with no role, once each.
+    /// folders with no role, once each, of the chosen account or of every account.
     pub(super) fn available_labels(&self) -> Vec<String> {
         let mut labels: Vec<String> = Vec::new();
         let folders = self
             .bootstrap
             .iter()
-            .flat_map(|bootstrap| &bootstrap.folders);
-        for folder in folders.filter(|folder| folder.role.is_none()) {
+            .flat_map(|bootstrap| &bootstrap.folders)
+            .filter(|folder| {
+                folder.role.is_none()
+                    && self
+                        .account
+                        .as_ref()
+                        .is_none_or(|account| &folder.account_id == account)
+            });
+        for folder in folders {
             if !labels.contains(&folder.name) {
                 labels.push(folder.name.clone());
             }

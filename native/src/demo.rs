@@ -135,6 +135,8 @@ pub enum Step {
     PickMenu(String),
     /// Logs the reader's message cards and count rows.
     DumpReader,
+    /// Logs the account the list is filtered to, the sidebar's counts and labels, and the rows.
+    DumpList,
     /// Runs a script in the reader page, such as a click on a message header.
     ReaderEval(String),
     /// Runs a script in the composer's editor page, such as a click on the quoted message's toggle.
@@ -228,6 +230,7 @@ fn parse(line: &str) -> Result<Step> {
         "focus-window" => Step::FocusWindow(argument.parse()?),
         "pick-menu" => Step::PickMenu(argument.to_string()),
         "dump-reader" => Step::DumpReader,
+        "dump-list" => Step::DumpList,
         "reader-eval" => Step::ReaderEval(argument.to_string()),
         "compose-eval" => Step::ComposeEval(argument.to_string()),
         "sender" => Step::Sender(argument.parse()?),

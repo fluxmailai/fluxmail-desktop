@@ -281,4 +281,55 @@ describe("desktop demo fixtures", () => {
       expect.objectContaining({ id: thread.id }),
     );
   });
+
+  it("adds a second account with its own mail, labels and counts when asked", async () => {
+    vi.stubEnv("FLUXMAIL_DESKTOP_FAKE_SECOND_ACCOUNT", "1");
+    vi.resetModules();
+    const { FakeFluxmailRuntime: Runtime } = await import("../src/main/fake-runtime");
+    const runtime = new Runtime({
+      analytics: { status: () => ({ enabled: false, lockedByEnvironment: false }) } as never,
+      onCacheChanged() {},
+      onLicenseChanged() {},
+    });
+    const [first, second] = runtime.accounts();
+    expect(first?.id).toBe(DEMO_ACCOUNT_ID);
+    expect(second?.email).toBe("john.carter@northwind.example.com");
+
+    const secondInbox = await runtime.listThreads({ view: "inbox", accountIds: [second!.id] });
+    expect(secondInbox.items.map((thread) => thread.subject)).toEqual([
+      "Offsite flights are booked",
+      "Q1 planning review",
+    ]);
+    expect(secondInbox.items.every((thread) => thread.accountEmail === second!.email)).toBe(true);
+    expect(runtime.unreadCount([second!.id])).toBe(1);
+    expect(runtime.unreadCount()).toBe(runtime.unreadCount([first!.id]) + 1);
+
+    const state = await runtime.bootstrap({ status: "idle" } as never);
+    expect(state.countsByAccount[second!.id]).toEqual({
+      unreadCount: 1,
+      draftCount: 0,
+      scheduledCount: 0,
+    });
+    expect(
+      state.folders.filter((folder) => folder.accountId === second!.id && !folder.role),
+    ).toEqual([{ accountId: second!.id, id: "Travel", name: "Travel" }]);
+
+    const draft = await runtime.saveDraft({ accountId: second!.id, to: [], subject: "Hi" });
+    expect((await runtime.getThread(second!.id, draft.messageId)).accountEmail).toBe(second!.email);
+
+    const draftsBefore = state.draftCount;
+    runtime.removeAccount(second!.id);
+    expect(runtime.accounts()).toEqual([first]);
+    // The second account's draft goes with it.
+    expect((await runtime.bootstrap({ status: "idle" } as never)).draftCount).toBe(draftsBefore);
+    expect(
+      (await runtime.listThreads({ view: "all" })).items.some(
+        (thread) => thread.accountId === second!.id,
+      ),
+    ).toBe(false);
+
+    runtime.removeAccount(first!.id);
+    expect((await runtime.listThreads({ view: "all" })).items).toEqual([]);
+    expect(runtime.unreadCount()).toBe(0);
+  });
 });

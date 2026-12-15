@@ -9,6 +9,7 @@ const ICONS = [
   "bold",
   "check",
   "chevron-down",
+  "chevrons-up-down",
   "clock-3",
   "ellipsis",
   "external-link",
