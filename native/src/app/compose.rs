@@ -1426,6 +1426,7 @@ impl Composer {
                 .items_center()
                 .border_b_1()
                 .border_color(theme.hairline_soft)
+                .hover(|row| row.bg(theme.row_hover))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.recipients_collapsed = false;
                     let focus = this.to.focus_handle(cx);
@@ -1553,7 +1554,7 @@ impl Composer {
             .font_weight(FontWeight::SEMIBOLD)
             .when(self.sending, |button| button.opacity(0.52))
             .when(!self.sending, |button| {
-                button.hover(|button| button.bg(theme.accent_deep))
+                button.hover(|button| button.bg(theme.accent_hover))
             })
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.send(&SendMessage, window, cx)),
@@ -1580,7 +1581,7 @@ impl Composer {
             .when(self.sending, |button| button.opacity(0.52))
             .when(!self.sending, |button| {
                 button
-                    .hover(|button| button.bg(theme.accent_deep))
+                    .hover(|button| button.bg(theme.accent_hover))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.toggle_schedule(window, cx)
                     }))

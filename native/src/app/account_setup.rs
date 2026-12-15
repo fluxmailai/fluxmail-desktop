@@ -1264,6 +1264,9 @@ impl AccountSetup {
                             .shadow_sm()
                     })
                     .when(!selected, |option| option.text_color(theme.muted))
+                    .when(!selected && !self.busy, |option| {
+                        option.hover(|option| option.text_color(theme.ink))
+                    })
                     .when(!self.busy, |option| {
                         option.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             if imap {
@@ -1318,7 +1321,10 @@ impl AccountSetup {
             .text_color(theme.ink_soft)
             .child(super::settings::checkbox(checked, self.busy, theme))
             .child(label)
-            .when(!self.busy, |row| row.on_click(on_click))
+            .when(!self.busy, |row| {
+                row.hover(|row| row.text_color(theme.ink))
+                    .on_click(on_click)
+            })
     }
 }
 
@@ -1456,7 +1462,9 @@ pub(super) fn primary_button(
         .child(name)
         .when(disabled, |button| button.opacity(0.52))
         .when(!disabled, |button| {
-            button.hover(|button| button.shadow_md()).on_click(on_click)
+            button
+                .hover(|button| button.bg(theme.accent_hover).shadow_md())
+                .on_click(on_click)
         })
 }
 

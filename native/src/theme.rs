@@ -19,8 +19,12 @@ pub struct Theme {
     pub hairline_soft: Rgba,
     pub accent: Rgba,
     pub accent_deep: Rgba,
+    /// A filled accent button under the pointer: the Electron app's `.primary-button:hover`.
+    pub accent_hover: Rgba,
     pub row_selected: Rgba,
     pub row_hover: Rgba,
+    /// A sidebar row under the pointer: the ink at 5%, as the Electron app's `.nav-item:hover`.
+    pub nav_hover: Rgba,
     pub gold: Rgba,
     pub danger: Rgba,
 }
@@ -43,8 +47,10 @@ impl Theme {
             hairline_soft: rgba(0x18181811),
             accent: rgb(0x315ece),
             accent_deep: rgb(0x24469f),
+            accent_hover: rgb(0x294fb4),
             row_selected: rgb(0xebebea),
             row_hover: rgb(0xf3f3f2),
+            nav_hover: rgba(0x2323230d),
             gold: rgb(0xd69318),
             danger: rgb(0xb33f36),
         }
@@ -67,8 +73,12 @@ impl Theme {
             hairline_soft: rgba(0xffffff11),
             accent: rgb(0x6f91ed),
             accent_deep: rgb(0xaec0f5),
+            // Darker than the accent, as the Electron app's dark `.primary-button:hover`, so
+            // white text stays readable.
+            accent_hover: rgb(0x5b7bd4),
             row_selected: rgb(0x34363a),
             row_hover: rgb(0x2c2d31),
+            nav_hover: rgba(0xeeefeb0d),
             gold: rgb(0xe3a631),
             danger: rgb(0xed8b83),
         }

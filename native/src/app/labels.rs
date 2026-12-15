@@ -158,6 +158,12 @@ impl MailWindow {
                     .text_color(theme.accent_deep)
                     .text_size(px(9.))
                     .font_weight(FontWeight(560.))
+                    .hover(|chip| {
+                        chip.border_color(Rgba {
+                            a: 0.4,
+                            ..theme.accent
+                        })
+                    })
                     .child(label.clone())
                     .child(
                         svg()

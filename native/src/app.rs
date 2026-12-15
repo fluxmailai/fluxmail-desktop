@@ -2519,7 +2519,7 @@ fn nav_item(
         .when(selected, |row| {
             row.bg(theme.row_selected).font_weight(FontWeight::SEMIBOLD)
         })
-        .when(!selected, |row| row.hover(|row| row.bg(theme.row_hover)))
+        .when(!selected, |row| row.hover(|row| row.bg(theme.nav_hover)))
         .on_click(on_click)
         .child(
             svg()
@@ -2645,7 +2645,8 @@ fn icon_button_with(
         .items_center()
         .justify_center()
         .rounded(px(7.))
-        .hover(|button| button.bg(theme.field))
+        // `field` is too close to the sidebar's background to show there.
+        .hover(|button| button.bg(theme.field_strong))
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(on_click)
         .child(icon)

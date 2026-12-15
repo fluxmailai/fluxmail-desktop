@@ -368,13 +368,20 @@ fn toast_card(
         .children(action.map(|(label, on_click)| {
             let button = div()
                 .id("action")
+                // The hover background reaches past the text without moving it or making the
+                // toast bigger.
+                .px(px(7.))
+                .py(px(3.))
+                .mx(px(-7.))
+                .my(px(-3.))
+                .rounded(px(6.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui::rgb(0x9eb7ff))
                 .child(label);
             match on_click {
-                Some(on_click) => {
-                    button.on_click(move |event, window, cx| on_click(event, window, cx))
-                }
+                Some(on_click) => button
+                    .hover(|button| button.bg(gpui::rgba(0xffffff29)))
+                    .on_click(move |event, window, cx| on_click(event, window, cx)),
                 None => button,
             }
         }))

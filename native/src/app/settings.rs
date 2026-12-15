@@ -951,17 +951,24 @@ impl MailWindow {
         let status = &self.update_status;
         let failed = matches!(status, UpdateStatus::Failed { .. });
         let action = if status.is_ready() {
-            button(
-                "install-update",
-                "Restart to update",
-                Some("icons/refresh-cw.svg"),
-                false,
-                theme,
-                cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx)),
-            )
-            .bg(theme.accent)
-            .border_color(theme.accent)
-            .text_color(gpui::white())
+            // A filled accent button, with the accent's hover rather than `button`'s, which would
+            // put its white text on a pale background.
+            button_frame("install-update", "Restart to update", theme)
+                .bg(theme.accent)
+                .border_color(theme.accent)
+                .text_color(gpui::white())
+                .hover(|button| {
+                    button
+                        .bg(theme.accent_hover)
+                        .border_color(theme.accent_hover)
+                })
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.install_update(cx)))
+                .child(
+                    svg()
+                        .path("icons/refresh-cw.svg")
+                        .size(px(13.))
+                        .text_color(gpui::white()),
+                )
         } else {
             let busy = status.busy_label();
             let unavailable = matches!(status, UpdateStatus::Unavailable { .. });
@@ -1015,9 +1022,10 @@ impl MailWindow {
             .id(name)
             .when(!available, |row| row.opacity(0.6))
             .when(!disabled, |row| {
-                row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.change_setting(control, json!(!checked), cx)
-                }))
+                row.hover(|row| row.bg(theme.row_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.change_setting(control, json!(!checked), cx)
+                    }))
             })
             .child(label(name, description, theme))
             .child(checkbox(checked, disabled, theme))
@@ -1150,6 +1158,18 @@ fn button(
     theme: Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
+    button_frame(id, name, theme)
+        .children(icon.map(|icon| svg().path(icon).size(px(13.)).text_color(theme.ink_soft)))
+        .when(disabled, |button| button.opacity(0.5))
+        .when(!disabled, |button| {
+            button
+                .hover(|button| button.bg(theme.field))
+                .on_click(on_click)
+        })
+}
+
+/// `button`'s shape and label, without its icon, hover or click.
+fn button_frame(id: &'static str, name: &'static str, theme: Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(30.))
@@ -1165,13 +1185,6 @@ fn button(
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .child(name)
-        .children(icon.map(|icon| svg().path(icon).size(px(13.)).text_color(theme.ink_soft)))
-        .when(disabled, |button| button.opacity(0.5))
-        .when(!disabled, |button| {
-            button
-                .hover(|button| button.bg(theme.field))
-                .on_click(on_click)
-        })
 }
 
 fn text_button(

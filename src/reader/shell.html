@@ -70,6 +70,9 @@
         cursor: default;
         appearance: none;
       }
+      .label-chip:hover {
+        border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      }
       .label-chip svg {
         width: 11px;
         height: 11px;
@@ -103,20 +106,27 @@
         position: relative;
         pointer-events: none;
       }
+      /* Reaches a little past the header, so its hover background doesn't touch the avatar and
+         the date. */
       .message-header-toggle {
         position: absolute;
-        inset: 0;
+        top: -6px;
+        left: -8px;
         z-index: 0;
-        width: 100%;
+        width: calc(100% + 16px);
+        height: calc(100% + 12px);
         border: 0;
+        border-radius: 8px;
         padding: 0;
         background: transparent;
         cursor: default;
       }
+      .message-header-toggle:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--hairline) 70%, var(--background));
+      }
       .message-header-toggle:focus-visible {
         outline: 2px solid var(--accent-deep);
-        outline-offset: 2px;
-        border-radius: 7px;
+        outline-offset: 0;
       }
       .folded-messages {
         display: flex;
@@ -195,6 +205,9 @@
         font-weight: 500;
         text-align: left;
         cursor: default;
+      }
+      .remote-images:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--accent) 14%, var(--background));
       }
       .remote-images:disabled {
         color: var(--muted);
