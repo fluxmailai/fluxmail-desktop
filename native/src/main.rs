@@ -327,6 +327,19 @@ fn main() -> Result<()> {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
+            // Toasts appear and go without moving while Reduce Motion is on, and follow the
+            // setting as it changes.
+            cx.set_reduce_motion(system::reduce_motion());
+            let (motion_changed, mut motion_changes) = futures::channel::mpsc::unbounded();
+            system::observe_reduce_motion(move || {
+                motion_changed.unbounded_send(()).ok();
+            });
+            cx.spawn(async move |cx| {
+                while futures::StreamExt::next(&mut motion_changes).await.is_some() {
+                    cx.update(|cx| cx.set_reduce_motion(system::reduce_motion()));
+                }
+            })
+            .detach();
             // Shortcuts that would type into a text field are off while it has focus, and the
             // mail window's shortcuts are off while Settings or the composer is open.
             let list = Some(

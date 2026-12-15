@@ -4,6 +4,7 @@
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -37,6 +38,7 @@ mod search;
 mod selection;
 mod settings;
 mod sync;
+mod toasts;
 mod tooltip;
 mod updates;
 
@@ -89,6 +91,13 @@ const MAX_RELAY_URLS: usize = 200;
 const ROW_HEIGHT: f32 = 88.;
 const TITLEBAR_HEIGHT: f32 = 46.;
 const TOAST_DURATION: Duration = Duration::from_secs(6);
+/// How long a change's toast waits for the mail service before it goes anyway.
+const PENDING_TOAST_LIMIT: Duration = Duration::from_secs(30);
+/// What an Undo that came too late says.
+const UNDO_FAILED: &str = "This change can't be undone.";
+
+/// What a change does to the window once it is done, or once its undo fails.
+type AfterChange = Box<dyn FnOnce(&mut MailWindow, &mut Context<MailWindow>)>;
 /// How long the previous conversation stays up while the next one loads.
 const LOADING_DELAY: Duration = Duration::from_millis(150);
 
@@ -104,11 +113,25 @@ enum Status {
 }
 
 struct Toast {
+    /// Numbers the toasts shown, so the stack fades in a new message in the same place.
+    version: u64,
     text: SharedString,
-    /// For a change to mail, the mail service's undo token. For a sent message, the schedule
-    /// that Undo cancels.
-    undo_token: Option<String>,
+    undo: Option<ToastUndo>,
+    /// The conversations whose change the toast's Undo undoes, by key.
+    covers: HashSet<String>,
+    /// Hides the toast after `TOAST_DURATION`. A toast whose Undo waits for the mail service
+    /// starts it once the service answers.
     _dismiss: Task<()>,
+}
+
+/// What a toast's Undo undoes.
+#[derive(Debug, Clone, PartialEq)]
+enum ToastUndo {
+    /// A change to mail the mail service is still making, by its number in `action_sequence`.
+    /// Pressing Undo now undoes it once the service hands back a token.
+    Pending(u64),
+    /// The mail service's undo token for a change it has made.
+    Ready(String),
 }
 
 pub struct MailWindow {
@@ -150,6 +173,15 @@ pub struct MailWindow {
     syncing: bool,
     sync_error: Option<SharedString>,
     toast: Option<Toast>,
+    /// Numbers the toasts shown.
+    toast_sequence: u64,
+    /// How the toasts come and go.
+    toast_motion: toasts::ToastMotion,
+    /// Numbers the changes to mail, so a change's result updates only its own toast.
+    action_sequence: u64,
+    /// The changes whose Undo was pressed before the mail service finished them, each undone as
+    /// soon as it has.
+    undo_requested: HashSet<u64>,
     /// Sent messages' notices, kept apart from `toast` like the Electron app's delivery
     /// notices, oldest first.
     deliveries: Vec<delivery::DeliveryNotice>,
@@ -327,6 +359,10 @@ impl MailWindow {
             syncing: false,
             sync_error: None,
             toast: None,
+            toast_sequence: 0,
+            toast_motion: Default::default(),
+            action_sequence: 0,
+            undo_requested: HashSet::new(),
             deliveries: Vec::new(),
             delivery_sequence: 0,
             composer: None,
@@ -1651,45 +1687,117 @@ impl MailWindow {
     }
 
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(token) = self
-            .toast
-            .as_mut()
-            .and_then(|toast| toast.undo_token.take())
-        else {
+        let Some(undo) = self.toast.as_mut().and_then(|toast| toast.undo.take()) else {
             return;
         };
         self.toast = None;
+        match undo {
+            ToastUndo::Ready(token) => self.send_undo(token, None, cx),
+            ToastUndo::Pending(action) => {
+                log::debug!("undo waits for change {action}");
+                self.undo_requested.insert(action);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks the mail service to undo a change, and reloads the list once it has. If the change
+    /// can't be undone, a notice says so and `failed` runs.
+    fn send_undo(&mut self, token: String, failed: Option<AfterChange>, cx: &mut Context<Self>) {
+        log::debug!("undo");
         let request = self
             .bridge
             .request::<Value>("fluxmail:mail:undo", json!({ "token": token }));
         cx.spawn(async move |this, cx| {
             let result = request.await;
-            this.update(cx, |this, cx| match result {
-                Ok(_) => this.refresh_threads(cx),
-                Err(error) => this.show_toast(error.to_string(), None, cx),
+            this.update(cx, |this, cx| {
+                // The service keeps only the latest change's undo, so an earlier one comes back
+                // not undone.
+                let undone = match result {
+                    Ok(result) if result["undone"].as_bool() != Some(false) => true,
+                    Ok(_) => {
+                        this.show_notice(UNDO_FAILED.into(), cx);
+                        false
+                    }
+                    Err(error) => {
+                        this.show_notice(error.to_string(), cx);
+                        false
+                    }
+                };
+                if let Some(failed) = failed.filter(|_| !undone) {
+                    failed(this, cx);
+                }
+                this.refresh_threads(cx);
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Shows a toast. A message without an Undo of its own, such as an error, goes in a notice
+    /// above a toast that has one instead of taking its Undo away.
+    fn show_toast(&mut self, text: String, undo: Option<ToastUndo>, cx: &mut Context<Self>) {
+        if undo.is_none()
+            && self
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.undo.is_some())
+        {
+            return self.show_notice(text, cx);
+        }
+        self.show_toast_covering(text, undo, HashSet::new(), cx);
+    }
+
+    /// Shows a toast whose Undo undoes the change to the conversations it `covers`.
+    fn show_toast_covering(
+        &mut self,
+        text: String,
+        undo: Option<ToastUndo>,
+        covers: HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        log::debug!(
+            "toast {text:?}, undo {}",
+            match undo {
+                Some(ToastUndo::Pending(_)) => "pending",
+                Some(ToastUndo::Ready(_)) => "ready",
+                None => "none",
+            }
+        );
+        let pending = matches!(undo, Some(ToastUndo::Pending(_)));
+        self.toast_sequence += 1;
+        self.toast = Some(Toast {
+            version: self.toast_sequence,
+            text: text.into(),
+            undo,
+            covers,
+            _dismiss: Task::ready(()),
+        });
+        // A change's toast stays until the mail service answers, unless it never does.
+        self.dismiss_toast_later(
+            if pending {
+                PENDING_TOAST_LIMIT
+            } else {
+                TOAST_DURATION
+            },
+            cx,
+        );
         cx.notify();
     }
 
-    fn show_toast(&mut self, text: String, undo_token: Option<String>, cx: &mut Context<Self>) {
-        log::debug!("toast {text:?}, undo {}", undo_token.is_some());
+    /// Hides the toast after `duration`, unless another replaces it first.
+    fn dismiss_toast_later(&mut self, duration: Duration, cx: &mut Context<Self>) {
         let dismiss = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST_DURATION).await;
+            cx.background_executor().timer(duration).await;
             this.update(cx, |this, cx| {
                 this.toast = None;
                 cx.notify();
             })
             .ok();
         });
-        self.toast = Some(Toast {
-            text: text.into(),
-            undo_token,
-            _dismiss: dismiss,
-        });
-        cx.notify();
+        if let Some(toast) = self.toast.as_mut() {
+            toast._dismiss = dismiss;
+        }
     }
 
     fn count_for(&self, mailbox: Mailbox) -> Option<u32> {
@@ -2364,88 +2472,26 @@ impl MailWindow {
         )
     }
 
-    /// The sent message's notice above the latest toast, in the window's bottom right corner, as
+    /// The sent messages' notices above the latest toast, in the window's bottom right corner, as
     /// in the Electron app.
-    fn render_toasts(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        if self.toast.is_none() && self.deliveries.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .absolute()
-                .bottom(px(18.))
-                .right(px(20.))
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(8.))
-                .children(self.render_deliveries(cx))
-                .children(self.toast.as_ref().map(|toast| {
-                    self.render_toast(
-                        "toast".into(),
-                        toast.text.clone(),
-                        toast.undo_token.is_some().then(|| {
-                            let undo = cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.undo(&Undo, window, cx)
-                            });
-                            ("Undo", undo)
-                        }),
-                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.toast = None;
-                            cx.notify();
-                        }),
-                    )
-                })),
-        )
-    }
-
-    /// A notice in the bottom right corner, with a button such as Undo when `action` is given
-    /// and one that dismisses it, as the Electron app's toasts have.
-    fn render_toast(
-        &self,
-        id: gpui::ElementId,
-        text: SharedString,
-        action: Option<(
-            &'static str,
-            impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        )>,
-        on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> impl IntoElement {
-        let theme = self.theme;
-        div()
-            .id(id)
-            .occlude()
-            .px(px(16.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(16.))
-            .rounded(px(10.))
-            .shadow_lg()
-            .bg(if theme.dark {
-                theme.field
-            } else {
-                gpui::rgb(0x232323)
-            })
-            .text_color(gpui::rgb(0xf5f5f5))
-            .text_size(px(13.))
-            .child(text)
-            .children(action.map(|(label, on_click)| {
-                div()
-                    .id("action")
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(gpui::rgb(0x9eb7ff))
-                    .child(label)
-                    .on_click(on_click)
-            }))
-            .child(
-                div()
-                    .id("dismiss")
-                    .text_color(gpui::rgb(0xb5b5b5))
-                    .hover(|button| button.text_color(gpui::rgb(0xf5f5f5)))
-                    .child("×")
-                    .on_click(on_dismiss),
-            )
+    fn render_toasts(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut entries = self.delivery_toasts(cx);
+        entries.extend(self.toast.as_ref().map(|toast| toasts::ToastEntry {
+            key: "toast".into(),
+            version: toast.version.to_string().into(),
+            text: toast.text.clone(),
+            action: toast.undo.is_some().then(|| {
+                let undo: toasts::Handler = Rc::new(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.undo(&Undo, window, cx)),
+                );
+                ("Undo", undo)
+            }),
+            on_dismiss: Rc::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toast = None;
+                cx.notify();
+            })),
+        }));
+        self.render_toast_stack(entries, cx)
     }
 }
 
