@@ -30,6 +30,7 @@ mod draft;
 mod find;
 mod labels;
 mod menu;
+mod panes;
 mod reply;
 mod row_actions;
 mod row_menu;
@@ -50,6 +51,7 @@ pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind,
 pub use find::FindInConversation;
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
+pub use panes::{Panes, ToggleSidebar};
 use search::Suggestions;
 use selection::CheckState;
 use settings::Settings;
@@ -235,6 +237,12 @@ pub struct MailWindow {
     view_syncing: bool,
     /// The find bar, while find in the conversation is open.
     find: Option<find::FindBar>,
+    /// The panes' widths and which are hidden.
+    panes: panes::PaneLayout,
+    /// The file the layout saves to.
+    panes_file: Option<Arc<panes::LayoutFile>>,
+    /// The pane whose edge is being dragged.
+    pane_drag: Option<panes::PaneDrag>,
     update_status: updates::UpdateStatus,
     /// Loads the conversations around the open one, replaced whenever either changes.
     prefetch: Task<()>,
@@ -247,6 +255,7 @@ impl MailWindow {
         bridge: Arc<Bridge>,
         notices: mpsc::UnboundedReceiver<Notice>,
         demo: Option<Vec<Step>>,
+        panes: Panes,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -401,6 +410,9 @@ impl MailWindow {
             find: None,
             update_status: Default::default(),
             prefetch: Task::ready(()),
+            panes: panes.layout,
+            panes_file: panes.file,
+            pane_drag: None,
             _search: search_events,
             _tasks: tasks,
         }
@@ -531,7 +543,7 @@ impl MailWindow {
                     cx.background_executor().timer(duration).await;
                     continue;
                 }
-                if let Step::Click(x, y) | Step::Point(x, y) = step {
+                if let Step::Click(x, y) | Step::DoubleClick(x, y) | Step::Point(x, y) = step {
                     draw_now(cx);
                     let Ok(Some((window, height))) = this.update_in(cx, |this, window, _| {
                         let ns_window = this.reader.as_ref()?.ns_window()?;
@@ -541,8 +553,13 @@ impl MailWindow {
                     };
                     // SAFETY: `window` is the live window this view is in, on the main thread.
                     unsafe {
-                        if matches!(step, Step::Click(..)) {
-                            crate::native_events::click(&window, x, y, height);
+                        if let Step::Click(..) | Step::DoubleClick(..) = step {
+                            let clicks = if matches!(step, Step::DoubleClick(..)) {
+                                2
+                            } else {
+                                1
+                            };
+                            crate::native_events::click(&window, x, y, height, clicks);
                         } else {
                             crate::native_events::point(&window, x, y, height);
                         }
@@ -633,6 +650,7 @@ impl MailWindow {
                     | Step::Press(_)
                     | Step::Shortcut(_)
                     | Step::Click(..)
+                    | Step::DoubleClick(..)
                     | Step::Point(..)
                     | Step::Drag(..) => {}
                     Step::OpenSettings => this.open_settings(&OpenSettings, window, cx),
@@ -1811,7 +1829,38 @@ impl MailWindow {
         (count > 0).then_some(count)
     }
 
-    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Compose, in the sidebar's titlebar or, while the sidebar is hidden, the list's.
+    fn compose_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        div()
+            .id("compose")
+            .size(px(31.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .text_color(theme.muted)
+            .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_compose(&Compose, window, cx)
+            }))
+            .tooltip(tooltip::Tooltip::build("Compose", Some("C")))
+            .child(svg().path("icons/pencil.svg").size(px(16.)).text_color(
+                if self.composer.is_some() {
+                    theme.ink
+                } else {
+                    theme.muted
+                },
+            ))
+    }
+
+    fn render_sidebar(
+        &self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         let account =
             self.bootstrap
@@ -1828,7 +1877,7 @@ impl MailWindow {
                 });
         div()
             .flex_none()
-            .w(px(228.))
+            .w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -1843,31 +1892,10 @@ impl MailWindow {
                     .flex()
                     .items_center()
                     .justify_end()
+                    .gap(px(2.))
                     .px(px(8.))
-                    .child(
-                        div()
-                            .id("compose")
-                            .size(px(31.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .text_color(theme.muted)
-                            .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_compose(&Compose, window, cx)
-                            }))
-                            .child(svg().path("icons/pencil.svg").size(px(16.)).text_color(
-                                if self.composer.is_some() {
-                                    theme.ink
-                                } else {
-                                    theme.muted
-                                },
-                            )),
-                    ),
+                    .child(self.sidebar_toggle(cx))
+                    .child(self.compose_button(cx)),
             )
             .children(account.map(|account| {
                 div()
@@ -2134,12 +2162,18 @@ impl MailWindow {
             .into_any_element()
     }
 
-    fn render_list(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(
+        &self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = self.theme;
         let count = self.threads.len();
+        let sidebar_hidden = self.panes.sidebar_collapsed;
         div()
             .flex_none()
-            .w(px(410.))
+            .w(px(width))
             .h_full()
             .flex()
             .flex_col()
@@ -2153,8 +2187,18 @@ impl MailWindow {
                     .flex_none()
                     .px(px(12.))
                     .pt(px(8.))
+                    .flex()
+                    .items_start()
+                    .gap(px(4.))
+                    // With the sidebar hidden, its buttons move here, right of the traffic lights.
+                    .when(sidebar_hidden, |bar| {
+                        bar.pl(px(panes::TRAFFIC_LIGHTS_INSET))
+                            .child(self.sidebar_buttons(cx))
+                    })
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .relative()
                             .child(self.search.clone())
                             .children(self.render_search_suggestions(window, cx)),
@@ -2385,11 +2429,20 @@ impl MailWindow {
                         .when(self.reader_shown(), |pane| {
                             // The web view sizes itself to its parent, so the parent needs a
                             // definite size rather than one that flex layout works out.
-                            pane.child(div().flex_1().min_h(px(140.)).relative().child(
-                                div().absolute().inset_0().children(
-                                    self.reader.as_ref().map(|reader| reader.view.clone()),
+                            // Inset from the left, where the list's handle takes presses.
+                            pane.child(
+                                div().flex_1().min_h(px(140.)).relative().child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .right_0()
+                                        .left(px(panes::READER_INSET))
+                                        .children(
+                                            self.reader.as_ref().map(|reader| reader.view.clone()),
+                                        ),
                                 ),
-                            ))
+                            )
                         })
                         .children(self.draft.as_ref().map(|draft| {
                             div()
@@ -2753,6 +2806,7 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::focus_search))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_compose))
+            .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(|this, _: &Reply, window, cx| {
                 this.open_reply(compose::ReplyKind::Reply, window, cx)
             }))
@@ -2779,15 +2833,23 @@ impl Render for MailWindow {
                 .child(self.render_onboarding(cx))
                 .children(account_setup)
                 .children(self.render_toasts(cx)),
-            _ => root
-                .child(self.render_sidebar(window, cx))
-                .child(self.render_list(window, cx))
-                .child(self.render_reading_pane(cx))
-                .children(self.render_settings(window, cx))
-                .children(account_setup)
-                .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
-                .children(self.render_toasts(cx))
-                .children(self.render_menu(window, cx)),
+            _ => {
+                let widths = self.panes.widths(f32::from(window.viewport_size().width));
+                let sidebar = widths
+                    .sidebar
+                    .map(|width| self.render_sidebar(width, window, cx).into_any_element());
+                let list = self.render_list(widths.list, window, cx).into_any_element();
+                root.children(sidebar)
+                    .child(list)
+                    .child(self.render_reading_pane(cx))
+                    .children(self.render_pane_handles(widths, cx))
+                    .children(self.render_pane_drag(cx))
+                    .children(self.render_settings(window, cx))
+                    .children(account_setup)
+                    .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
+                    .children(self.render_toasts(cx))
+                    .children(self.render_menu(window, cx))
+            }
         }
     }
 }

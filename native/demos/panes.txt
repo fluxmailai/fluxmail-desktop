@@ -1,0 +1,46 @@
+# The sidebar's and the list's right edges drag, and the sidebar hides and shows from its button
+# or [. The sidebar starts 228 wide and the list 410, so their edges are at x 228 and 638.
+wait 1500
+open 0
+wait 800
+# The sidebar's edge to 290 wide, then the list's, now at 700, past its narrowest of 330.
+point 228 400
+wait 600
+drag 228 400 290 400
+wait 600
+drag 701 400 563 400
+wait 800
+# A double click on the list's edge, now at 620, puts it back to 410 wide.
+double-click 621 400
+wait 800
+# A quick click on an edge leaves nothing behind: the next click opens the third row.
+click 291 300
+wait 300
+click 450 270
+wait 800
+# Hide sidebar, left of Compose, then Show sidebar from the list's titlebar.
+point 234 23
+wait 1000
+click 234 23
+wait 900
+point 93 24
+wait 1000
+click 93 24
+wait 900
+# The list doesn't hide: dragged far left, it stops at its narrowest.
+drag 701 400 420 400
+wait 900
+# Dragging the sidebar's edge well past its narrowest hides it, and [ shows it at its old width.
+drag 291 400 120 400
+wait 900
+keys [
+wait 900
+appearance dark
+wait 900
+point 291 400
+wait 900
+keys [
+wait 900
+keys [
+wait 900
+quit

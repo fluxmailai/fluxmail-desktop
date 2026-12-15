@@ -180,7 +180,7 @@ pub unsafe fn point(window: &AnyObject, x: f64, y: f64, content_height: f64) {
 ///
 /// # Safety
 /// `window` must be a live `NSWindow`, used on the main thread.
-pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
+pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64, clicks: isize) {
     // AppKit measures window locations from the bottom left corner.
     let location = CGPoint {
         x,
@@ -195,7 +195,10 @@ pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
             let content: Retained<AnyObject> = msg_send![window, contentView];
             msg_send![&*content, hitTest: location]
         };
-        for kind in [LEFT_MOUSE_DOWN, LEFT_MOUSE_UP] {
+        // A double click is two presses, the second counting two, as AppKit reports them.
+        let presses = (1..=clicks.max(1))
+            .flat_map(|count| [(LEFT_MOUSE_DOWN, count), (LEFT_MOUSE_UP, count)]);
+        for (kind, count) in presses {
             let event: Option<Retained<AnyObject>> = msg_send![
                 class!(NSEvent),
                 mouseEventWithType: kind,
@@ -205,7 +208,7 @@ pub unsafe fn click(window: &AnyObject, x: f64, y: f64, content_height: f64) {
                 windowNumber: window_number(window),
                 context: std::ptr::null::<AnyObject>(),
                 eventNumber: 0isize,
-                clickCount: 1isize,
+                clickCount: count,
                 pressure: 1f32
             ];
             let Some(event) = event else { continue };

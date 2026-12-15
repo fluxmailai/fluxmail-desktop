@@ -24,6 +24,7 @@ const ICONS = [
   "minus",
   "monitor",
   "moon",
+  "panel-left",
   "paperclip",
   "pencil",
   "redo-2",

@@ -13,7 +13,7 @@
 //! text), `kill-reader` (ends WebKit's content process, as a crash would), `save <n>` (opens the
 //! save panel for the open conversation's nth file), `save-to <n> <path>` (saves it there without
 //! the panel), `click <x> <y>` (an AppKit click at that point
-//! in the window, in points from its top left corner), `drag <x> <y> <to x> <to y>` (presses
+//! in the window, in points from its top left corner, or two with `double-click`), `drag <x> <y> <to x> <to y>` (presses
 //! there, moves to the second point in steps and lets go), `settings` (opens Settings), `setting
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
 //! `setting undo-send 20`), `license <key>` (types a key into the license field and presses
@@ -56,6 +56,7 @@ pub enum Step {
     /// Logs the text on the general pasteboard.
     DumpClipboard,
     Click(f64, f64),
+    DoubleClick(f64, f64),
     /// Moves the pointer to a point in the window without clicking, showing hover styles and
     /// tooltips there.
     Point(f64, f64),
@@ -260,6 +261,12 @@ fn parse(line: &str) -> Result<Step> {
                 .split_once(' ')
                 .context("click takes an x and a y")?;
             Step::Click(x.parse()?, y.trim().parse()?)
+        }
+        "double-click" => {
+            let (x, y) = argument
+                .split_once(' ')
+                .context("double-click takes an x and a y")?;
+            Step::DoubleClick(x.parse()?, y.trim().parse()?)
         }
         "point" => {
             let (x, y) = argument
