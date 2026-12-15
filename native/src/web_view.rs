@@ -68,10 +68,12 @@ impl WebView {
     /// Creates a web view that shows `shell`, a page whose policy allows no script loads, with
     /// `page_script` injected once it has loaded. The page posts messages as JSON strings to
     /// `window.webkit.messageHandlers.fluxmail`, and a script that posts `{"type":"loaded"}`
-    /// runs after `page_script`.
+    /// runs after `page_script`. `start_script`, if any, runs before the page draws anything,
+    /// for what must be right in its first frame, such as its colors.
     pub fn new(
         shell: &'static str,
         page_script: &str,
+        start_script: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(Self, mpsc::UnboundedReceiver<WebEvent>)> {
@@ -84,7 +86,18 @@ impl WebView {
             let configuration: Retained<AnyObject> = msg_send![configuration, init];
             let content_controller: Retained<AnyObject> =
                 msg_send![&*configuration, userContentController];
+            const AT_DOCUMENT_START: isize = 0;
             const AT_DOCUMENT_END: isize = 1;
+            if let Some(start_script) = start_script {
+                let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
+                let script: Retained<AnyObject> = msg_send![
+                    script,
+                    initWithSource: &*ns_string(start_script),
+                    injectionTime: AT_DOCUMENT_START,
+                    forMainFrameOnly: true
+                ];
+                let _: () = msg_send![&*content_controller, addUserScript: &*script];
+            }
             let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
             let script: Retained<AnyObject> = msg_send![
                 script,

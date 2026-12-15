@@ -130,11 +130,18 @@ pub struct EditorView {
 }
 
 impl EditorView {
+    /// Creates the editor in `theme`'s colors, saying `placeholder` while it is empty. The shell
+    /// page is white until told otherwise, and what the shell sends once the page has loaded
+    /// arrives after its first frame, so both also go in before the page draws: without them a
+    /// dark composer flashes white, and a reply first says "Write a message".
     pub fn new(
+        theme: &Theme,
+        placeholder: Option<&str>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(Self, LocalBoxStream<'static, EditorMessage>)> {
-        let (web, events) = WebView::new(SHELL, EDITOR, window, cx)?;
+        let start = start_script(theme, placeholder);
+        let (web, events) = WebView::new(SHELL, EDITOR, Some(&start), window, cx)?;
         let messages = events
             .filter_map(|event| {
                 future::ready(match event {
@@ -239,6 +246,27 @@ impl EditorView {
     }
 }
 
+/// A script that sets the shell page's color variables from `theme` before it draws, and leaves
+/// `placeholder` where `src/editor/main.ts` reads it when it starts. The variables are the ones
+/// its `setTheme` sets.
+fn start_script(theme: &Theme, placeholder: Option<&str>) -> String {
+    let colors = json!({
+        "--background": css(theme.paper),
+        "--ink": css(theme.ink),
+        "--muted": css(theme.muted),
+        "--muted-faint": css(theme.muted_faint),
+        "--accent": css(theme.accent),
+        "--hairline": css(theme.hairline),
+        "--field": css(theme.field),
+    });
+    let placeholder = json!(placeholder);
+    format!(
+        "(() => {{ const style = document.documentElement.style; \
+         for (const [name, value] of Object.entries({colors})) style.setProperty(name, value); \
+         window.fluxmailStart = {{ placeholder: {placeholder} }}; }})();"
+    )
+}
+
 fn css(color: Rgba) -> String {
     let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
     format!(
@@ -298,6 +326,16 @@ mod tests {
                 key: EditorKey::Send
             }
         ));
+    }
+
+    #[test]
+    fn colors_the_page_before_it_draws() {
+        let script = start_script(&Theme::dark(), Some("Write a reply"));
+        assert!(script.contains(r#""--background":"rgba("#));
+        assert!(script.contains(r#""--muted-faint":"rgba("#));
+        assert!(script.contains("document.documentElement.style"));
+        assert!(script.contains(r#"{ placeholder: "Write a reply" }"#));
+        assert!(start_script(&Theme::light(), None).contains("{ placeholder: null }"));
     }
 
     #[test]

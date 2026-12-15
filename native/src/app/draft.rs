@@ -359,6 +359,7 @@ impl MailWindow {
             .map(|bootstrap| bootstrap.accounts.clone())
             .unwrap_or_default();
         let images = self.image_policy();
+        let known_senders = self.known_senders.clone();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(
                 bridge,
@@ -370,7 +371,7 @@ impl MailWindow {
                 cx,
             );
             composer.set_image_policy(images);
-            composer.load_senders(accounts, None, cx);
+            composer.load_senders(accounts, None, &known_senders, cx);
             composer
         });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {

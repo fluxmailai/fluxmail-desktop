@@ -436,7 +436,7 @@ fn standard(delta: f32) -> f32 {
 }
 
 /// CSS's `cubic-bezier()` timing function: the curve's y where its x is `delta`.
-fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 {
+pub(super) fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32) -> impl Fn(f32) -> f32 {
     // Each coordinate is a cubic in t with ends at 0 and 1.
     let curve = |a: f32, b: f32, t: f32| {
         let u = 1. - t;

@@ -5,6 +5,10 @@
 
 mod sender;
 
+pub use sender::KnownSenders;
+
+use super::composer_motion as motion;
+
 use std::{sync::Arc, time::Duration};
 
 use futures::{
@@ -12,10 +16,10 @@ use futures::{
     future::{LocalBoxFuture, Shared},
 };
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, Focusable as _,
-    FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, div,
-    prelude::FluentBuilder as _, px, rgba, svg,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId,
+    Entity, EventEmitter, Focusable as _, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, actions, div, prelude::FluentBuilder as _, px, rgba, svg,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -157,6 +161,17 @@ pub enum ReplyKind {
     Reply,
     ReplyAll,
     Forward,
+}
+
+impl ReplyKind {
+    /// What the empty message says, as in the Electron quick reply.
+    fn placeholder(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Reply => "Write a reply",
+            Self::ReplyAll => "Reply to everyone",
+            Self::Forward => "Add a message",
+        })
+    }
 }
 
 /// A reply or forward of one message, with the fields the Electron reading pane starts it with.
@@ -302,6 +317,8 @@ pub struct Composer {
     /// Whether the message being sent goes at a chosen time, for the Send button's label.
     scheduling: bool,
     draft_id: Option<String>,
+    /// Set once the composer has closed, while it animates out.
+    closing: bool,
     /// Counts changes, so a save knows whether the draft changed again while it ran.
     revision: u64,
     saved_revision: u64,
@@ -371,7 +388,11 @@ impl Composer {
             })
         })
         .collect();
-        let (editor, messages) = match EditorView::new(window, cx) {
+        let placeholder = match &seed {
+            Seed::Reply(reply) => reply.kind.placeholder(),
+            _ => None,
+        };
+        let (editor, messages) = match EditorView::new(&theme, placeholder, window, cx) {
             Ok((mut editor, messages)) => {
                 editor.view.set_background(theme.paper, cx);
                 editor.set_theme(&theme);
@@ -423,6 +444,7 @@ impl Composer {
             quoted: None,
             images: ImagePolicy::default(),
             draft_id: None,
+            closing: false,
             revision: 0,
             saved_revision: 0,
             save: None,
@@ -499,6 +521,12 @@ impl Composer {
                     || fields.cc.trim() != reply.cc.trim()
                     || !fields.bcc.trim().is_empty()
                     || fields.subject != reply.subject))
+    }
+
+    /// Marks the composer as closed, for the animation that takes it away.
+    pub fn set_closing(&mut self, cx: &mut Context<Self>) {
+        self.closing = true;
+        cx.notify();
     }
 
     pub fn draft_id(&self) -> Option<&str> {
@@ -654,11 +682,9 @@ impl Composer {
                         editor.set_quoted(quoted);
                     }
                     if let Some(reply) = &self.reply {
-                        editor.set_placeholder(match reply.kind {
-                            ReplyKind::Reply => "Write a reply",
-                            ReplyKind::ReplyAll => "Reply to everyone",
-                            ReplyKind::Forward => "Add a message",
-                        });
+                        if let Some(placeholder) = reply.kind.placeholder() {
+                            editor.set_placeholder(placeholder);
+                        }
                         focus = first && !reply.shows_fields();
                     }
                     if let Some(draft) = self.pending_draft.take() {
@@ -1680,10 +1706,20 @@ impl Composer {
                 )
                 .child(send);
         }
+        let status = self.status();
         footer
             .child(send)
             .child(tools)
             .child(div().flex_1())
+            .when(self.mode == Mode::Draft && !status.is_empty(), |footer| {
+                footer.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(9.))
+                        .text_color(theme.muted)
+                        .child(status),
+                )
+            })
             .child(super::icon_button(
                 "discard",
                 "icons/trash.svg",
@@ -1703,8 +1739,9 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let status = self.status();
+        // A saved draft in the reading pane has no header: its save status sits in the footer.
         let header = match self.mode {
-            Mode::Reply => None,
+            Mode::Reply | Mode::Draft => None,
             Mode::Dialog => Some(
                 div().min_h(px(46.)).pl(px(17.)).pr(px(9.)).child(
                     div()
@@ -1715,21 +1752,6 @@ impl Render for Composer {
                         .font_weight(FontWeight::MEDIUM)
                         .child(self.title(cx)),
                 ),
-            ),
-            Mode::Draft => Some(
-                div()
-                    .min_h(px(40.))
-                    .px(px(17.))
-                    .border_b_1()
-                    .border_color(theme.hairline_soft)
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight(680.))
-                            .text_color(theme.danger)
-                            .child("Draft"),
-                    ),
             ),
         }
         .map(|header| {
@@ -1840,23 +1862,59 @@ impl Render for Composer {
         let viewport = window.viewport_size();
         let width = (viewport.width - px(48.)).min(px(670.));
         let height = (viewport.height - px(70.)).min(px(690.));
-        let backdrop = if theme.dark {
+        let backdrop: Rgba = if theme.dark {
             rgba(0x0000008f)
         } else {
             rgba(0x191b1857)
         };
+        // The dialog rises over a backdrop that darkens in, and sinks as it clears. Its message
+        // is a web view, which opacity doesn't reach, so the panel moves instead of fading.
+        let entity = cx.entity_id().as_u64();
+        let name = if self.closing {
+            "compose-out"
+        } else {
+            "compose-in"
+        };
+        let rise = 20.;
+        let closing = self.closing;
+        // How far in the dialog is, from 0 to 1, at `delta` through the animation.
+        let shown = move |delta: f32| if closing { 1. - delta } else { delta };
+        let panel = panel
+            .w(width)
+            .h(height)
+            .rounded(px(17.))
+            .shadow_lg()
+            .relative()
+            .with_animation(
+                ElementId::NamedInteger(format!("{name}-panel").into(), entity),
+                Animation::new(motion::DURATION).with_easing(motion::easing),
+                move |panel, delta| panel.top(px(rise * (1. - shown(delta)))),
+            );
         div()
             .id("compose-backdrop")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(backdrop)
             .flex()
             .items_end()
             .justify_end()
             .p(px(24.))
             .child(super::titlebar_drag("compose-titlebar-drag", window, cx))
-            .child(panel.w(width).h(height).rounded(px(17.)).shadow_lg())
+            .child(panel)
+            // A dialog that has closed takes no input while it goes.
+            .when(closing, |backdrop| {
+                backdrop.child(div().absolute().inset_0().occlude())
+            })
+            .with_animation(
+                ElementId::NamedInteger(name.into(), entity),
+                Animation::new(motion::DURATION).with_easing(motion::easing),
+                move |element, delta| {
+                    element.bg(Rgba {
+                        a: backdrop.a * shown(delta),
+                        ..backdrop
+                    })
+                },
+            )
             .into_any_element()
     }
 }
@@ -2086,10 +2144,11 @@ impl super::MailWindow {
         self.menu = None;
         let accounts = bootstrap.accounts.clone();
         let images = self.image_policy();
+        let known_senders = self.known_senders.clone();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(bridge, theme, account_id, delay, seed, window, cx);
             composer.set_image_policy(images);
-            composer.load_senders(accounts, None, cx);
+            composer.load_senders(accounts, None, &known_senders, cx);
             composer
         });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
@@ -2118,7 +2177,9 @@ impl super::MailWindow {
             ComposerEvent::Closed => log::debug!("composer closed"),
             ComposerEvent::Delivered(delivery) => self.show_delivered(delivery, cx),
         }
-        self.composer = None;
+        if let Some((composer, _)) = self.composer.take() {
+            self.keep_closing(composer, motion::Closing::Dialog, cx);
+        }
         window.focus(&self.focus, cx);
         self.load_bootstrap(false, cx);
         self.reload_threads(cx);
