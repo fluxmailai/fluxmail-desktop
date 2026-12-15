@@ -10,12 +10,16 @@ use serde_json::{Value, json};
 use super::{
     MailWindow,
     compose::{Composer, ComposerEvent, Delivery, ReplyKind, ReplySeed, Seed, release_attachments},
+    composer_motion::Closing,
     draft::Then,
 };
 
 pub(super) struct OpenReply {
     pub kind: ReplyKind,
     pub composer: Entity<Composer>,
+    /// Whether it rises out of the Reply and Forward buttons, which it does unless it took the
+    /// place of another reply.
+    pub rises: bool,
     _events: Subscription,
 }
 
@@ -167,7 +171,6 @@ impl MailWindow {
                     this.open_reply(kind, window, cx)
                 });
             }
-            self.reply = None;
         }
         let start = match kind {
             ReplyKind::Reply => context.options.reply.clone(),
@@ -199,7 +202,9 @@ impl MailWindow {
         let (Some(attachments), ReplyKind::Forward) = (attachments, kind) else {
             return self.show_reply(seed, window, cx);
         };
-        // A forward carries the message's files, downloaded first as in the Electron app.
+        // A forward carries the message's files, downloaded first as in the Electron app. The
+        // reply it replaces goes meanwhile. One that doesn't wait takes the other's place at once.
+        self.reply = None;
         let prepare = self.bridge.request::<Vec<Value>>(
             "fluxmail:attachment:prepare",
             json!({
@@ -256,6 +261,7 @@ impl MailWindow {
             .collect();
         let reply_to = (kind != ReplyKind::Forward).then_some(&context.message);
         let images = self.image_policy();
+        let known_senders = self.known_senders.clone();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(
                 bridge,
@@ -267,7 +273,7 @@ impl MailWindow {
                 cx,
             );
             composer.set_image_policy(images);
-            composer.load_senders(accounts, reply_to, cx);
+            composer.load_senders(accounts, reply_to, &known_senders, cx);
             composer
         });
         let events = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
@@ -275,9 +281,12 @@ impl MailWindow {
         });
         log::debug!("{kind:?} opened");
         self.menu = None;
+        let rises = self.reply.is_none();
+        self.closing_reply = None;
         self.reply = Some(OpenReply {
             kind,
             composer,
+            rises,
             _events: events,
         });
         cx.notify();
@@ -303,12 +312,16 @@ impl MailWindow {
                     && matches!(delivery, Delivery::Sent)
                     && let Some(index) = self.selected_index()
                 {
-                    self.reply = None;
+                    if let Some(reply) = self.reply.take() {
+                        self.keep_closing(reply.composer, Closing::Reply, cx);
+                    }
                     self.select_index(index, cx);
                 }
             }
         }
-        self.reply = None;
+        if let Some(reply) = self.reply.take() {
+            self.keep_closing(reply.composer, Closing::Reply, cx);
+        }
         // A send undone while the reply was open opens as a draft now.
         self.reopen_undone_draft(cx);
         window.focus(&self.focus, cx);

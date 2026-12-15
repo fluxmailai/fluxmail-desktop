@@ -159,7 +159,7 @@ impl ReaderView {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(Self, LocalBoxStream<'static, ReaderMessage>)> {
-        let (web, events) = WebView::new(SHELL, READER, window, cx)?;
+        let (web, events) = WebView::new(SHELL, READER, None, window, cx)?;
         let messages = events
             .filter_map(|event| {
                 future::ready(match event {

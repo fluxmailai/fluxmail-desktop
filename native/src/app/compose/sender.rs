@@ -2,23 +2,120 @@
 //! account sends from, shown only when there is more than one to choose. Once a draft exists the
 //! other accounts can't be chosen, since the draft belongs to its account.
 
-use std::collections::HashMap;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{Composer, field_label};
-use crate::model::Account;
+use crate::{bridge::Bridge, model::Account};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Identity {
+pub(crate) struct Identity {
     email: String,
     name: Option<String>,
+    #[serde(default)]
+    is_primary: bool,
+}
+
+/// The addresses each account sends from, as last loaded, which the window keeps for its
+/// composers. Asking the mail service takes a round trip, and for a Gmail account a request to
+/// Google the first time in ten minutes, so a composer starts from these and From shows in its
+/// first frame instead of appearing once the answer arrives.
+#[derive(Clone, Default)]
+pub struct KnownSenders(Rc<RefCell<Known>>);
+
+#[derive(Default)]
+struct Known {
+    known: HashMap<String, Vec<Identity>>,
+    /// The accounts [`KnownSenders::prefetch`] has asked about, whether or not they answered. A
+    /// composer that opens still asks for its account.
+    prefetched: HashSet<String>,
+}
+
+impl KnownSenders {
+    /// Loads the addresses of the accounts in `accounts` not asked about before. It runs whenever
+    /// the accounts load again, so an account whose addresses fail to load isn't asked again
+    /// until a composer opens for it.
+    pub fn prefetch(&self, bridge: &Bridge, accounts: &[Account], cx: &mut App) {
+        let ids: Vec<&str> = {
+            let mut senders = self.0.borrow_mut();
+            accounts
+                .iter()
+                .map(|account| account.id.as_str())
+                .filter(|id| senders.prefetched.insert((*id).to_owned()))
+                .collect()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let request = bridge.request::<Vec<AccountSenders>>(
+            "fluxmail:native:senders",
+            json!({ "accountIds": ids }),
+        );
+        let known = self.clone();
+        cx.spawn(async move |_| match request.await {
+            Ok(loaded) => known.remember(loaded),
+            Err(error) => log::warn!("the addresses to send from didn't load: {error:#}"),
+        })
+        .detach();
+    }
+
+    fn remember(&self, loaded: impl IntoIterator<Item = AccountSenders>) {
+        let known = &mut self.0.borrow_mut().known;
+        for account in loaded {
+            known.insert(account.account_id, account.identities);
+        }
+    }
+
+    fn get(&self, account_id: &str) -> Option<Vec<Identity>> {
+        self.0.borrow().known.get(account_id).cloned()
+    }
+}
+
+/// The address the engine sends from when the composer names none, as `defaultSender` in
+/// `src/shared/senders.ts` picks it: a reply goes out from the address the original was sent to,
+/// and anything else from the primary address.
+fn default_sender<'a>(
+    identities: &'a [Identity],
+    reply_to: Option<&Value>,
+) -> Option<&'a Identity> {
+    let addresses = reply_to.into_iter().flat_map(|message| {
+        let list = |field: &str| {
+            message[field]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        std::iter::once(&message["from"])
+            .chain(list("to"))
+            .chain(list("cc"))
+            .filter_map(|address| address["email"].as_str())
+            .collect::<Vec<_>>()
+    });
+    for address in addresses {
+        if let Some(identity) = identities
+            .iter()
+            .find(|identity| identity.email.eq_ignore_ascii_case(address))
+        {
+            return Some(identity);
+        }
+    }
+    identities
+        .iter()
+        .find(|identity| identity.is_primary)
+        .or(identities.first())
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,13 +195,28 @@ impl Senders {
 
 impl Composer {
     /// Loads the addresses `accounts` send from. `reply_to` is the message a reply answers,
-    /// whose recipients decide which address a reply goes out from by default.
+    /// whose recipients decide which address a reply goes out from by default. The addresses in
+    /// `known` show at once, and the answer replaces them and updates `known`.
     pub fn load_senders(
         &mut self,
         accounts: Vec<Account>,
         reply_to: Option<&Value>,
+        known: &KnownSenders,
         cx: &mut Context<Self>,
     ) {
+        for account in &accounts {
+            if let Some(identities) = known.get(&account.id) {
+                if let Some(identity) = default_sender(&identities, reply_to) {
+                    self.senders
+                        .defaults
+                        .insert(account.id.clone(), identity.email.clone());
+                }
+                self.senders
+                    .identities
+                    .insert(account.id.clone(), identities);
+            }
+        }
+        let known = known.clone();
         let ids: Vec<&str> = accounts.iter().map(|account| account.id.as_str()).collect();
         let mut input = json!({ "accountIds": ids });
         if let Some(reply_to) = reply_to {
@@ -118,11 +230,21 @@ impl Composer {
             let loaded = request.await;
             this.update(cx, |this, cx| match loaded {
                 Ok(loaded) => {
+                    known.remember(loaded.iter().map(|account| AccountSenders {
+                        account_id: account.account_id.clone(),
+                        identities: account.identities.clone(),
+                        default_email: None,
+                    }));
                     for account in loaded {
-                        if let Some(email) = account.default_email {
-                            this.senders
-                                .defaults
-                                .insert(account.account_id.clone(), email);
+                        match account.default_email {
+                            Some(email) => {
+                                this.senders
+                                    .defaults
+                                    .insert(account.account_id.clone(), email);
+                            }
+                            None => {
+                                this.senders.defaults.remove(&account.account_id);
+                            }
                         }
                         this.senders
                             .identities
@@ -308,10 +430,12 @@ mod tests {
                 Identity {
                     email: "me@a.test".into(),
                     name: Some("Me".into()),
+                    is_primary: true,
                 },
                 Identity {
                     email: "team@a.test".into(),
                     name: None,
+                    is_primary: false,
                 },
             ],
         );
@@ -332,5 +456,39 @@ mod tests {
             "a:old@a.test"
         );
         assert_eq!(senders.choices("a", "TEAM@a.test").len(), 3);
+    }
+
+    #[test]
+    fn picks_the_default_address_as_electron_does() {
+        let identities = [
+            Identity {
+                email: "team@a.test".into(),
+                name: None,
+                is_primary: false,
+            },
+            Identity {
+                email: "me@a.test".into(),
+                name: None,
+                is_primary: true,
+            },
+        ];
+        let email = |reply_to: Option<&Value>| {
+            default_sender(&identities, reply_to).map(|identity| identity.email.as_str())
+        };
+        // A new message or a forward goes out from the primary address.
+        assert_eq!(email(None), Some("me@a.test"));
+        // A reply goes out from the address the message was sent to, in any case.
+        let reply_to = json!({
+            "from": { "email": "ana@example.test" },
+            "to": [{ "email": "someone@example.test" }],
+            "cc": [{ "email": "TEAM@a.test" }],
+        });
+        assert_eq!(email(Some(&reply_to)), Some("team@a.test"));
+        let unrelated = json!({ "from": { "email": "ana@example.test" }, "to": [] });
+        assert_eq!(email(Some(&unrelated)), Some("me@a.test"));
+        assert_eq!(
+            default_sender(&[], None).map(|identity| identity.email.as_str()),
+            None
+        );
     }
 }

@@ -25,6 +25,7 @@ mod account_setup;
 mod accounts;
 mod actions;
 mod compose;
+mod composer_motion;
 mod delivery;
 mod draft;
 mod find;
@@ -46,8 +47,8 @@ mod updates;
 pub use account_setup::{
     CloseAccountSetup, Field as SetupField, KEY_CONTEXT as ACCOUNT_SETUP_KEY_CONTEXT,
 };
-use compose::Composer;
 pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind, SendMessage};
+use compose::{Composer, KnownSenders};
 pub use find::FindInConversation;
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
@@ -141,6 +142,12 @@ pub struct MailWindow {
     focus: FocusHandle,
     status: Status,
     bootstrap: Option<Bootstrap>,
+    /// The addresses each account sends from, which composers show from their first frame.
+    known_senders: KnownSenders,
+    /// A reply or a new message that has closed, kept while it animates out.
+    /// The reply goes with the ID of the conversation it was for.
+    closing_reply: Option<(Entity<Composer>, Option<String>)>,
+    closing_composer: Option<Entity<Composer>>,
     mailbox: Mailbox,
     /// The submitted search, shown instead of the mailbox until it is cleared or a mailbox opens.
     query: Option<String>,
@@ -356,6 +363,9 @@ impl MailWindow {
             focus,
             status: Status::Starting,
             bootstrap: None,
+            known_senders: KnownSenders::default(),
+            closing_reply: None,
+            closing_composer: None,
             mailbox: Mailbox::Inbox,
             query: None,
             label: None,
@@ -976,6 +986,8 @@ impl MailWindow {
             this.update(cx, |this, cx| match result {
                 Ok(bootstrap) => {
                     let before = this.reader_options();
+                    this.known_senders
+                        .prefetch(&this.bridge, &bootstrap.accounts, cx);
                     this.bootstrap = Some(bootstrap);
                     this.close_removed_accounts(cx);
                     this.status = Status::Ready;
@@ -2499,17 +2511,25 @@ impl MailWindow {
                                 .pb(px(12.))
                                 .child(draft.composer.clone())
                         }))
-                        .when(self.draft.is_none(), |pane| match &self.reply {
-                            Some(reply) => pane.child(
-                                div()
-                                    .flex_none()
-                                    .h(px(330.))
-                                    .px(px(12.))
-                                    .pt(px(8.))
-                                    .pb(px(12.))
-                                    .child(reply.composer.clone()),
-                            ),
-                            None => pane.children(self.render_reply_actions(cx)),
+                        .when(self.draft.is_none(), |pane| {
+                            match (&self.reply, &self.closing_reply) {
+                                (Some(reply), _) => {
+                                    pane.child(self.render_reply_slot(&reply.composer, reply.rises))
+                                }
+                                (None, Some((closing, thread)))
+                                    if thread.as_deref()
+                                        == self
+                                            .open_summary
+                                            .as_ref()
+                                            .map(|summary| summary.id.as_str()) =>
+                                {
+                                    let actions = self
+                                        .render_reply_actions(cx)
+                                        .map(IntoElement::into_any_element);
+                                    pane.child(self.render_closing_reply(closing, actions))
+                                }
+                                (None, _) => pane.children(self.render_reply_actions(cx)),
+                            }
                         })
                         .into_any_element()
                 }
@@ -2880,6 +2900,7 @@ impl Render for MailWindow {
                     .children(self.render_settings(window, cx))
                     .children(account_setup)
                     .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))
+                    .children(self.closing_composer.clone())
                     .children(self.render_toasts(cx))
                     .children(self.render_menu(window, cx))
             }

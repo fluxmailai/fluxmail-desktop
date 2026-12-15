@@ -130,6 +130,8 @@ declare global {
       focus(): void;
       setTheme(theme: Theme): void;
     };
+    /** What the shell sets before the page draws, so its first frame is right. */
+    fluxmailStart?: { placeholder: string | null };
     webkit?: { messageHandlers?: { fluxmail?: { postMessage(message: string): void } } };
   }
 }
@@ -143,6 +145,8 @@ const placeholder = document.getElementById("placeholder")!;
 const quotedBlock = document.getElementById("quoted")!;
 const quotedToggle = document.getElementById("quoted-toggle")!;
 const quotedContent = document.getElementById("quoted-content")!;
+// A reply says what it is from its first frame, before the shell can call `setPlaceholder`.
+if (window.fluxmailStart?.placeholder) placeholder.textContent = window.fluxmailStart.placeholder;
 let lastState = "";
 let quotedMessage: MailMessage | null = null;
 // Until the shell sends the settings, remote images stay blocked.
