@@ -15,6 +15,10 @@ use super::{
     toasts::{Handler, ToastEntry},
 };
 
+/// How long after its undo delay a sent message still shows in its conversation as it waits:
+/// time for the mail service to send it and for its sent copy to replace it.
+const SENDING_GRACE: Duration = Duration::from_secs(60);
+
 pub(super) struct DeliveryNotice {
     /// The schedule's ID while it can be canceled, and a number of its own for a sent message.
     id: SharedString,
@@ -38,6 +42,7 @@ impl MailWindow {
             Delivery::Undo {
                 schedule_id,
                 send_at,
+                draft_id,
             } => {
                 let until = chrono::DateTime::parse_from_rfc3339(send_at)
                     .ok()
@@ -50,6 +55,22 @@ impl MailWindow {
                 let id = schedule_id.clone();
                 let undo = Some((schedule_id.clone(), "Undo"));
                 self.show_delivery(id, "Message sent.", undo, until, cx);
+                // The conversation shows the message while it waits, even when a later send
+                // in the same conversation is the one its row names. It stays shown for a while
+                // after its delay, while the mail service sends it and its sent copy arrives.
+                if let Some(draft_id) = draft_id {
+                    self.pending_sends
+                        .push((schedule_id.clone(), draft_id.clone()));
+                    let schedule_id = schedule_id.clone();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(until + SENDING_GRACE).await;
+                        this.update(cx, |this, _| {
+                            this.pending_sends.retain(|(id, _)| *id != schedule_id)
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
             }
             Delivery::Scheduled {
                 schedule_id,
@@ -142,6 +163,7 @@ impl MailWindow {
             return;
         };
         let (id, schedule_id) = (notice.id.clone(), notice.schedule_id.take());
+        let undoing = notice.action == "Undo";
         let request = self.bridge.request::<Value>(
             "fluxmail:draft:cancel-scheduled",
             json!({ "scheduleId": schedule_id }),
@@ -149,9 +171,19 @@ impl MailWindow {
         cx.spawn(async move |this, cx| {
             let result = request.await;
             this.update(cx, |this, cx| match result {
-                Ok(_) => {
-                    // The draft can open in the reading pane again.
+                Ok(result) => {
+                    // The draft can open in the reading pane again, and does at once when its
+                    // conversation is open, as in the Electron app.
                     this.finished_draft = None;
+                    if let Some(schedule_id) = &schedule_id {
+                        this.pending_sends.retain(|(id, _)| id != schedule_id);
+                    }
+                    if undoing {
+                        this.reopen_draft = result["draftId"].as_str().map(str::to_string);
+                        this.reopen_started = None;
+                        this.show_open_thread_if_changed();
+                        this.reopen_undone_draft(cx);
+                    }
                     this.show_delivery(
                         id.to_string(),
                         "Sending canceled. The message is in Drafts.",

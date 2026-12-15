@@ -50,6 +50,8 @@ pub enum Delivery {
     Undo {
         schedule_id: String,
         send_at: String,
+        /// The draft that waits, which the conversation shows as the message until it goes.
+        draft_id: Option<String>,
     },
     /// Sends at the time the user chose.
     Scheduled {
@@ -91,6 +93,7 @@ impl Timing {
             (Timing::Delay(_), Some(scheduled)) => Delivery::Undo {
                 schedule_id: scheduled.schedule_id,
                 send_at: scheduled.send_at,
+                draft_id: scheduled.draft_id,
             },
             (Timing::At(_), Some(scheduled)) => Delivery::Scheduled {
                 schedule_id: scheduled.schedule_id,
@@ -257,6 +260,8 @@ struct DraftResult {
 struct ScheduledResult {
     schedule_id: String,
     send_at: String,
+    #[serde(default)]
+    draft_id: Option<String>,
 }
 
 pub struct Composer {
@@ -2338,6 +2343,7 @@ mod tests {
         let scheduled = || ScheduledResult {
             schedule_id: "s1".into(),
             send_at: "2026-12-11T20:00:00.000Z".into(),
+            draft_id: Some("d1".into()),
         };
         assert!(matches!(
             Timing::new(None, 0).delivery(None),
