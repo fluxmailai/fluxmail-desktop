@@ -25,17 +25,32 @@ pub(super) struct OpenDraft {
 /// such as opening another conversation or running an action on this one.
 pub(super) type Then = Box<dyn FnOnce(&mut MailWindow, &mut Context<MailWindow>)>;
 
-/// The conversation as the reader shows it: without drafts, except `keep_draft`, a message
-/// waiting out its undo delay.
-pub(super) fn without_drafts(thread: &Value, keep_draft: Option<&str>) -> Value {
+/// The conversation as the reader shows it: without drafts, except `keep_drafts`, messages
+/// waiting out their undo delay.
+pub(super) fn without_drafts(thread: &Value, keep_drafts: &[&str]) -> Value {
     let mut thread = thread.clone();
     if let Some(messages) = thread["messages"].as_array_mut() {
         messages.retain(|message| {
             message["flags"]["draft"] != true
-                || keep_draft.is_some_and(|keep| message["draftId"].as_str() == Some(keep))
+                || message["draftId"]
+                    .as_str()
+                    .is_some_and(|id| keep_drafts.contains(&id))
         });
     }
     thread
+}
+
+/// The ids of the messages the reader shows, as [`without_drafts`] leaves them.
+pub(super) fn shown_message_ids(thread: &Value, keep_drafts: &[&str]) -> Vec<Value> {
+    without_drafts(thread, keep_drafts)["messages"]
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|message| message["id"].clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The conversation's newest saved draft. In the Scheduled view a row names its draft, and only
@@ -49,19 +64,66 @@ fn saved_draft<'a>(thread: &'a Value, draft_id: Option<&str>) -> Option<&'a Valu
     })
 }
 
+/// The draft of `row`'s message waiting out its undo delay, which the reader shows as a message
+/// rather than a draft.
+pub(super) fn pending_send(row: &ThreadSummary) -> Option<&str> {
+    row.pending_send
+        .then_some(row.draft_id.as_deref())
+        .flatten()
+}
+
 impl MailWindow {
-    /// The draft a message waiting out its undo delay came from, which the reader shows as a
-    /// message rather than a draft.
-    pub(super) fn pending_send_draft(&self) -> Option<&str> {
-        let selected = self.selected.as_deref()?;
-        let thread = self
-            .threads
+    /// The drafts of messages waiting out their undo delay, which the reader shows as messages:
+    /// those sent from this window, and the one the open conversation's row names, as
+    /// [`pending_send`] finds it.
+    pub(super) fn pending_send_drafts(&self) -> Vec<&str> {
+        let row = self.selected.as_deref().and_then(|selected| {
+            self.threads
+                .iter()
+                .find(|thread| thread.key() == selected)
+                .and_then(pending_send)
+        });
+        self.pending_sends
             .iter()
-            .find(|thread| thread.key() == selected)?;
-        thread
-            .pending_send
-            .then_some(thread.draft_id.as_deref())
-            .flatten()
+            .map(|(_, draft_id)| draft_id.as_str())
+            .chain(row)
+            .collect()
+    }
+
+    /// Stops waiting to open an undone send's draft, as when the reading pane moves on.
+    pub(super) fn forget_undone_draft(&mut self) {
+        self.reopen_draft = None;
+        self.reopen_started = None;
+    }
+
+    /// Opens the draft of a send that was undone, as the Electron reading pane does once the
+    /// conversation is no longer waiting on it. It waits while a reply or another draft is open
+    /// under the conversation, and until the conversation has loaded with the draft in it.
+    pub(super) fn reopen_undone_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(draft_id) = self.reopen_draft.clone() else {
+            return;
+        };
+        // Opening it again in the same load would only repeat the requests in flight.
+        if self.reply.is_some()
+            || self.draft.is_some()
+            || self.reopen_started == Some(self.thread_generation)
+            || self.pending_send_drafts().contains(&draft_id.as_str())
+        {
+            return;
+        }
+        let (Some(summary), Some(thread)) = (&self.open_summary, &self.open_thread) else {
+            return;
+        };
+        if saved_draft(thread, Some(&draft_id)).is_none() {
+            return;
+        }
+        let mut summary = summary.clone();
+        // The row may still say the message waits, until the list loads again.
+        summary.pending_send = false;
+        summary.draft_id = Some(draft_id);
+        // `reopen_draft` stays until the draft shows, since a newer load drops this one.
+        self.reopen_started = Some(self.thread_generation);
+        self.load_draft(summary, self.thread_generation, cx);
     }
 
     /// Checks before the reading pane leaves the open conversation, as the Electron app's
@@ -253,7 +315,15 @@ impl MailWindow {
             seed.open["recipientFields"] = recipient_fields;
             let shown = cx.update_window(window, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    if generation != this.thread_generation || this.draft.is_some() {
+                    // A reply opened meanwhile keeps the pane, as `open_reply` keeps a draft. An
+                    // undone send's draft that this load was opening tries again once it closes.
+                    if generation != this.thread_generation
+                        || this.draft.is_some()
+                        || this.reply.is_some()
+                    {
+                        if this.reopen_started == Some(generation) {
+                            this.reopen_started = None;
+                        }
                         return false;
                     }
                     this.show_draft(summary.id, account_id, beside_messages, seed, window, cx);
@@ -313,6 +383,8 @@ impl MailWindow {
             beside_messages,
             _events: events,
         });
+        // The pane holds one draft, so an undone send waiting to open has opened, or can't.
+        self.forget_undone_draft();
         cx.notify();
     }
 
@@ -382,8 +454,46 @@ mod tests {
                 .map(|message| message["id"].as_str().unwrap().to_string())
                 .collect()
         };
-        assert_eq!(ids(without_drafts(&thread(), None)), ["m1"]);
-        assert_eq!(ids(without_drafts(&thread(), Some("b"))), ["m1", "d2"]);
+        assert_eq!(ids(without_drafts(&thread(), &[])), ["m1"]);
+        assert_eq!(ids(without_drafts(&thread(), &["b"])), ["m1", "d2"]);
+        assert_eq!(
+            ids(without_drafts(&thread(), &["a", "b"])),
+            ["m1", "d1", "d2"]
+        );
+    }
+
+    #[test]
+    fn shows_a_reply_waiting_out_its_undo_delay() {
+        // Without the reply counted, sending it changed nothing the reader would draw again,
+        // so it showed only once the delay ended and the sent copy arrived.
+        let before = json!({ "messages": [{ "id": "m1", "flags": { "draft": false } }] });
+        let pending = thread();
+        assert_ne!(
+            shown_message_ids(&before, &[]),
+            shown_message_ids(&pending, &["b"])
+        );
+        assert_eq!(
+            shown_message_ids(&pending, &["b"]),
+            [json!("m1"), json!("d2")]
+        );
+        // Taken back, it is a draft again and leaves the reader.
+        assert_eq!(shown_message_ids(&pending, &[]), [json!("m1")]);
+    }
+
+    #[test]
+    fn names_the_pending_send_only_while_the_row_waits() {
+        let row = |pending_send: bool, draft_id: Option<&str>| -> ThreadSummary {
+            serde_json::from_value(json!({
+                "id": "t1", "accountId": "a", "subject": "", "senderName": "", "snippet": "",
+                "date": "", "unread": false, "starred": false, "draft": true,
+                "hasAttachments": false, "messageCount": 2, "labels": [],
+                "draftId": draft_id, "pendingSend": pending_send,
+            }))
+            .unwrap()
+        };
+        assert_eq!(pending_send(&row(true, Some("b"))), Some("b"));
+        assert_eq!(pending_send(&row(false, Some("b"))), None);
+        assert_eq!(pending_send(&row(true, None)), None);
     }
 
     #[test]

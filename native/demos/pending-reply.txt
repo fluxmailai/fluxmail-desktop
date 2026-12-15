@@ -1,0 +1,44 @@
+# Replies with the 10 second undo delay the demos start with. A sent reply shows in the
+# conversation at once, as in the Electron app, and becomes the sent message when the delay ends.
+# Two replies waiting in one conversation both show, and undoing the first takes it out and opens
+# it as a draft. An Undo while another reply is open opens the draft once that reply closes.
+wait 3000
+open 0
+wait 2000
+reply
+wait 1500
+compose-body Thanks, sounds good.
+wait 400
+send
+wait 800
+dump-thread
+reply
+wait 1500
+compose-body One more thing.
+wait 400
+send
+wait 1500
+dump-thread
+undo-send 0
+wait 2500
+dump-thread
+wait 10000
+dump-thread
+open 1
+wait 2000
+reply
+wait 1500
+compose-body Taking this one back.
+wait 400
+send
+wait 1500
+keys r
+wait 1200
+undo-send
+wait 2500
+dump-thread
+keys escape
+wait 1500
+dump-thread
+wait 1000
+quit

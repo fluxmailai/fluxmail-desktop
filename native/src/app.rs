@@ -218,6 +218,17 @@ pub struct MailWindow {
     /// A draft just sent from the reading pane, which stays closed while it waits out the undo
     /// delay.
     finished_draft: Option<String>,
+    /// The drafts of messages sent from this window that wait out their undo delay, by schedule
+    /// ID. The reader shows them as messages, as the Electron app shows a pending send.
+    pending_sends: Vec<(String, String)>,
+    /// A draft whose send was undone, which opens in the reading pane once its conversation has
+    /// it and nothing else is being written there.
+    reopen_draft: Option<String>,
+    /// The conversation load in which the undone draft started opening, so a later load starts
+    /// it again.
+    reopen_started: Option<u64>,
+    /// The IDs of the messages the reader was last given.
+    shown_ids: Vec<Value>,
     /// For work that needs the window after a request, such as opening a draft.
     window: gpui::AnyWindowHandle,
     reader: Option<ReaderView>,
@@ -388,6 +399,10 @@ impl MailWindow {
             pending_reply: None,
             hovered_row: None,
             finished_draft: None,
+            pending_sends: Vec::new(),
+            reopen_draft: None,
+            reopen_started: None,
+            shown_ids: Vec::new(),
             window: window.window_handle(),
             reader,
             settings,
@@ -783,8 +798,10 @@ impl MailWindow {
                             .as_ref()
                             .and_then(|thread| thread["messages"].as_array());
                         for message in messages.into_iter().flatten() {
+                            // Whether the reader was given it when it last drew.
+                            let shown = this.shown_ids.contains(&message["id"]);
                             log::info!(
-                                "message {}: {:?} from {}, to {}, draft {}",
+                                "message {}: {:?} from {}, to {}, draft {}, shown {shown}",
                                 message["id"],
                                 message["subject"].as_str().unwrap_or_default(),
                                 message["from"]["email"],
@@ -792,6 +809,7 @@ impl MailWindow {
                                 message["flags"]["draft"],
                             );
                         }
+                        log::info!("draft open in the reading pane: {}", this.draft.is_some());
                     }
                 });
                 if ran.is_err() {
@@ -870,12 +888,10 @@ impl MailWindow {
                     && !reader.set_loaded()
                 {
                     // A reloaded page is blank and light, so bring back the theme, the open
-                    // conversation and its header.
+                    // conversation as the reader shows it, and its header.
                     reader.reloaded();
                     reader.set_dark_mode(options.dark_mode);
-                    if let Some(thread) = &self.open_thread {
-                        reader.show(thread, options, &self.inline_images);
-                    }
+                    self.show_open_thread();
                     self.sync_reader_header();
                     self.restore_find(cx);
                 }
@@ -1116,8 +1132,9 @@ impl MailWindow {
     }
 
     /// Fetches the open conversation again when its row changed in a reload, as when a reply
-    /// arrives, and shows it if its messages changed. Unlike opening it, this marks nothing read
-    /// and leaves the draft or reply being written alone.
+    /// arrives or a sent reply starts its undo delay, and shows it if the messages the reader
+    /// shows changed. Unlike opening it, this marks nothing read and leaves the draft or reply
+    /// being written alone.
     fn refresh_open_thread(&mut self, cx: &mut Context<Self>) {
         let (Some(open), Some(_)) = (&self.open_summary, &self.open_thread) else {
             return;
@@ -1125,9 +1142,15 @@ impl MailWindow {
         let Some(row) = self.threads.iter().find(|row| row.key() == open.key()) else {
             return;
         };
-        if (row.message_count, &row.date, &row.snippet)
-            == (open.message_count, &open.date, &open.snippet)
-        {
+        let state = |row: &ThreadSummary| {
+            (
+                row.message_count,
+                row.date.clone(),
+                row.snippet.clone(),
+                draft::pending_send(row).map(str::to_string),
+            )
+        };
+        if state(row) == state(open) {
             return;
         }
         let row = row.clone();
@@ -1147,11 +1170,10 @@ impl MailWindow {
                     return;
                 }
                 // A saved draft changes the row too, and redrawing the reader would lose its
-                // scroll position while a reply is being written.
-                let changed = this
-                    .open_thread
-                    .as_ref()
-                    .is_none_or(|open| message_ids(open) != message_ids(&thread));
+                // scroll position while a reply is being written. A reply in its undo delay is
+                // shown, so it counts. This compares with what the reader was last given, since
+                // a later reload can replace this one's update.
+                let changed = this.shows_other_messages(&thread);
                 this.open_thread = Some(thread);
                 if changed {
                     log::debug!("the open conversation changed; showing it again");
@@ -1160,6 +1182,7 @@ impl MailWindow {
                     this.load_inline_images(generation, cx);
                     this.load_reply_options(generation, cx);
                 }
+                this.reopen_undone_draft(cx);
                 cx.notify();
             })
             .ok();
@@ -1267,13 +1290,34 @@ impl MailWindow {
             .position(|thread| &thread.key() == selected)
     }
 
+    /// Whether the reader would show other messages of `thread` than it was last given.
+    fn shows_other_messages(&self, thread: &Value) -> bool {
+        self.shown_ids != draft::shown_message_ids(thread, &self.pending_send_drafts())
+    }
+
+    /// Renders the open conversation again if the messages the reader would show changed, as
+    /// when a message leaves its undo delay without the list changing.
+    fn show_open_thread_if_changed(&mut self) {
+        if self
+            .open_thread
+            .as_ref()
+            .is_some_and(|thread| self.shows_other_messages(thread))
+        {
+            self.show_open_thread();
+        }
+    }
+
     /// Renders the open conversation again, after its images or the reader's settings change.
     fn show_open_thread(&mut self) {
         let options = self.reader_options();
         let Some(thread) = &self.open_thread else {
             return;
         };
-        let thread = draft::without_drafts(thread, self.pending_send_draft());
+        let pending_sends = self.pending_send_drafts();
+        let thread = draft::without_drafts(thread, &pending_sends);
+        let shown_ids = draft::shown_message_ids(&thread, &pending_sends);
+        log::debug!("the reader shows {shown_ids:?}");
+        self.shown_ids = shown_ids;
         // With the conversation, rather than at the next frame, which a hidden window can put
         // off for a while.
         self.sync_reader_header();
@@ -1494,6 +1538,7 @@ impl MailWindow {
         }
         self.reply_context = None;
         self.finished_draft = None;
+        self.forget_undone_draft();
         self.drop_find(cx);
         self.selected = None;
         self.open_summary = None;
@@ -1548,6 +1593,7 @@ impl MailWindow {
         log::debug!("opening row {index}");
         if switching {
             self.finished_draft = None;
+            self.forget_undone_draft();
         }
         self.selected = Some(key.clone());
         self.open_summary = Some(summary.clone());
@@ -2726,19 +2772,6 @@ impl Focusable for MailWindow {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
-}
-
-/// The ids of a conversation's messages, leaving out its drafts.
-fn message_ids(thread: &Value) -> Vec<Value> {
-    draft::without_drafts(thread, None)["messages"]
-        .as_array()
-        .map(|messages| {
-            messages
-                .iter()
-                .map(|message| message["id"].clone())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Asks the mail service to sign remote image URLs through the image relay, for the reader or a

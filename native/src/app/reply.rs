@@ -297,7 +297,8 @@ impl MailWindow {
                 self.load_bootstrap(false, cx);
                 self.reload_threads(cx);
                 // A reply sent now shows in the conversation once it loads again. A forward can
-                // start another conversation, and a delayed reply waits as a draft.
+                // start another conversation, and a delayed reply shows once the list's reload
+                // says it waits out its undo delay.
                 if kind != ReplyKind::Forward
                     && matches!(delivery, Delivery::Sent)
                     && let Some(index) = self.selected_index()
@@ -308,6 +309,8 @@ impl MailWindow {
             }
         }
         self.reply = None;
+        // A send undone while the reply was open opens as a draft now.
+        self.reopen_undone_draft(cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
