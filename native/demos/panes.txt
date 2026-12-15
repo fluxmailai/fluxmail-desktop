@@ -1,5 +1,5 @@
-# The sidebar's and the list's right edges drag, and each pane hides and shows from its button or
-# [ and ]. The sidebar starts 228 wide and the list 410, so their edges are at x 228 and 638.
+# The sidebar's and the list's right edges drag, and the sidebar hides and shows from its button
+# or [. The sidebar starts 228 wide and the list 410, so their edges are at x 228 and 638.
 wait 1500
 open 0
 wait 800
@@ -18,14 +18,6 @@ click 291 300
 wait 300
 click 450 270
 wait 800
-# Hiding the list clears its checks, so e and # act on the open conversation.
-check 1
-check 3
-wait 700
-keys ]
-wait 500
-keys ]
-wait 800
 # Hide sidebar, left of Compose, then Show sidebar from the list's titlebar.
 point 234 23
 wait 1000
@@ -35,35 +27,20 @@ point 93 24
 wait 1000
 click 93 24
 wait 900
-# Hide conversation list, first in the reading pane's toolbar at x 700.
-click 727 23
-wait 900
-# / shows the list for the search field.
-keys /
-wait 900
-keys escape
-wait 400
-# Dragging the list's edge well past its narrowest hides it, and opening a mailbox shows it.
+# The list doesn't hide: dragged far left, it stops at its narrowest.
 drag 701 400 420 400
 wait 900
+# Dragging the sidebar's edge well past its narrowest hides it, and [ shows it at its old width.
+drag 291 400 120 400
+wait 900
 keys [
 wait 900
-point 159 23
-wait 1000
-mailbox starred
-wait 1000
-keys [
-wait 600
 appearance dark
 wait 900
 point 291 400
 wait 900
 keys [
-wait 600
-keys ]
-wait 1000
-keys ]
-wait 600
+wait 900
 keys [
 wait 900
 quit

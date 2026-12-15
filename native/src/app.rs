@@ -51,7 +51,7 @@ pub use compose::{CloseComposer, KEY_CONTEXT as COMPOSER_KEY_CONTEXT, ReplyKind,
 pub use find::FindInConversation;
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
-pub use panes::{Panes, ToggleConversationList, ToggleSidebar};
+pub use panes::{Panes, ToggleSidebar};
 use search::Suggestions;
 use selection::CheckState;
 use settings::Settings;
@@ -1205,7 +1205,6 @@ impl MailWindow {
 
     fn open_mailbox(&mut self, mailbox: Mailbox, cx: &mut Context<Self>) {
         if self.mailbox == mailbox && self.query.is_none() && self.label.is_none() {
-            self.show_list(cx);
             return;
         }
         self.show_new_list(mailbox, None, None, cx);
@@ -1238,8 +1237,6 @@ impl MailWindow {
         ) {
             return;
         }
-        // A hidden list shows for the list that opens.
-        self.show_list(cx);
         let search = query.is_some();
         if !search {
             self.search.update(cx, |search, cx| search.clear(cx));
@@ -1258,7 +1255,6 @@ impl MailWindow {
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_list(cx);
         self.search
             .update(cx, |search, cx| search.focus_all(window, cx));
         self.open_suggestions(cx);
@@ -1872,7 +1868,7 @@ impl MailWindow {
                     .justify_end()
                     .gap(px(2.))
                     .px(px(8.))
-                    .child(self.pane_toggle(panes::Pane::Sidebar, cx))
+                    .child(self.sidebar_toggle(cx))
                     .child(
                         div()
                             .id("compose")
@@ -2284,11 +2280,7 @@ impl MailWindow {
         }
     }
 
-    fn render_reading_pane(
-        &self,
-        widths: panes::Widths,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_reading_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme;
         let view = self.view();
         let has_labels = !self.available_labels().is_empty();
@@ -2312,14 +2304,6 @@ impl MailWindow {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    // With both panes hidden, the reading pane is leftmost and takes the
-                    // sidebar's buttons, right of the traffic lights.
-                    .when(widths.reader_left() == 0., |bar| {
-                        bar.pl(px(panes::TRAFFIC_LIGHTS_INSET))
-                            .child(self.sidebar_buttons(cx))
-                    })
-                    .child(self.pane_toggle(panes::Pane::List, cx))
-                    .when(open.is_some(), |bar| bar.child(toolbar_separator(theme)))
                     // An empty pane has no toolbar to set apart.
                     .when(open.is_some() || self.draft.is_some(), |bar| {
                         bar.border_b_1().border_color(theme.hairline_soft)
@@ -2638,16 +2622,6 @@ fn icon_button(
     )
 }
 
-/// A short upright line between groups of toolbar buttons.
-fn toolbar_separator(theme: Theme) -> impl IntoElement {
-    div()
-        .flex_none()
-        .w(px(1.))
-        .h(px(16.))
-        .mx(px(4.))
-        .bg(theme.hairline)
-}
-
 /// The strip across the top of the window, or of an overlay that covers it, that moves the window
 /// as a titlebar would. The window handles titlebar drags itself (`app_owns_titlebar_drag`),
 /// because AppKit would otherwise move it from any press near its top edge, such as one that
@@ -2829,7 +2803,6 @@ impl Render for MailWindow {
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_compose))
             .on_action(cx.listener(Self::toggle_sidebar))
-            .on_action(cx.listener(Self::toggle_list))
             .on_action(cx.listener(|this, _: &Reply, window, cx| {
                 this.open_reply(compose::ReplyKind::Reply, window, cx)
             }))
@@ -2861,12 +2834,10 @@ impl Render for MailWindow {
                 let sidebar = widths
                     .sidebar
                     .map(|width| self.render_sidebar(width, window, cx).into_any_element());
-                let list = widths
-                    .list
-                    .map(|width| self.render_list(width, window, cx).into_any_element());
+                let list = self.render_list(widths.list, window, cx).into_any_element();
                 root.children(sidebar)
-                    .children(list)
-                    .child(self.render_reading_pane(widths, cx))
+                    .child(list)
+                    .child(self.render_reading_pane(cx))
                     .children(self.render_pane_handles(widths, cx))
                     .children(self.render_pane_drag(cx))
                     .children(self.render_settings(window, cx))

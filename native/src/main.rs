@@ -365,7 +365,6 @@ fn main() -> Result<()> {
                 KeyBinding::new("cmd-f", app::FindInConversation, mail),
                 KeyBinding::new("c", Compose, list),
                 KeyBinding::new("[", app::ToggleSidebar, list),
-                KeyBinding::new("]", app::ToggleConversationList, list),
                 KeyBinding::new("r", app::Reply, list),
                 KeyBinding::new("a", app::ReplyAll, list),
                 KeyBinding::new("f", app::Forward, list),

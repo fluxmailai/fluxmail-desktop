@@ -1,6 +1,6 @@
 //! The sidebar's and the conversation list's widths, which their right edges drag, and whether
-//! each is hidden. `[` and `]` hide and show them, as do the buttons in the titlebars. The layout
-//! saves to `pane-layout.json` in the profile, so the window opens the way it was left.
+//! the sidebar is hidden. `[` and the button beside Compose hide and show it. The layout saves to
+//! `pane-layout.json` in the profile, so the window opens the way it was left.
 
 use std::{
     path::{Path, PathBuf},
@@ -11,15 +11,14 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, Context, CursorStyle, DispatchPhase, Focusable as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Rgba, Window, actions, canvas, div, prelude::*,
-    px,
+    AnyElement, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Rgba, Window, actions, canvas, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{Compose, MailWindow, icon_button, tooltip::Tooltip};
 
-actions!(fluxmail, [ToggleSidebar, ToggleConversationList]);
+actions!(fluxmail, [ToggleSidebar]);
 
 /// How wide a pane may be dragged, and how wide it starts.
 #[derive(Clone, Copy, Debug)]
@@ -43,10 +42,10 @@ pub(super) const LIST: Range = Range {
 /// The reading pane keeps at least this much of the window. With the window at its narrowest,
 /// 900 points, both panes still fit at their narrowest beside it.
 const READER_MIN: f32 = 360.;
-/// How far left of the traffic lights' right edge a titlebar's controls start, for a pane that
-/// is leftmost in the window because the panes left of it are hidden.
+/// How far left of the traffic lights' right edge the list's titlebar controls start while the
+/// sidebar is hidden.
 pub(super) const TRAFFIC_LIGHTS_INSET: f32 = 78.;
-/// How far a drag goes past a pane's narrowest width before it hides the pane.
+/// How far a drag goes past the sidebar's narrowest width before it hides the sidebar.
 const COLLAPSE_PAST: f32 = 60.;
 /// How far each handle reaches left and right of a pane's right edge, in points. It stays off the
 /// pane's scrollbar thumb, which ends one point inside the edge, behind the pane's border.
@@ -77,7 +76,6 @@ pub struct PaneLayout {
     pub sidebar_width: f32,
     pub list_width: f32,
     pub sidebar_collapsed: bool,
-    pub list_collapsed: bool,
 }
 
 impl Default for PaneLayout {
@@ -86,7 +84,6 @@ impl Default for PaneLayout {
             sidebar_width: SIDEBAR.default,
             list_width: LIST.default,
             sidebar_collapsed: false,
-            list_collapsed: false,
         }
     }
 }
@@ -143,17 +140,17 @@ impl LayoutFile {
     }
 }
 
-/// What each pane takes of the window this frame: None while it's hidden.
+/// What each pane takes of the window this frame: the sidebar's is None while it's hidden.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Widths {
     pub sidebar: Option<f32>,
-    pub list: Option<f32>,
+    pub list: f32,
 }
 
 impl Widths {
     /// Where the list's right edge, and the reading pane, start.
     pub fn reader_left(&self) -> f32 {
-        self.sidebar.unwrap_or(0.) + self.list.unwrap_or(0.)
+        self.sidebar.unwrap_or(0.) + self.list
     }
 }
 
@@ -211,29 +208,14 @@ impl PaneLayout {
         }
     }
 
-    pub(super) fn collapsed(&self, pane: Pane) -> bool {
-        match pane {
-            Pane::Sidebar => self.sidebar_collapsed,
-            Pane::List => self.list_collapsed,
-        }
-    }
-
-    fn set_collapsed(&mut self, pane: Pane, collapsed: bool) {
-        match pane {
-            Pane::Sidebar => self.sidebar_collapsed = collapsed,
-            Pane::List => self.list_collapsed = collapsed,
-        }
-    }
-
     /// The panes' widths in a window this wide. When the window is too narrow for both at their
     /// saved widths and the reading pane, the list gives way first, then the sidebar, down to
     /// their narrowest. The saved widths stay, so a wider window shows them again.
     pub(super) fn widths(&self, window_width: f32) -> Widths {
         let mut sidebar = (!self.sidebar_collapsed).then_some(self.sidebar_width);
-        let mut list = (!self.list_collapsed).then_some(self.list_width);
-        let mut excess =
-            sidebar.unwrap_or(0.) + list.unwrap_or(0.) - (window_width - READER_MIN).max(0.);
-        for (width, range) in [(&mut list, LIST), (&mut sidebar, SIDEBAR)] {
+        let mut list = self.list_width;
+        let mut excess = sidebar.unwrap_or(0.) + list - (window_width - READER_MIN).max(0.);
+        for (width, range) in [(Some(&mut list), LIST), (sidebar.as_mut(), SIDEBAR)] {
             if let Some(width) = width
                 && excess > 0.
             {
@@ -250,19 +232,20 @@ impl PaneLayout {
     /// narrowest, and a narrow window still lets the sidebar widen by narrowing the list.
     fn room(&self, pane: Pane, window_width: f32) -> f32 {
         let other = match pane {
-            Pane::Sidebar => (!self.list_collapsed).then_some(LIST.min),
-            Pane::List => self.widths(window_width).sidebar,
+            Pane::Sidebar => LIST.min,
+            Pane::List => self.widths(window_width).sidebar.unwrap_or(0.),
         };
-        window_width - READER_MIN - other.unwrap_or(0.)
+        window_width - READER_MIN - other
     }
 }
 
 /// The new width for a pane `start_width` wide whose edge was dragged `moved` points, with `room`
-/// points for it in the window. None when the drag goes far enough past its narrowest to hide it.
+/// points for it in the window. None when the sidebar is dragged far enough past its narrowest to
+/// hide it. The list doesn't hide.
 pub(super) fn dragged_width(pane: Pane, start_width: f32, moved: f32, room: f32) -> Option<f32> {
     let range = pane.range();
     let wanted = start_width + moved;
-    if wanted < range.min - COLLAPSE_PAST {
+    if pane == Pane::Sidebar && wanted < range.min - COLLAPSE_PAST {
         return None;
     }
     Some(wanted.clamp(range.min, range.max.min(room).max(range.min)))
@@ -276,7 +259,7 @@ pub(super) struct PaneDrag {
     /// The width on screen when the drag started, which a narrow window can make less than the
     /// saved one.
     start_width: f32,
-    /// The saved width when the drag started, kept if the drag hides the pane.
+    /// The saved width when the drag started, kept if the drag hides the sidebar.
     saved_width: f32,
 }
 
@@ -284,49 +267,17 @@ impl MailWindow {
     pub(super) fn toggle_sidebar(
         &mut self,
         _: &ToggleSidebar,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_pane_collapsed(Pane::Sidebar, !self.panes.sidebar_collapsed, window, cx);
+        self.set_sidebar_collapsed(!self.panes.sidebar_collapsed, cx);
     }
 
-    pub(super) fn toggle_list(
-        &mut self,
-        _: &ToggleConversationList,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.set_pane_collapsed(Pane::List, !self.panes.list_collapsed, window, cx);
-    }
-
-    /// Shows the conversation list if it's hidden, as opening a mailbox or the search field does.
-    pub(super) fn show_list(&mut self, cx: &mut Context<Self>) {
-        if self.panes.list_collapsed {
-            self.panes.list_collapsed = false;
-            self.save_panes(cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn set_pane_collapsed(
-        &mut self,
-        pane: Pane,
-        collapsed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.panes.collapsed(pane) == collapsed {
+    fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.panes.sidebar_collapsed == collapsed {
             return;
         }
-        self.panes.set_collapsed(pane, collapsed);
-        if collapsed && pane == Pane::List {
-            // Keys would go on typing into the search field out of sight, and `e` or `#` would
-            // act on checked rows out of sight instead of the open conversation.
-            if self.search.focus_handle(cx).is_focused(window) {
-                window.focus(&self.focus, cx);
-            }
-            self.checked.clear();
-        }
+        self.panes.sidebar_collapsed = collapsed;
         self.save_panes(cx);
         cx.notify();
     }
@@ -360,10 +311,9 @@ impl MailWindow {
         } else {
             let widths = self.panes.widths(f32::from(window.viewport_size().width));
             let start_width = match pane {
-                Pane::Sidebar => widths.sidebar,
+                Pane::Sidebar => widths.sidebar.unwrap_or(self.panes.sidebar_width),
                 Pane::List => widths.list,
-            }
-            .unwrap_or(self.panes.width(pane));
+            };
             self.pane_drag = Some(PaneDrag {
                 pane,
                 start_x: f32::from(event.position.x),
@@ -400,11 +350,11 @@ impl MailWindow {
                 }
             }
             None => {
-                // Dragged well past its narrowest: hide it, as a macOS split view does, and keep
-                // the width it had for when it shows again.
+                // The sidebar dragged well past its narrowest: hide it, as a macOS split view
+                // does, and keep the width it had for when it shows again.
                 self.panes.set_width(drag.pane, drag.saved_width);
                 self.pane_drag = None;
-                self.set_pane_collapsed(drag.pane, true, window, cx);
+                self.set_sidebar_collapsed(true, cx);
             }
         }
     }
@@ -416,29 +366,25 @@ impl MailWindow {
         }
     }
 
-    /// The button that hides or shows a pane, with a tooltip naming what it does and its key.
-    pub(super) fn pane_toggle(&self, pane: Pane, cx: &mut Context<Self>) -> impl IntoElement {
-        let hidden = self.panes.collapsed(pane);
-        let (id, icon, label, shortcut) = match (pane, hidden) {
-            (Pane::Sidebar, false) => ("hide-sidebar", "icons/panel-left.svg", "Hide sidebar", "["),
-            (Pane::Sidebar, true) => ("show-sidebar", "icons/panel-left.svg", "Show sidebar", "["),
-            (Pane::List, false) => ("hide-list", "icons/list.svg", "Hide conversation list", "]"),
-            (Pane::List, true) => ("show-list", "icons/list.svg", "Show conversation list", "]"),
+    /// The button that hides or shows the sidebar, with a tooltip naming what it does and its key.
+    pub(super) fn sidebar_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hidden = self.panes.sidebar_collapsed;
+        let (id, label) = if hidden {
+            ("show-sidebar", "Show sidebar")
+        } else {
+            ("hide-sidebar", "Hide sidebar")
         };
         icon_button(
             id,
-            icon,
+            "icons/panel-left.svg",
             self.theme.ink_soft,
             self.theme,
-            cx.listener(move |this, _, window, cx| {
-                this.set_pane_collapsed(pane, !hidden, window, cx)
-            }),
+            cx.listener(move |this, _, _, cx| this.set_sidebar_collapsed(!hidden, cx)),
         )
-        .tooltip(Tooltip::build(label, Some(shortcut)))
+        .tooltip(Tooltip::build(label, Some("[")))
     }
 
-    /// Show sidebar and Compose, which stand in for the hidden sidebar's titlebar in the leftmost
-    /// pane's.
+    /// Show sidebar and Compose, which stand in for the hidden sidebar's titlebar in the list's.
     pub(super) fn sidebar_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex_none()
@@ -446,7 +392,7 @@ impl MailWindow {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(self.pane_toggle(Pane::Sidebar, cx))
+            .child(self.sidebar_toggle(cx))
             .child(
                 icon_button(
                     "compose",
@@ -481,16 +427,14 @@ impl MailWindow {
                 cx,
             ));
         }
-        if widths.list.is_some() {
-            handles.push(pane_handle(
-                Pane::List,
-                widths.reader_left(),
-                HANDLE,
-                line,
-                dragging,
-                cx,
-            ));
-        }
+        handles.push(pane_handle(
+            Pane::List,
+            widths.reader_left(),
+            HANDLE,
+            line,
+            dragging,
+            cx,
+        ));
         handles
     }
 
@@ -599,7 +543,7 @@ mod tests {
             layout.widths(1440.),
             Widths {
                 sidebar: Some(300.),
-                list: Some(500.)
+                list: 500.
             }
         );
     }
@@ -616,7 +560,7 @@ mod tests {
             layout.widths(1000.),
             Widths {
                 sidebar: Some(310.),
-                list: Some(330.)
+                list: 330.
             }
         );
         // At the narrowest window the list is at its narrowest, and the reader keeps its room.
@@ -625,14 +569,14 @@ mod tests {
             widths,
             Widths {
                 sidebar: Some(210.),
-                list: Some(330.)
+                list: 330.
             }
         );
         assert!(900. - widths.reader_left() >= READER_MIN);
     }
 
     #[test]
-    fn hidden_panes_take_no_room() {
+    fn a_hidden_sidebar_takes_no_room() {
         let layout = PaneLayout {
             sidebar_collapsed: true,
             list_width: 560.,
@@ -643,7 +587,7 @@ mod tests {
             widths,
             Widths {
                 sidebar: None,
-                list: Some(560.)
+                list: 560.
             }
         );
         assert_eq!(widths.reader_left(), 560.);
@@ -680,19 +624,17 @@ mod tests {
             layout.widths(1000.),
             Widths {
                 sidebar: Some(300.),
-                list: Some(340.)
+                list: 340.
             }
         );
-        // With the list hidden, the sidebar has the room up to its own limit.
-        layout.list_collapsed = true;
-        assert_eq!(layout.room(Pane::Sidebar, 1000.), 640.);
     }
 
     #[test]
-    fn hides_a_pane_dragged_well_past_its_narrowest() {
+    fn hides_the_sidebar_dragged_well_past_its_narrowest() {
         assert_eq!(dragged_width(Pane::Sidebar, 228., -100., 1000.), Some(188.));
         assert_eq!(dragged_width(Pane::Sidebar, 228., -101., 1000.), None);
-        assert_eq!(dragged_width(Pane::List, 410., -141., 1000.), None);
+        // The list stops at its narrowest however far it goes.
+        assert_eq!(dragged_width(Pane::List, 410., -300., 1000.), Some(330.));
     }
 
     #[test]
@@ -704,7 +646,7 @@ mod tests {
 
         std::fs::write(
             &path,
-            r#"{"sidebarWidth":250,"listWidth":480,"sidebarCollapsed":true,"listCollapsed":false}"#,
+            r#"{"sidebarWidth":250,"listWidth":480,"sidebarCollapsed":true}"#,
         )
         .unwrap();
         assert_eq!(
@@ -713,7 +655,6 @@ mod tests {
                 sidebar_width: 250.,
                 list_width: 480.,
                 sidebar_collapsed: true,
-                list_collapsed: false,
             }
         );
 
@@ -724,6 +665,21 @@ mod tests {
             PaneLayout {
                 sidebar_width: 320.,
                 list_width: 330.,
+                ..PaneLayout::default()
+            }
+        );
+
+        // A layout saved when the list could hide still reads, with the list showing.
+        std::fs::write(
+            &path,
+            r#"{"sidebarWidth":250,"listWidth":480,"listCollapsed":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            PaneLayout::load(&directory),
+            PaneLayout {
+                sidebar_width: 250.,
+                list_width: 480.,
                 ..PaneLayout::default()
             }
         );
