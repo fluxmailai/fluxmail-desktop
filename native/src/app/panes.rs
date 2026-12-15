@@ -16,7 +16,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{Compose, MailWindow, icon_button, tooltip::Tooltip};
+use super::{MailWindow, icon_button, tooltip::Tooltip};
 
 actions!(fluxmail, [ToggleSidebar]);
 
@@ -42,11 +42,14 @@ pub(super) const LIST: Range = Range {
 /// The reading pane keeps at least this much of the window. With the window at its narrowest,
 /// 900 points, both panes still fit at their narrowest beside it.
 const READER_MIN: f32 = 360.;
-/// How far left of the traffic lights' right edge the list's titlebar controls start while the
-/// sidebar is hidden.
+/// The list titlebar's left padding while the sidebar is hidden, which clears the traffic lights.
 pub(super) const TRAFFIC_LIGHTS_INSET: f32 = 78.;
 /// How far a drag goes past the sidebar's narrowest width before it hides the sidebar.
 const COLLAPSE_PAST: f32 = 60.;
+/// How far the pointer moves from the press before a drag changes a pane's width. Inside it the
+/// pane keeps its saved width, so a click with a little jitter, or a drag back to where it began,
+/// leaves the width as it was, including a saved width that a narrow window shows narrower.
+const DRAG_DEAD_ZONE: f32 = 3.;
 /// How far each handle reaches left and right of a pane's right edge, in points. It stays off the
 /// pane's scrollbar thumb, which ends one point inside the edge, behind the pane's border.
 const HANDLE: (f32, f32) = (1., 4.);
@@ -277,6 +280,14 @@ impl MailWindow {
         if self.panes.sidebar_collapsed == collapsed {
             return;
         }
+        // `[` during a drag of the sidebar's edge ends the drag, and the sidebar keeps the width
+        // it had before it.
+        if let Some(drag) = self.pane_drag
+            && drag.pane == Pane::Sidebar
+        {
+            self.panes.set_width(Pane::Sidebar, drag.saved_width);
+            self.pane_drag = None;
+        }
         self.panes.sidebar_collapsed = collapsed;
         self.save_panes(cx);
         cx.notify();
@@ -337,9 +348,11 @@ impl MailWindow {
             .panes
             .room(drag.pane, f32::from(window.viewport_size().width));
         let moved = f32::from(event.position.x) - drag.start_x;
-        if moved == 0. {
-            // A press that hasn't moved keeps the saved width, which a narrow window may show
-            // narrower.
+        if moved.abs() < DRAG_DEAD_ZONE {
+            if self.panes.width(drag.pane) != drag.saved_width {
+                self.panes.set_width(drag.pane, drag.saved_width);
+                cx.notify();
+            }
             return;
         }
         match dragged_width(drag.pane, drag.start_width, moved, room) {
@@ -355,6 +368,8 @@ impl MailWindow {
                 self.panes.set_width(drag.pane, drag.saved_width);
                 self.pane_drag = None;
                 self.set_sidebar_collapsed(true, cx);
+                // Takes the drag layer away even if the sidebar was already hidden.
+                cx.notify();
             }
         }
     }
@@ -393,16 +408,7 @@ impl MailWindow {
             .items_center()
             .gap(px(2.))
             .child(self.sidebar_toggle(cx))
-            .child(
-                icon_button(
-                    "compose",
-                    "icons/pencil.svg",
-                    self.theme.ink_soft,
-                    self.theme,
-                    cx.listener(|this, _, window, cx| this.open_compose(&Compose, window, cx)),
-                )
-                .tooltip(Tooltip::build("Compose", Some("C"))),
-            )
+            .child(self.compose_button(cx))
     }
 
     /// The handles on the panes' right edges, placed over the window by the panes' widths.
@@ -466,8 +472,10 @@ impl MailWindow {
                                     cx.stop_propagation();
                                 }
                             });
-                            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture {
+                            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Capture
+                                    && event.button == MouseButton::Left
+                                {
                                     entity.update(cx, |this, cx| this.end_pane_drag(cx)).ok();
                                 }
                             });

@@ -1829,6 +1829,32 @@ impl MailWindow {
         (count > 0).then_some(count)
     }
 
+    /// Compose, in the sidebar's titlebar or, while the sidebar is hidden, the list's.
+    fn compose_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        div()
+            .id("compose")
+            .size(px(31.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .text_color(theme.muted)
+            .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_compose(&Compose, window, cx)
+            }))
+            .tooltip(tooltip::Tooltip::build("Compose", Some("C")))
+            .child(svg().path("icons/pencil.svg").size(px(16.)).text_color(
+                if self.composer.is_some() {
+                    theme.ink
+                } else {
+                    theme.muted
+                },
+            ))
+    }
+
     fn render_sidebar(
         &self,
         width: f32,
@@ -1869,30 +1895,7 @@ impl MailWindow {
                     .gap(px(2.))
                     .px(px(8.))
                     .child(self.sidebar_toggle(cx))
-                    .child(
-                        div()
-                            .id("compose")
-                            .size(px(31.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(7.))
-                            .text_color(theme.muted)
-                            .hover(|button| button.bg(theme.field_strong).text_color(theme.ink))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_compose(&Compose, window, cx)
-                            }))
-                            .child(svg().path("icons/pencil.svg").size(px(16.)).text_color(
-                                if self.composer.is_some() {
-                                    theme.ink
-                                } else {
-                                    theme.muted
-                                },
-                            )),
-                    ),
+                    .child(self.compose_button(cx)),
             )
             .children(account.map(|account| {
                 div()
