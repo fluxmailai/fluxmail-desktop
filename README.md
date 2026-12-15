@@ -64,6 +64,8 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 - `#` move to Trash
 - `S` star or unstar
 - `U` toggle read or unread
+- `[` hide or show the sidebar
+- `]` hide or show the conversation list
 - `Command R` refresh
 - `Command Enter` send from the compose window
 

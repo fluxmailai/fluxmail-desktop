@@ -80,6 +80,7 @@ impl AssetSource for Assets {
             "minus",
             "monitor",
             "moon",
+            "panel-left",
             "paperclip",
             "pencil",
             "redo-2",
@@ -318,10 +319,11 @@ fn main() -> Result<()> {
         let user_data_dir = user_data_dir()?;
         let lock = lock_profile(&user_data_dir)?;
         let demo = demo::steps_from_env()?;
+        let panes = app::Panes::load(&user_data_dir);
         let (bridge, notices) = Bridge::start(sidecar_config(user_data_dir))?;
-        anyhow::Ok((lock, demo, bridge, notices))
+        anyhow::Ok((lock, demo, panes, bridge, notices))
     })();
-    let (lock, demo, bridge, notices) = started.inspect_err(show_startup_error)?;
+    let (lock, demo, panes, bridge, notices) = started.inspect_err(show_startup_error)?;
     termination::keep_out_of_restarts(lock.as_raw_fd());
 
     gpui_platform::application()
@@ -362,6 +364,8 @@ fn main() -> Result<()> {
                 KeyBinding::new("cmd-r", Refresh, mail),
                 KeyBinding::new("cmd-f", app::FindInConversation, mail),
                 KeyBinding::new("c", Compose, list),
+                KeyBinding::new("[", app::ToggleSidebar, list),
+                KeyBinding::new("]", app::ToggleConversationList, list),
                 KeyBinding::new("r", app::Reply, list),
                 KeyBinding::new("a", app::ReplyAll, list),
                 KeyBinding::new("f", app::Forward, list),
@@ -436,7 +440,7 @@ fn main() -> Result<()> {
                     focus: !hidden,
                     ..Default::default()
                 },
-                move |window, cx| cx.new(|cx| MailWindow::new(bridge, notices, demo, window, cx)),
+                move |window, cx| cx.new(|cx| MailWindow::new(bridge, notices, demo, panes, window, cx)),
             );
             let executor = cx.foreground_executor().clone();
             cx.spawn(async move |app| {

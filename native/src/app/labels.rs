@@ -29,6 +29,7 @@ impl MailWindow {
 
     pub(super) fn open_label(&mut self, label: String, cx: &mut Context<Self>) {
         if self.label.as_ref() == Some(&label) && self.query.is_none() {
+            self.show_list(cx);
             return;
         }
         log::debug!("opening label {label:?}");
