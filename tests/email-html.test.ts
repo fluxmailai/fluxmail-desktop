@@ -660,8 +660,14 @@ describe("email HTML security", () => {
       "body,p,td,tr,.body,table,h1,div,span{",
       "@media (prefers-color-scheme: dark) {",
     ];
-    for (const part of repeated) {
-      const crafted = part.repeat(Math.ceil(60_000 / part.length));
+    // The full length of each, and 2,000 nested `:where(`, which is shallow enough that a parser
+    // recursing once per level doesn't run out of stack and give up early.
+    const inputs = [
+      ...repeated.map((part) => part.repeat(Math.ceil(60_000 / part.length))),
+      ":where(".repeat(2_000),
+    ];
+    for (const crafted of inputs) {
+      const part = crafted.slice(0, 40);
       const attribute = crafted.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
       const html = `<style>.a{background:${crafted}}</style>
         <style>.a{color:red}${crafted}{color:red}</style>
@@ -674,6 +680,21 @@ describe("email HTML security", () => {
       expect(performance.now() - started, part).toBeLessThan(3_000);
       expect(document, part).toContain("Text");
     }
+  });
+
+  it("inlines selectors with up to 16 parentheses and leaves longer ones in the stylesheet", () => {
+    const inlined = (parentheses: number) => {
+      const selector = `p${":not(.x)".repeat(parentheses)}`;
+      const document = buildEmailDocument(
+        `<style>${selector}{color:#123456}</style><p>Text</p>`,
+        {},
+        false,
+        true,
+      );
+      return /<p\b[^>]*\bstyle="[^"]*\bcolor:/.test(document);
+    };
+    expect(inlined(16)).toBe(true);
+    expect(inlined(17)).toBe(false);
   });
 
   it("keeps dark mode CSS cleanup working on the linear matchers", () => {

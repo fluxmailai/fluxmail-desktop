@@ -843,6 +843,22 @@ function forEachTopLevelCssRule(
   }
 }
 
+// Real email selectors are short. A long or deeply nested one can only come from a crafted
+// message, and the selector engine may take time superlinear in its nesting to parse it: jsdom
+// takes 22 seconds on 2,000 nested `:where(`. Such rules are left in the stylesheet, not inlined,
+// so in crafted mail a lower-precedence rule that was inlined can win over them.
+const MAX_INLINED_SELECTOR_LENGTH = 1_000;
+const MAX_INLINED_SELECTOR_PARENTHESES = 16;
+
+function isInlinableSelector(selector: string): boolean {
+  if (selector.length > MAX_INLINED_SELECTOR_LENGTH) return false;
+  let parentheses = 0;
+  for (const character of selector) {
+    if (character === "(" && ++parentheses > MAX_INLINED_SELECTOR_PARENTHESES) return false;
+  }
+  return true;
+}
+
 // Splits a selector list on its top-level commas only. A comma inside parentheses, brackets or a
 // quoted string, as in `:is(.a, .b) td` or `[title="a,b"]`, belongs to one selector. A backslash
 // escapes the next character. One pass, so it runs in time linear in the selector list.
@@ -1191,6 +1207,9 @@ function inlineTransformedStyleRules(doc: Document): void {
         .map((selector) => selector.trim())
         .filter(Boolean)
         .forEach((selector) => {
+          if (!isInlinableSelector(selector)) {
+            return;
+          }
           const specificity = calculateCssSpecificity(selector, isValidSelector);
           let matchedElements: Element[];
           try {
