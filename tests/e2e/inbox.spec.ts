@@ -6,8 +6,8 @@ import { _electron as electron, expect, test } from "@playwright/test";
 
 const mockKeychainArgument = "--use-mock-keychain";
 
-test("uses the desktop bridge for the inbox, secure reading, search, compose, and settings", async () => {
-  test.setTimeout(60_000);
+// Each test starts its own app with a fresh data directory and the fake mailbox.
+async function launchInbox() {
   const dataDirectory = mkdtempSync(path.join(tmpdir(), "fluxmail-e2e-"));
   writeFileSync(
     path.join(dataDirectory, "desktop-preferences.json"),
@@ -35,11 +35,25 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     },
   });
 
+  const close = async () => {
+    await electronApp.close();
+    rmSync(dataDirectory, { recursive: true, force: true });
+  };
   try {
     const page = await electronApp.firstWindow();
-    expect(await electronApp.evaluate(({ app }) => app.getName())).toBe("Fluxmail");
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await expect(page.getByText("Welcome to Fluxmail", { exact: true }).first()).toBeVisible();
+    return { electronApp, page, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+test("shows the inbox with the desktop layout and sidebar controls", async () => {
+  const { electronApp, page, close } = await launchInbox();
+  try {
+    expect(await electronApp.evaluate(({ app }) => app.getName())).toBe("Fluxmail");
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.fonts.check('14px "Fluxmail Inter"'))).toBe(true);
     await expect(page.locator(".sidebar .brand")).toHaveCount(0);
@@ -191,6 +205,24 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
       Reflect.deleteProperty(element, "scrollTop");
       element.dispatchEvent(new Event("scroll"));
     });
+  } finally {
+    await close();
+  }
+});
+
+test("collapses the sidebar and lays out the message list", async () => {
+  const { page, close } = await launchInbox();
+  try {
+    // When the sidebar collapses, the header's Compose button looks like the sidebar's.
+    const composeStyle = await page
+      .locator(".sidebar-titlebar")
+      .getByRole("button", { name: "Compose" })
+      .evaluate((node) => ({
+        background: getComputedStyle(node).backgroundColor,
+        color: getComputedStyle(node).color,
+        width: getComputedStyle(node).width,
+        height: getComputedStyle(node).height,
+      }));
     const initialCollapseSidebar = page.getByRole("button", {
       name: "Collapse sidebar",
     });
@@ -418,6 +450,14 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
           getComputedStyle(pane, "::before").getPropertyValue("-webkit-app-region"),
         ),
     ).toBe("drag");
+  } finally {
+    await close();
+  }
+});
+
+test("selects conversations and changes them from the keyboard", async () => {
+  const { page, close } = await launchInbox();
+  try {
     const draftsNav = page.locator(".sidebar .nav-item").filter({ hasText: "Drafts" });
     const inboxNavCount = page
       .locator(".sidebar .nav-item")
@@ -594,6 +634,18 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     await expect(
       page.locator(".reading-toolbar").getByRole("button", { name: "Archive" }),
     ).toHaveCSS("-webkit-app-region", "no-drag");
+  } finally {
+    await close();
+  }
+});
+
+test("reads a message securely, finds in it, replies and archives it", async () => {
+  const { electronApp, page, close } = await launchInbox();
+  try {
+    await page
+      .locator(".thread-row")
+      .first()
+      .click({ position: { x: 4, y: 4 } });
     await expect(page.locator(".conversation-title h1")).toHaveText("Welcome to Fluxmail");
     await page
       .locator(".thread-row")
@@ -905,7 +957,16 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     });
     await expect(page.getByText("Archived", { exact: true })).toBeVisible();
     await expect(page.getByText("Welcome to Fluxmail", { exact: true })).toHaveCount(0);
+  } finally {
+    await close();
+  }
+});
 
+test("searches, trashes and restores mail, and resumes a draft", async () => {
+  const { page, close } = await launchInbox();
+  try {
+    const inboxNav = page.locator(".sidebar").getByRole("button", { name: "Inbox" });
+    const draftsNav = page.locator(".sidebar .nav-item").filter({ hasText: "Drafts" });
     const search = page.getByRole("combobox", { name: "Search mail" });
     await search.fill("sub");
     await expect(page.getByRole("option", { name: /subject:/ })).toBeVisible();
@@ -960,7 +1021,14 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     await expect(resumedDraft.locator(".recipient-summary")).toContainText("r");
     await inboxNav.click();
     await expect(resumedDraft).toBeHidden();
+  } finally {
+    await close();
+  }
+});
 
+test("composes, undoes and schedules messages", async () => {
+  const { page, close } = await launchInbox();
+  try {
     await page.keyboard.press("Meta+c");
     await expect(page.getByRole("dialog", { name: "New message" })).toHaveCount(0);
     await page.getByRole("button", { name: "Compose" }).click();
@@ -1091,7 +1159,14 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
       .poll(() => page.evaluate(async () => (await window.fluxmail.bootstrap()).scheduledCount))
       .toBe(1);
     await expect(page.locator(".sidebar .nav-item", { hasText: "Scheduled" })).toContainText("1");
+  } finally {
+    await close();
+  }
+});
 
+test("changes settings and sends a message without undo", async () => {
+  const { electronApp, page, close } = await launchInbox();
+  try {
     await electronApp.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0]?.setSize(1040, 680),
     );
@@ -1281,8 +1356,7 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     await expect(sentToast).toContainText("Message sent.");
     await expect(sentToast.getByRole("button", { name: "Undo" })).toHaveCount(0);
   } finally {
-    await electronApp.close();
-    rmSync(dataDirectory, { recursive: true, force: true });
+    await close();
   }
 });
 
