@@ -53,7 +53,6 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 - `pnpm typecheck` checks the desktop TypeScript project.
 - `pnpm lint` runs Oxlint with the rules in `.oxlintrc.json`, including the ones that need types.
 - `pnpm format` formats every file with oxfmt, and `pnpm format:check` only checks.
-- `pnpm install` sets up git hooks from `hk.pkl` (Git 2.54 or later). Before a commit they format the staged files and lint them; before a push they run the format, lint, type and unit checks that CI runs. Those checks run on the checked-out files, so the hook refuses a push of a branch other than the checked-out commit, or with uncommitted changes. A push of only tags or branch deletions skips them. `HK=0` skips them. The hooks run the checked-out branch's own `hk.pkl`, scripts and tests, so set `HK=0` before you commit or push on a branch whose code you don't trust.
 - `pnpm test` runs the unit and privacy tests with Vitest.
 - `pnpm test:e2e` builds the app and runs every demo in `native/demos` on fake mail.
 - `pnpm dev` (or `pnpm native:start`) builds and opens the app.

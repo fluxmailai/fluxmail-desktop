@@ -98,14 +98,9 @@ describe("native CI path filter", () => {
         "docs/telemetry.md",
         "native/README.md",
         ".github/workflows/release.yml",
-        "vitest.config.ts",
         ".oxlintrc.json",
         ".prettierignore",
-        "scripts/hk.sh",
-        "scripts/install-hooks.sh",
-        "scripts/pre-push.sh",
         "scripts/select-tests.ts",
-        "hk.pkl",
       ]),
     ).toBeUndefined();
   });

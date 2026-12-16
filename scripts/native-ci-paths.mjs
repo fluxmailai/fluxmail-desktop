@@ -27,11 +27,7 @@ const IGNORED = [
   /^vitest\.config\.ts$/,
   /^\.oxlintrc\.json$/,
   /^\.prettierignore$/,
-  /^scripts\/hk\.sh$/,
-  /^scripts\/install-hooks\.sh$/,
-  /^scripts\/pre-push\.sh$/,
   /^scripts\/select-tests\.ts$/,
-  /^hk\.pkl$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];
 
