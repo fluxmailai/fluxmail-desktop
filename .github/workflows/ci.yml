@@ -85,6 +85,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's checkout is its merge into the base, so HEAD^1 is the base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Read runner image
         id: image
         run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
@@ -106,8 +108,37 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # Bun runs one test file per core at a time, each with a fresh global object.
-      - run: pnpm test --parallel
+      # A pull request runs the tests its changes can reach (scripts/select-tests.ts says which
+      # changes run them all). The merge queue and main run every test, then check that the
+      # selection's import graph misses nothing a test loads.
+      - name: Pick tests
+        if: github.event_name == 'pull_request'
+        run: scripts/bun.sh scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
+      # Bun runs one test file per core at a time, each with a fresh global object. The step
+      # fails unless Bun ran every file it was given.
+      - name: Run tests
+        run: |
+          if [ -s "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
+            list=$(cat "$RUNNER_TEMP/tests.txt")
+          else
+            list=$(git ls-files 'tests/*.test.ts' 'tests/*.test.tsx')
+          fi
+          # Bun reads a path without ./ as a filter on test names.
+          files=()
+          while IFS= read -r file; do files+=("./$file"); done <<<"$list"
+          set +e
+          pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          ran=$(grep -oE 'across [0-9]+ files?' "$RUNNER_TEMP/test.log" | grep -oE '[0-9]+' || echo 0)
+          if [ "$ran" != "${#files[@]}" ]; then
+            echo "::error::Bun ran $ran test files of the ${#files[@]} it was given."
+            exit 1
+          fi
+          exit "$status"
+      - name: Check the selection's import graph
+        if: github.event_name != 'pull_request'
+        run: scripts/bun.sh scripts/select-tests.ts --audit
 
   # Third-party notices list the macOS packages, and packaging, the end-to-end tests and a few
   # unit tests need macOS.
