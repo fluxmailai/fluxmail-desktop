@@ -27,15 +27,24 @@ beforeAll(() => {
     "scripts/tool.mjs": "#!/usr/bin/env node\nexport const tool = 1;\n",
     "tests/a.test.ts": 'import { a } from "../src/a";\nimport "../src/style.css";\n',
     "tests/b.test.ts": 'import { b } from "../src/b";\nimport { c } from "../src/c";\n',
-    "tests/io.test.ts": 'const text = await Bun.file("data.json").text();\n',
+    "tests/io.test.ts": 'const data = import.meta.glob("../src/*.json");\n',
     "tests/io-import.test.ts": 'import { r } from "../src/reads";\n',
     "tests/script.test.ts": 'import { tool } from "../scripts/tool.mjs";\n',
     "src/data.json": "{}\n",
-    "src/legacy.cts": "export const legacy = 1;\n",
     "src/named-js.ts": "export const named = 1;\n",
-    "tests/kinds.test.ts":
-      'import data from "../src/data";\nimport "../src/legacy";\nimport "../src/named-js.js";\nimport "../src/b?raw";\n',
-    "tests/shell.test.ts": "await Bun.$`cat x`;\n",
+    "src/lazy.ts": "export const lazy = 1;\n",
+    "src/mocked.ts": "export const mocked = 1;\n",
+    "src/types.ts": "export type T = number;\n",
+    "tests/kinds.test.ts": [
+      'import data from "../src/data";',
+      'import "../src/named-js.js";',
+      'import "../src/b?raw";',
+      'const { lazy } = await import("../src/lazy");',
+      'vi.mock("../src/mocked");',
+      'import type { T } from "../src/types";',
+      "",
+    ].join("\n"),
+    "tests/shell.test.ts": 'const { execSync } = require("node:child_process");\n',
   };
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(join(root, dirname(file)), { recursive: true });
@@ -62,22 +71,27 @@ test("runs the tests that import a changed file, directly or through other files
   expect(select("scripts/tool.mjs")).toEqual([...always, "tests/script.test.ts"].sort());
 });
 
-test("follows imports the way Bun resolves them", () => {
-  for (const file of ["src/data.json", "src/legacy.cts", "src/named-js.ts"])
+test("follows the modules a test loads, the way Vite resolves them", () => {
+  for (const file of ["src/data.json", "src/named-js.ts", "src/lazy.ts", "src/mocked.ts"])
     expect(select(file), file).toEqual(["tests/kinds.test.ts", ...always].sort());
 });
 
-test("lists the files bun test finds", () => {
+test("ignores imports of types only, which load nothing", () => {
+  expect(select("src/types.ts")).toEqual(always);
+});
+
+test("lists the files Vitest finds", () => {
   expect(
     testFiles([
       "tests/a.test.ts",
-      "src/b_test.tsx",
-      "tests/c.spec.mjs",
+      "tests/b.test.tsx",
+      "tests/c.spec.ts",
       "tests/e2e/d.spec.ts",
       "tests/helpers.ts",
+      "src/e.test.ts",
       "README.test.md",
     ]),
-  ).toEqual(["src/b_test.tsx", "tests/a.test.ts", "tests/c.spec.mjs"]);
+  ).toEqual(["tests/a.test.ts", "tests/b.test.tsx"]);
 });
 
 test("runs a changed test", () => {
@@ -93,9 +107,8 @@ test("runs every test when an input in the rerun list changes", () => {
   for (const path of [
     "package.json",
     "pnpm-lock.yaml",
-    "bunfig.toml",
+    "vitest.config.ts",
     "tsconfig.json",
-    ".bun-version",
     ".github/workflows/ci.yml",
     ".github/actions/setup-pnpm/action.yml",
     "scripts/select-tests.ts",

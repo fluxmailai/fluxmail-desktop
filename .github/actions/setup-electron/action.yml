@@ -1,0 +1,28 @@
+name: Set up Electron
+description: >-
+  Puts the Electron that package.json pins into node_modules, so the unit tests run on the Node and
+  V8 the app ships. An install with --ignore-scripts skips Electron's own download.
+runs:
+  using: composite
+  steps:
+    - name: Read the Electron version
+      id: version
+      shell: bash
+      run: echo "electron=$(node -p 'require("./node_modules/electron/package.json").version')" >> "$GITHUB_OUTPUT"
+    - name: Restore the Electron download
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/electron
+        key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.electron }}
+    # Electron's installer checks the download against the checksums its package ships.
+    - name: Install Electron
+      shell: bash
+      run: node node_modules/electron/install.js
+    # Only main saves caches, so a pull request can't change what later runs restore.
+    - name: Save the Electron download
+      if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/electron
+        key: ${{ steps.cache.outputs.cache-primary-key }}

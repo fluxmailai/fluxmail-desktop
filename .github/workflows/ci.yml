@@ -58,27 +58,25 @@ jobs:
         with:
           path: node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-      - uses: ./.github/actions/setup-bun
       # Runs only when every step above passed. The checks below each run even when another
       # one fails, so one run lists every failure.
       - name: Ready to check
         id: ready
         run: "true"
-      # scripts/bun.sh runs the Bun that .bun-version pins. Calling it directly, with --no-script,
-      # skips starting pnpm and the package.json script.
+      # Calling the tools directly skips starting pnpm for each package.json script.
       - name: Format
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh fmt --no-script --check
+        run: node_modules/.bin/oxfmt --check
       - name: Lint
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh lint --no-script --format=github --timing
+        run: node_modules/.bin/oxlint --format=github
       - name: Types
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh check --no-script
+        run: node_modules/.bin/tsc --noEmit
 
-  # Unit tests run under bun test, which needs no Electron or install scripts: better-sqlite3 ships
-  # prebuilt binaries for every platform in its package. The job shares the static job's
-  # node_modules cache.
+  # Unit tests run under Vitest on Electron's Node, as `pnpm test` runs them locally. The job
+  # shares the static job's node_modules cache, installed without scripts: better-sqlite3 ships
+  # prebuilt binaries for every platform in its package, and Electron gets its own step.
   unit:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -109,39 +107,47 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: ./.github/actions/setup-bun
+      - uses: ./.github/actions/setup-electron
       # A pull request runs the tests its changes can reach (scripts/select-tests.ts says which
       # changes run them all). The merge queue and main run every test.
       - name: Pick tests
         if: github.event_name == 'pull_request'
-        run: scripts/bun.sh scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
-      # Bun runs one test file per core at a time, each with a fresh global object. The step
-      # fails unless Bun ran every file it was given.
+        run: node scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
+      # Vitest runs the test files in parallel, each in a fresh module graph. The step fails unless
+      # Vitest ran exactly the files it was given: a path is a filter, so one could match more.
       - name: Run tests
         run: |
           if [ -f "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
             list=$(cat "$RUNNER_TEMP/tests.txt")
           else
-            list=$(scripts/bun.sh scripts/select-tests.ts --list)
+            list=$(node scripts/select-tests.ts --list)
           fi
-          # Given no paths, Bun would run every test, and the count below would fail.
+          # Given no paths, Vitest would run every test.
           if [ -z "$list" ]; then
             echo "No test file can reach this change."
             exit 0
           fi
-          # Bun reads a path without ./ as a filter on file paths.
           files=()
           while IFS= read -r file; do files+=("./$file"); done <<<"$list"
           set +e
-          pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
-          status=${PIPESTATUS[0]}
+          pnpm test --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json" "${files[@]}"
+          status=$?
           set -e
-          summary=$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "$RUNNER_TEMP/test.log" | tail -1)
-          ran=$(echo "$summary" | grep -oE '[0-9]+ files?' | grep -oE '[0-9]+' || echo 0)
-          if [ "$ran" != "${#files[@]}" ]; then
-            echo "::error::Bun ran $ran test files of the ${#files[@]} it was given."
-            exit 1
-          fi
+          printf '%s\n' "$list" > "$RUNNER_TEMP/expected.txt"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const [report, expected] = process.argv.slice(1);
+            const ran = new Set(JSON.parse(fs.readFileSync(report, "utf8")).testResults.map(
+              (result) => path.relative(process.cwd(), result.name)));
+            const wanted = new Set(fs.readFileSync(expected, "utf8").split("\n").filter(Boolean));
+            const missing = [...wanted].filter((file) => !ran.has(file));
+            const extra = [...ran].filter((file) => !wanted.has(file));
+            for (const file of missing) console.log(`::error::Vitest didn\x27t run ${file}.`);
+            for (const file of extra) console.log(`::error::Vitest ran ${file}, which it wasn\x27t given.`);
+            console.log(`Vitest ran ${ran.size} test files of the ${wanted.size} it was given.`);
+            process.exit(missing.length + extra.length > 0 ? 1 : 0);
+          ' "$RUNNER_TEMP/vitest.json" "$RUNNER_TEMP/expected.txt"
           exit "$status"
 
   # The merge queue and main check that the import graph a pull request's selection follows
@@ -175,8 +181,8 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: ./.github/actions/setup-bun
-      - run: scripts/bun.sh scripts/select-tests.ts --audit
+      - uses: ./.github/actions/setup-electron
+      - run: node scripts/select-tests.ts --audit
 
   # Third-party notices list the macOS packages, and packaging, the end-to-end tests and a few
   # unit tests need macOS.

@@ -1,9 +1,9 @@
 // Picks the unit tests a pull request's changes can reach. The merge queue and main run every
 // test, so a narrower selection only makes a pull request's own feedback faster.
 //
-//   scripts/bun.sh scripts/select-tests.ts <base>   prints the test files to run, or `all`
-//   scripts/bun.sh scripts/select-tests.ts --list   prints every test file bun test finds
-//   scripts/bun.sh scripts/select-tests.ts --audit  checks that the selection can be trusted
+//   node scripts/select-tests.ts <base>   prints the test files to run, or `all`
+//   node scripts/select-tests.ts --list   prints every test file Vitest finds
+//   node scripts/select-tests.ts --audit  checks that the selection can be trusted
 //
 // A test runs when the diff changes it or a repository file it imports, directly or through
 // other files. Tests that can read files or start programs, or that import a file that can,
@@ -17,55 +17,109 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
-
-// The type check loads only Bun's test types, so app code can't use Bun's globals by mistake.
-// This script needs one of them.
-declare const Bun: {
-  Transpiler: new (options: { loader: "tsx" }) => {
-    scanImports(source: string): { path: string }[];
-  };
-};
+import { fileURLToPath } from "node:url";
+import { parseSync } from "vite";
 
 // Changes to these rerun every test: the toolchain and its settings, CI, and this script.
 export const RERUN_ALL = [
   /^package\.json$/,
   /^pnpm-lock\.yaml$/,
   /^pnpm-workspace\.yaml$/,
-  /^bunfig\.toml$/,
-  /^\.bun-version$/,
+  /^vitest\.config\.ts$/,
   /^tsconfig[^/]*\.json$/,
-  /^scripts\/bun\.sh$/,
   /^scripts\/select-tests\.ts$/,
   /^\.github\/workflows\/ci\.yml$/,
   /^\.github\/actions\//,
 ];
 
-const IO_MODULES =
-  /^((node:)?(fs|fs\/promises|child_process|worker_threads|sqlite)|bun|bun:sqlite)$/;
-// Bun's global can read files and start programs in many ways (Bun.file, Bun.$, a destructured
-// Bun), so any use of it counts.
-const IO_GLOBALS = /\bBun\b|\bimport\.meta\.glob\b/;
+const IO_MODULES = /^(node:)?(fs|fs\/promises|child_process|worker_threads|sqlite)$/;
+// import.meta.glob loads files by pattern, which no import names.
+const IO_GLOBALS = /\bimport\.meta\.glob\b/;
 const CODE = /\.[mc]?[jt]sx?$/;
-// The ones Bun tries, in its order.
+// The ones Vite tries, in its order.
 const EXTENSIONS = [
   "",
-  ".tsx",
-  ".jsx",
-  ".ts",
   ".mjs",
   ".js",
-  ".cts",
-  ".cjs",
   ".mts",
+  ".ts",
+  ".jsx",
+  ".tsx",
   ".json",
-  "/index.tsx",
-  "/index.jsx",
-  "/index.ts",
   "/index.mjs",
   "/index.js",
+  "/index.mts",
+  "/index.ts",
+  "/index.jsx",
+  "/index.tsx",
   "/index.json",
 ];
-const transpiler = new Bun.Transpiler({ loader: "tsx" });
+// Calls whose first argument names a module that the call loads: require, and Vitest's mocks,
+// which load the real module to copy it or when the test asks for it.
+const LOADING_CALLS = new Set([
+  "require",
+  "vi.mock",
+  "vi.doMock",
+  "vi.importActual",
+  "vi.importMock",
+]);
+
+type Node = { type?: string; [key: string]: unknown };
+
+function calleeName(node: Node): string | undefined {
+  if (node.type === "Identifier") return node.name as string;
+  const object = node.object as Node | undefined;
+  const property = node.property as Node | undefined;
+  if (node.type === "MemberExpression" && object?.type === "Identifier" && property) {
+    return `${object.name as string}.${property.name as string}`;
+  }
+  return undefined;
+}
+
+// The module specifiers a file's code loads: static imports and re-exports that aren't types
+// only, dynamic imports of a string, and LOADING_CALLS with a string.
+export function specifiersOf(file: string, source: string): string[] {
+  const { program, module, errors } = parseSync(file, source);
+  if (errors.length > 0) throw new Error(`${file} doesn't parse: ${errors[0]!.message}`);
+  const found: string[] = [];
+  for (const entry of [...module.staticImports, ...module.staticExports]) {
+    const request = "moduleRequest" in entry ? entry.moduleRequest : undefined;
+    const entries = entry.entries;
+    if (request && !(entries.length > 0 && entries.every((item) => item.isType))) {
+      found.push(request.value);
+    }
+    for (const item of entries) {
+      if ("moduleRequest" in item && item.moduleRequest && !item.isType) {
+        found.push(item.moduleRequest.value);
+      }
+    }
+  }
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const current = node as Node;
+    const argument = (current.arguments as Node[] | undefined)?.[0] ?? (current.source as Node);
+    const literal =
+      argument?.type === "Literal" && typeof argument.value === "string"
+        ? argument.value
+        : undefined;
+    if (literal !== undefined) {
+      if (current.type === "ImportExpression") found.push(literal);
+      if (current.type === "CallExpression") {
+        const name = calleeName(current.callee as Node);
+        if (name && LOADING_CALLS.has(name)) found.push(literal);
+      }
+    }
+    for (const [key, child] of Object.entries(current)) {
+      if (key !== "type" && child && typeof child === "object") visit(child);
+    }
+  };
+  visit(program);
+  return [...new Set(found)];
+}
 
 export type Change = { path: string; deleted: boolean };
 
@@ -85,8 +139,7 @@ export class Graph {
   #specifiers(file: string): string[] {
     let specifiers = this.#imports.get(file);
     if (!specifiers) {
-      const source = this.#read(file).replace(/^#!.*/, "");
-      specifiers = transpiler.scanImports(source).map((entry) => entry.path);
+      specifiers = specifiersOf(file, this.#read(file));
       this.#imports.set(file, specifiers);
     }
     return specifiers;
@@ -162,11 +215,21 @@ export async function audit(root: string, tests: string[]): Promise<string[]> {
     const worker = async () => {
       for (let test = queue.shift(); test; test = queue.shift()) {
         const dir = path.join(out, test.replaceAll("/", "_"));
-        const args = ["test", "--isolate", "--timeout=10000", "--coverage"];
-        args.push("--coverage-reporter=lcov", `--coverage-dir=${dir}`, `./${test}`);
+        // The same runner as `pnpm test`, with coverage of every repository file the test loads.
+        const args = [
+          "node_modules/vitest/vitest.mjs",
+          "run",
+          "--coverage.enabled",
+          "--coverage.provider=v8",
+          "--coverage.reporter=lcov",
+          `--coverage.reportsDirectory=${dir}`,
+          "--coverage.exclude=**/node_modules/**",
+          `./${test}`,
+        ];
+        const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
         // The output is ignored, so no amount of it can stop the run.
         const code = await new Promise<number | string>((done) => {
-          spawn("scripts/bun.sh", args, { cwd: root, stdio: "ignore" })
+          spawn("node_modules/.bin/electron", args, { cwd: root, env, stdio: "ignore" })
             .on("error", (error) => done(error.message))
             .on("close", (status, signal) => done(status ?? signal ?? "no status"));
         });
@@ -195,15 +258,14 @@ export async function audit(root: string, tests: string[]): Promise<string[]> {
   return problems.sort();
 }
 
-// The files bun test finds: a name with .test, _test, .spec or _spec before a JavaScript or
-// TypeScript extension, outside bunfig.toml's pathIgnorePatterns.
-const TEST_FILE = /[._](test|spec)\.[mc]?[jt]sx?$/;
+// The files Vitest finds: vitest.config.ts includes tests/**/*.test.{ts,tsx}.
+const TEST_FILE = /^tests\/.+\.test\.tsx?$/;
 
 export function testFiles(files: string[]): string[] {
-  return files.filter((file) => TEST_FILE.test(file) && !file.startsWith("tests/e2e/")).sort();
+  return files.filter((file) => TEST_FILE.test(file)).sort();
 }
 
-if (import.meta.main) {
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // -z keeps paths as they are: without it, git quotes unusual ones.
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "core.quotePath=false", ...args, "-z"], { encoding: "utf8" })
