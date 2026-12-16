@@ -16,7 +16,7 @@ Run `pnpm test:e2e` locally before finishing changes that affect user flows, Ele
 
 Unit tests run in a random order. When a test fails only in some orders, rerun it with the seed the run printed, find the state it shares with another test, and fix the leak. Don't make the order fixed.
 
-When you fix a failing test, add a row to `docs/test-failures.md` saying whether it caught a regression or only detected a change.
+Until 2026-12-29, when you fix a failing test, add a row to `docs/test-failures.md` saying whether it caught a regression or only detected a change.
 
 # Parallel sessions
 
