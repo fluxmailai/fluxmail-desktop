@@ -259,7 +259,13 @@ pub(super) fn checkbox(
         .flex()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        // Keeps the press from the window's focus handling and from the row, which would
+        // otherwise arm its own click and stop counting as hovered while the box is held,
+        // hiding the row's buttons if the pointer moves before release.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             on_click(event, window, cx);

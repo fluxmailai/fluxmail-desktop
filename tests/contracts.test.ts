@@ -29,10 +29,9 @@ import {
   isOAuthStateValid,
 } from "../src/main/oauth";
 import { toEmailQuery } from "../src/main/mail-mapping";
-import { isAllowedFrameUrl } from "../src/main/ipc-security";
 
 describe("desktop contracts", () => {
-  it("keeps Zod from generating code under the renderer CSP", () => {
+  it("keeps Zod from generating code under a strict CSP", () => {
     expect(z.config().jitless).toBe(true);
   });
 
@@ -265,14 +264,6 @@ describe("desktop contracts", () => {
     expect(googleCredentialsWithGrantedScopes({}, CUSTOM_GMAIL_SCOPES).scope).toBe(
       CUSTOM_GMAIL_SCOPES.join(" "),
     );
-  });
-
-  it("accepts only the app origin or the exact development origin", () => {
-    expect(isAllowedFrameUrl("app://fluxmail/index.html")).toBe(true);
-    expect(isAllowedFrameUrl("app://other/index.html")).toBe(false);
-    expect(isAllowedFrameUrl("https://attacker.example")).toBe(false);
-    expect(isAllowedFrameUrl("http://localhost:5173/thread", "http://localhost:5173")).toBe(true);
-    expect(isAllowedFrameUrl("http://localhost:51730/thread", "http://localhost:5173")).toBe(false);
   });
 
   it("accepts only supported appearance preferences", () => {

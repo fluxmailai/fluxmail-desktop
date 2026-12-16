@@ -19,8 +19,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Formatting, lint and types don't need Electron or native modules, so they
-  # run on Linux, which starts sooner than macOS, with install scripts skipped.
+  # Formatting, lint and types don't need native modules, so they run on
+  # Linux, which starts sooner than macOS, with install scripts skipped.
   static:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -70,8 +70,8 @@ jobs:
       - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: pnpm typecheck
 
-  # Third-party notices list the macOS packages, unit tests run under Electron
-  # with better-sqlite3 built for it, and packaging needs macOS.
+  # Third-party notices list the macOS packages, so the notices and the unit
+  # tests that check them run on macOS.
   test:
     runs-on: macos-26
     # A run without cached dependencies takes about 6 minutes.
@@ -93,8 +93,8 @@ jobs:
         with:
           node-version: 22.22.2
           package-manager-cache: false
-      # A hit restores node_modules after postinstall, with Electron and the
-      # better-sqlite3 build for it, so the install is skipped.
+      # A hit restores node_modules after install scripts have run, so the
+      # install is skipped.
       - name: Restore node_modules
         id: modules
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,18 +138,6 @@ jobs:
 
       - run: pnpm notices:generate
       - run: pnpm test
-      - name: Package the app
-        run: pnpm exec electron-forge package
-      - name: Run end-to-end tests
-        run: pnpm exec playwright test
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
 
   # Whether the native job has anything to check. A pull request runs it only when it changes a
   # file the native app builds from or a file scripts/native-ci-paths.mjs doesn't know about.
