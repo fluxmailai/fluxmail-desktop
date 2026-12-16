@@ -2,7 +2,7 @@ name: Re-run after runner shortage
 
 # GitHub cancels a job that waits about 15 minutes without getting a hosted runner, and the run then
 # fails. This starts those jobs again, at most twice for each run. It leaves a run alone when any job
-# started and failed, and when a newer run has replaced it on the same pull request.
+# started and failed, and when a later run on the same branch is for another commit or wasn't cancelled.
 on:
   workflow_run:
     workflows:
@@ -37,6 +37,8 @@ jobs:
           WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
 
@@ -48,13 +50,19 @@ jobs:
           fi
 
           # A pull request's runs share a concurrency group that cancels the run in progress, so
-          # re-running an older run would cancel the run for the newest commit.
+          # re-running this run would cancel or outdate any later run. A later run of the same commit
+          # that was cancelled doesn't count: one push can start two runs in the same second, and the
+          # one that ends up cancelled may have either number.
           if [ "$RUN_EVENT" = pull_request ]; then
-            newest=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs" \
+            newer=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_ID/runs" \
               -f event=pull_request -f branch="$HEAD_BRANCH" -f per_page=100 \
-              --jq '[.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPOSITORY)][0].id')
-            if [ "$newest" != "$RUN_ID" ]; then
-              echo "Not re-running run $RUN_ID, because run $newest is newer for the same pull request."
+              --jq '[.workflow_runs[]
+                | select(.head_repository.full_name == env.HEAD_REPOSITORY)
+                | select(.run_number > (env.RUN_NUMBER | tonumber))
+                | select(.head_sha != env.HEAD_SHA or .conclusion != "cancelled")]
+                | max_by(.run_number) | .id // empty')
+            if [ -n "$newer" ]; then
+              echo "Not re-running run $RUN_ID, because run $newer started later on $HEAD_BRANCH."
               exit 0
             fi
           fi
