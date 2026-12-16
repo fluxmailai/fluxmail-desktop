@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { Graph } from "../scripts/select-tests";
+import { Graph, testFiles } from "../scripts/select-tests";
 
 let root: string;
 const tests = [
@@ -11,6 +11,8 @@ const tests = [
   "tests/io.test.ts",
   "tests/io-import.test.ts",
   "tests/script.test.ts",
+  "tests/kinds.test.ts",
+  "tests/shell.test.ts",
 ];
 
 beforeAll(() => {
@@ -28,6 +30,12 @@ beforeAll(() => {
     "tests/io.test.ts": 'const text = await Bun.file("data.json").text();\n',
     "tests/io-import.test.ts": 'import { r } from "../src/reads";\n',
     "tests/script.test.ts": 'import { tool } from "../scripts/tool.mjs";\n',
+    "src/data.json": "{}\n",
+    "src/legacy.cts": "export const legacy = 1;\n",
+    "src/named-js.ts": "export const named = 1;\n",
+    "tests/kinds.test.ts":
+      'import data from "../src/data";\nimport "../src/legacy";\nimport "../src/named-js.js";\nimport "../src/b?raw";\n',
+    "tests/shell.test.ts": "await Bun.$`cat x`;\n",
   };
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(join(root, dirname(file)), { recursive: true });
@@ -42,18 +50,38 @@ const select = (...paths: string[]) =>
     paths.map((path) => ({ path, deleted: false })),
     tests,
   ).tests;
-const always = ["tests/io-import.test.ts", "tests/io.test.ts"];
+const always = ["tests/io-import.test.ts", "tests/io.test.ts", "tests/shell.test.ts"];
 
 test("runs the tests that import a changed file, directly or through other files", () => {
-  expect(select("src/b.ts")).toEqual(["tests/a.test.ts", "tests/b.test.ts", ...always]);
-  expect(select("src/a.ts")).toEqual(["tests/a.test.ts", ...always]);
-  expect(select("src/c/index.ts")).toEqual(["tests/b.test.ts", ...always]);
-  expect(select("src/style.css")).toEqual(["tests/a.test.ts", ...always]);
-  expect(select("scripts/tool.mjs")).toEqual([...always, "tests/script.test.ts"]);
+  expect(select("src/b.ts")).toEqual(
+    ["tests/a.test.ts", "tests/b.test.ts", "tests/kinds.test.ts", ...always].sort(),
+  );
+  expect(select("src/a.ts")).toEqual(["tests/a.test.ts", ...always].sort());
+  expect(select("src/c/index.ts")).toEqual(["tests/b.test.ts", ...always].sort());
+  expect(select("src/style.css")).toEqual(["tests/a.test.ts", ...always].sort());
+  expect(select("scripts/tool.mjs")).toEqual([...always, "tests/script.test.ts"].sort());
+});
+
+test("follows imports the way Bun resolves them", () => {
+  for (const file of ["src/data.json", "src/legacy.cts", "src/named-js.ts"])
+    expect(select(file), file).toEqual(["tests/kinds.test.ts", ...always].sort());
+});
+
+test("lists the files bun test finds", () => {
+  expect(
+    testFiles([
+      "tests/a.test.ts",
+      "src/b_test.tsx",
+      "tests/c.spec.mjs",
+      "tests/e2e/d.spec.ts",
+      "tests/helpers.ts",
+      "README.test.md",
+    ]),
+  ).toEqual(["src/b_test.tsx", "tests/a.test.ts", "tests/c.spec.mjs"]);
 });
 
 test("runs a changed test", () => {
-  expect(select("tests/b.test.ts")).toEqual(["tests/b.test.ts", ...always]);
+  expect(select("tests/b.test.ts")).toEqual(["tests/b.test.ts", ...always].sort());
 });
 
 test("always runs tests that can read files, and those that import a file that can", () => {
