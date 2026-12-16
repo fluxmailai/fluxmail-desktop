@@ -70,7 +70,7 @@ jobs:
         run: scripts/bun.sh fmt --no-script --check
       - name: Lint
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh lint --no-script --format=github
+        run: scripts/bun.sh lint --no-script --format=github --timing
       - name: Types
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: scripts/bun.sh check --no-script

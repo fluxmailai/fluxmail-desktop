@@ -13,3 +13,8 @@ unstubEnvs = true
 # Bun ignores `isolate` and `timeout` here, so the `test` script in package.json passes
 # `--isolate` (a fresh global object and fresh modules for each file, in the same process) and
 # `--timeout`.
+
+# Without an oxfmt config, bun fmt formats like oxfmt only when it finds oxfmt in a node_modules
+# folder, and like Prettier otherwise. The code is in oxfmt's style, so pin it.
+[fmt]
+flavor = "oxfmt"
