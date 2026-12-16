@@ -40,6 +40,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "31.0.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",

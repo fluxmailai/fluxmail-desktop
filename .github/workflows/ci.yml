@@ -84,6 +84,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's checkout is its merge into the base, so HEAD^1 is the base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - name: Read runner image
         id: image
         run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
@@ -105,8 +107,75 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # Vitest runs the test files in parallel, each in a fresh module graph.
-      - run: pnpm test
+      # A pull request runs the tests its changes can reach (scripts/select-tests.ts says which
+      # changes run them all). The merge queue and main run every test.
+      - name: Pick tests
+        if: github.event_name == 'pull_request'
+        run: node scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
+      # Vitest runs the test files in parallel, each in a fresh module graph. The step fails unless
+      # Vitest ran exactly the files it was given: a path is a filter, so one could match more.
+      - name: Run tests
+        run: |
+          if [ -s "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
+            list=$(cat "$RUNNER_TEMP/tests.txt")
+          else
+            list=$(node scripts/select-tests.ts --list)
+          fi
+          files=()
+          while IFS= read -r file; do files+=("./$file"); done <<<"$list"
+          set +e
+          pnpm test --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/vitest.json" "${files[@]}"
+          status=$?
+          set -e
+          printf '%s\n' "$list" > "$RUNNER_TEMP/expected.txt"
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const [report, expected] = process.argv.slice(1);
+            const ran = new Set(JSON.parse(fs.readFileSync(report, "utf8")).testResults.map(
+              (result) => path.relative(process.cwd(), result.name)));
+            const wanted = new Set(fs.readFileSync(expected, "utf8").split("\n").filter(Boolean));
+            const missing = [...wanted].filter((file) => !ran.has(file));
+            const extra = [...ran].filter((file) => !wanted.has(file));
+            for (const file of missing) console.log(`::error::Vitest didn\x27t run ${file}.`);
+            for (const file of extra) console.log(`::error::Vitest ran ${file}, which it wasn\x27t given.`);
+            console.log(`Vitest ran ${ran.size} test files of the ${wanted.size} it was given.`);
+            process.exit(missing.length + extra.length > 0 ? 1 : 0);
+          ' "$RUNNER_TEMP/vitest.json" "$RUNNER_TEMP/expected.txt"
+          exit "$status"
+
+  # The merge queue and main check that the import graph a pull request's selection follows
+  # misses nothing a test loads: each test file runs alone with coverage.
+  selection-audit:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read runner image
+        id: image
+        run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          image: ${{ steps.image.outputs.name }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: node
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      # The static job saves this cache on main.
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: modules-static-${{ steps.image.outputs.name }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: node scripts/select-tests.ts --audit
 
   # Third-party notices list the macOS packages, so the notices and the test that checks them run
   # on macOS.
