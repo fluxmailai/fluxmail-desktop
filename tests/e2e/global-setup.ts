@@ -1,15 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { _electron as electron, type ElectronApplication, expect } from "@playwright/test";
+import {
+  _electron as electron,
+  type ElectronApplication,
+  expect,
+  type FullConfig,
+} from "@playwright/test";
 
-// macOS checks each executable the first time it runs, and a fresh CI runner has never run
-// Electron or its helpers: a fresh copy of Electron takes 1.2 seconds to start once and 0.04
-// seconds after. On CI, the tests that started first sometimes didn't show the inbox within 5
-// seconds. Start the app once before any test, so that cost is paid here and its time is
-// printed. The tests still check how fast a warm app starts.
-export default async function globalSetup(): Promise<void> {
-  if (!process.env.CI) return;
+async function startApp(): Promise<number> {
   const dataDirectory = mkdtempSync(path.join(tmpdir(), "fluxmail-warm-up-e2e-"));
   const started = performance.now();
   let electronApp: ElectronApplication | undefined;
@@ -27,9 +26,27 @@ export default async function globalSetup(): Promise<void> {
     });
     const page = await electronApp.firstWindow();
     await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible({ timeout: 30_000 });
-    console.log(`The first app start took ${Math.round(performance.now() - started)} ms.`);
+    await expect(page.getByText("Welcome to Fluxmail", { exact: true }).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    return Math.round(performance.now() - started);
   } finally {
     await electronApp?.close();
     rmSync(dataDirectory, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+// A fresh CI runner pays a cost the first time it runs Electron and its helpers. One app started
+// alone doesn't pay all of it: the tests then start one app per worker at once. In 7 CI jobs,
+// those first apps took up to 10.6 seconds to show the inbox and over 5 seconds more to list mail,
+// and 4 of 21 first tests failed a 5 second check. Starting one app, then one per worker at once,
+// brought the first tests in 5 jobs to at most 6.1 and 1.7 seconds, and none of 15 failed. The
+// tests still check how fast a warm app starts.
+export default async function globalSetup(config: FullConfig): Promise<void> {
+  if (!process.env.CI) return;
+  const alone = await startApp();
+  const together = await Promise.all(Array.from({ length: config.workers }, startApp));
+  console.log(
+    `The first app start took ${alone} ms, then ${config.workers} at once took ${together.join(", ")} ms.`,
+  );
 }
