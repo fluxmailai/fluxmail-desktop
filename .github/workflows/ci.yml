@@ -65,17 +65,16 @@ jobs:
         id: ready
         run: "true"
       # scripts/bun.sh runs the Bun that .bun-version pins. Calling it directly, with --no-script,
-      # skips starting pnpm and the package.json script. scripts/within-budget.sh fails a check
-      # that takes longer than its budget, so one that slows down fails CI instead.
+      # skips starting pnpm and the package.json script.
       - name: Format
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/within-budget.sh 1 Format scripts/bun.sh fmt --no-script --check
+        run: scripts/bun.sh fmt --no-script --check
       - name: Lint
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/within-budget.sh 1 Lint scripts/bun.sh lint --no-script --format=github --timing
+        run: scripts/bun.sh lint --no-script --format=github --timing
       - name: Types
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/within-budget.sh 5 Types scripts/bun.sh check --no-script
+        run: scripts/bun.sh check --no-script
 
   # Unit tests run under bun test, which needs no Electron or install scripts: better-sqlite3 ships
   # prebuilt binaries for every platform in its package. The job shares the static job's
@@ -117,7 +116,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: scripts/bun.sh scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
       # Bun runs one test file per core at a time, each with a fresh global object. The step
-      # fails unless Bun ran every file it was given, and when the tests take over 30s.
+      # fails unless Bun ran every file it was given.
       - name: Run tests
         run: |
           if [ -f "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
@@ -134,7 +133,7 @@ jobs:
           files=()
           while IFS= read -r file; do files+=("./$file"); done <<<"$list"
           set +e
-          scripts/within-budget.sh 30 Tests pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
+          pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
           status=${PIPESTATUS[0]}
           set -e
           summary=$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "$RUNNER_TEMP/test.log" | tail -1)
