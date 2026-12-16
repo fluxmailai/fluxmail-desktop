@@ -103,11 +103,8 @@ describe("native CI path filter", () => {
         "native/README.md",
         "forge.config.ts",
         ".github/workflows/release.yml",
-        "bunfig.toml",
         ".oxlintrc.json",
         ".prettierignore",
-        ".bun-version",
-        "scripts/bun.sh",
       ]),
     ).toBeUndefined();
   });

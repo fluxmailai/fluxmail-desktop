@@ -1,5 +1,5 @@
-# bun fmt reads this file. These files are written by other tools (pnpm and Renovate, Cargo and
-# Claude Code), each in its own style, and weren't formatted before bun fmt.
+# oxfmt reads this file. These files are written by other tools (pnpm and Renovate, Cargo and
+# Claude Code), each in its own style, and aren't formatted here.
 /pnpm-workspace.yaml
 /native/Cargo.toml
 /.claude/settings.json

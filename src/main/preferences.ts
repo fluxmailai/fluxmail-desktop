@@ -218,11 +218,9 @@ export class DesktopPreferences {
   }
 
   private enqueueMutation<T>(mutation: () => Promise<T>): Promise<T> {
-    const result = this.mutationQueue.then(mutation, mutation);
-    this.mutationQueue = result.then(
-      () => undefined,
-      () => undefined,
-    );
+    // The queue's tail never rejects, so the mutation runs after every earlier one settles.
+    const result = this.mutationQueue.then(mutation);
+    this.mutationQueue = result.then(() => undefined).catch(() => undefined);
     return result;
   }
 
