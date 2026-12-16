@@ -53,11 +53,15 @@ function attributes(values) {
     .join(" ");
 }
 
+const icons = new Map(Object.entries(lucide));
+
 // Lucide exports each icon under its PascalCase name, and keeps renamed icons under their old
 // names, such as `Bold` for `LetterB`.
 function iconNode(name) {
   const exportName = name.replace(/(^|-)(\w)/g, (_, _dash, letter) => letter.toUpperCase());
-  const node = lucide[exportName];
+  const node = icons.get(exportName);
+  // A missing name, not a value of the wrong type.
+  // oxlint-disable-next-line unicorn/prefer-type-error
   if (!Array.isArray(node)) throw new Error(`Lucide has no icon named ${name}.`);
   return node;
 }

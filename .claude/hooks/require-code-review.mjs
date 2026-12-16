@@ -15,7 +15,7 @@
 // files keeps the review valid and any later edit needs a new one. Other git
 // and gh commands pass through.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -25,13 +25,13 @@ import {
   statSync,
   utimesSync,
   writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
-const HOOK_RELATIVE_PATH = join('.claude', 'hooks', 'require-code-review.mjs');
-const AGENT_RELATIVE_PATH = join('.claude', 'agents', 'code-reviewer.md');
-const MARKER_NAME = 'claude-code-review-tree';
+const HOOK_RELATIVE_PATH = join(".claude", "hooks", "require-code-review.mjs");
+const AGENT_RELATIVE_PATH = join(".claude", "agents", "code-reviewer.md");
+const MARKER_NAME = "claude-code-review-tree";
 // gh accepts flags such as `-R owner/repo` between its words, and `new` is an
 // alias of `pr create`. `gh stack submit` opens pull requests for a stack.
 // A flag's value follows `=` or a space, or sits against a short flag, as in
@@ -50,65 +50,57 @@ const CREATE_WORDS = new RegExp(`^${CREATE}`);
 // query the hook can't read counts as opening a pull request in the current
 // repository. The aim is to catch the ways an agent opens one, not to parse
 // every shell command.
-const HEREDOC_OPEN =
-  /^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/;
-const GH_API = new RegExp(String.raw`\bgh${FLAGS}\s+api\b`, 'g');
+const HEREDOC_OPEN = /^<<-?[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][\w.-]*))/;
+const GH_API = new RegExp(String.raw`\bgh${FLAGS}\s+api\b`, "g");
 const MENTIONS_GH_API = /\bgh\b[\s\S]*\bapi\b/;
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'eval']);
+const SHELLS = new Set(["bash", "sh", "zsh", "eval"]);
 const WRAPPERS = new Set([
-  'sudo',
-  'env',
-  'command',
-  'exec',
-  'time',
-  'nohup',
-  'xargs',
-  'timeout',
-  'nice',
-  'ionice',
-  'stdbuf',
-  'caffeinate',
-  'setsid',
-  'doas',
-  'unbuffer',
+  "sudo",
+  "env",
+  "command",
+  "exec",
+  "time",
+  "nohup",
+  "xargs",
+  "timeout",
+  "nice",
+  "ionice",
+  "stdbuf",
+  "caffeinate",
+  "setsid",
+  "doas",
+  "unbuffer",
 ]);
 const KEYWORDS = new Set([
-  'if',
-  'then',
-  'elif',
-  'else',
-  'while',
-  'until',
-  'do',
-  '!',
-  '{',
-  'coproc',
+  "if",
+  "then",
+  "elif",
+  "else",
+  "while",
+  "until",
+  "do",
+  "!",
+  "{",
+  "coproc",
 ]);
-const GH_VALUE_FLAGS = new Set(['-R', '--repo']);
-const API_SHORT_VALUE = new Set(['f', 'F', 'X', 'H', 'p', 'q', 't']);
+const GH_VALUE_FLAGS = new Set(["-R", "--repo"]);
+const API_SHORT_VALUE = new Set(["f", "F", "X", "H", "p", "q", "t"]);
 const API_LONG_VALUE = new Set([
-  'field',
-  'raw-field',
-  'method',
-  'header',
-  'input',
-  'jq',
-  'template',
-  'hostname',
-  'cache',
-  'preview',
+  "field",
+  "raw-field",
+  "method",
+  "header",
+  "input",
+  "jq",
+  "template",
+  "hostname",
+  "cache",
+  "preview",
 ]);
-const isGh = word => /(^|\/)gh$/.test(word);
-const baseName = word => word.split('/').at(-1);
+const isGh = (word) => /(^|\/)gh$/.test(word);
+const baseName = (word) => word.split("/").at(-1);
 // Commands whose NAME=value words set a variable.
-const DECLARES = new Set([
-  'export',
-  'declare',
-  'typeset',
-  'readonly',
-  'local',
-  'env',
-]);
+const DECLARES = new Set(["export", "declare", "typeset", "readonly", "local", "env"]);
 // `+=` appends to a value the hook can't see, so it keeps the operator and
 // names no repository or host.
 const GH_VARIABLE = /^(GH_REPO|GH_HOST)(?:=|(?=\+=))([\s\S]*)$/;
@@ -125,32 +117,32 @@ const BARE_REDIRECTION = /^\d*(?:[<>]+|&>>?|>&)$/;
 // too: '...' becomes '' and "..." becomes "". A backslash at the end of a
 // line goes as well, so `gh pr \` then `create` reads as one command.
 function withoutHeredocs(raw, blank = false) {
-  let out = '';
+  let out = "";
   // What closes each open double-quoted string, substitution or subshell.
   const open = [];
   let pending = [];
-  const emit = text => {
+  const emit = (text) => {
     if (!blank || !open.includes('"')) out += text;
   };
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
-    if (c === '\\' && raw[i + 1] === '\n') {
+    if (c === "\\" && raw[i + 1] === "\n") {
       // The shell drops a backslash at the end of a line, even inside a word.
       i++;
-    } else if (c === '\\' && i + 1 < raw.length) {
+    } else if (c === "\\" && i + 1 < raw.length) {
       emit(c + raw[++i]);
-    } else if (raw.startsWith('$((', i)) {
-      const close = raw.indexOf('))', i);
+    } else if (raw.startsWith("$((", i)) {
+      const close = raw.indexOf("))", i);
       const stop = close === -1 ? raw.length : close + 2;
       emit(raw.slice(i, stop));
       i = stop - 1;
-    } else if (raw.startsWith('$(', i)) {
-      emit('$(');
-      open.push(')');
+    } else if (raw.startsWith("$(", i)) {
+      emit("$(");
+      open.push(")");
       i++;
-    } else if (c === '`') {
-      if (open.at(-1) === '`') open.pop();
-      else open.push('`');
+    } else if (c === "`") {
+      if (open.at(-1) === "`") open.pop();
+      else open.push("`");
       emit(c);
     } else if (open.at(-1) === '"') {
       if (c === '"') open.pop();
@@ -163,25 +155,25 @@ function withoutHeredocs(raw, blank = false) {
       const stop = close === -1 ? raw.length : close + 1;
       emit(blank ? "''" : raw.slice(i, stop));
       i = stop - 1;
-    } else if (c === '#' && (i === 0 || /[\s;&|()]/.test(raw[i - 1]))) {
-      const eol = raw.indexOf('\n', i);
+    } else if (c === "#" && (i === 0 || /[\s;&|()]/.test(raw[i - 1]))) {
+      const eol = raw.indexOf("\n", i);
       i = (eol === -1 ? raw.length : eol) - 1;
-    } else if (c === '(') {
+    } else if (c === "(") {
       emit(c);
-      open.push(')');
-    } else if (c === ')') {
-      if (open.at(-1) === ')') open.pop();
+      open.push(")");
+    } else if (c === ")") {
+      if (open.at(-1) === ")") open.pop();
       emit(c);
-    } else if (c === '<' && raw[i + 1] === '<' && raw[i - 1] !== '<') {
+    } else if (c === "<" && raw[i + 1] === "<" && raw[i - 1] !== "<") {
       const opener = raw.slice(i).match(HEREDOC_OPEN);
       if (opener) {
         pending.push(opener[1] ?? opener[2] ?? opener[3]);
-        emit(' ');
+        emit(" ");
         i += opener[0].length - 1;
       } else {
         emit(c);
       }
-    } else if (c === '\n' && pending.length) {
+    } else if (c === "\n" && pending.length) {
       // Each body runs to a line that holds only its delimiter. A `)` after
       // the delimiter, as in `EOF)`, closes it too: the shell warns and goes
       // on.
@@ -189,16 +181,13 @@ function withoutHeredocs(raw, blank = false) {
       for (const delimiter of pending) {
         let closed = false;
         while (!closed && at < raw.length) {
-          const eol = raw.indexOf('\n', at + 1);
+          const eol = raw.indexOf("\n", at + 1);
           const lineEnd = eol === -1 ? raw.length : eol;
           const line = raw.slice(at + 1, lineEnd);
           const rest = line.trimStart().slice(delimiter.length);
-          closed =
-            line.trimStart().startsWith(delimiter) && /^\s*(?:\)|$)/.test(rest);
+          closed = line.trimStart().startsWith(delimiter) && /^\s*(?:\)|$)/.test(rest);
           at =
-            closed && rest.trim()
-              ? at + 1 + line.indexOf(delimiter) + delimiter.length
-              : lineEnd;
+            closed && rest.trim() ? at + 1 + line.indexOf(delimiter) + delimiter.length : lineEnd;
         }
         if (!closed && /\bgh\b/.test(raw.slice(i))) return null;
       }
@@ -216,8 +205,8 @@ function substitutionEnd(text, i) {
   let depth = 0;
   let j = i + 1;
   for (; j < text.length; j++) {
-    if (text[j] === '(') depth++;
-    else if (text[j] === ')' && --depth === 0) break;
+    if (text[j] === "(") depth++;
+    else if (text[j] === ")" && --depth === 0) break;
   }
   return j;
 }
@@ -231,12 +220,12 @@ function commandsOf(text) {
   const commands = [];
   let words = [];
   let subs = [];
-  let word = '';
+  let word = "";
   let started = false;
   // Adds the substitution at `text[i]` to the word and returns where it ends.
-  const substitution = i => {
-    const tick = text[i] === '`';
-    const found = tick ? text.indexOf('`', i + 1) : substitutionEnd(text, i);
+  const substitution = (i) => {
+    const tick = text[i] === "`";
+    const found = tick ? text.indexOf("`", i + 1) : substitutionEnd(text, i);
     const end = found === -1 ? text.length : found;
     subs.push(text.slice(i + (tick ? 1 : 2), end));
     word += text.slice(i, end + 1);
@@ -245,7 +234,7 @@ function commandsOf(text) {
   };
   const endWord = () => {
     if (started) words.push(word);
-    word = '';
+    word = "";
     started = false;
   };
   const endCommand = () => {
@@ -256,8 +245,8 @@ function commandsOf(text) {
   };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
-    if (c === '#' && !started) {
-      const eol = text.indexOf('\n', i);
+    if (c === "#" && !started) {
+      const eol = text.indexOf("\n", i);
       i = eol === -1 ? text.length : eol - 1;
     } else if (c === "'") {
       const close = text.indexOf("'", i + 1);
@@ -268,33 +257,33 @@ function commandsOf(text) {
     } else if (c === '"') {
       let j = i + 1;
       while (j < text.length && text[j] !== '"') {
-        if (text[j] === '`' || text.startsWith('$(', j)) {
+        if (text[j] === "`" || text.startsWith("$(", j)) {
           j = substitution(j) + 1;
           continue;
         }
-        if (text[j] === '\\' && j + 1 < text.length) j++;
+        if (text[j] === "\\" && j + 1 < text.length) j++;
         word += text[j];
         j++;
       }
       started = true;
       i = j;
-    } else if (c === '\\' && i + 1 < text.length) {
+    } else if (c === "\\" && i + 1 < text.length) {
       // A backslash before a newline joins two lines and starts no word.
-      if (text[i + 1] !== '\n') {
+      if (text[i + 1] !== "\n") {
         word += text[i + 1];
         started = true;
       }
       i++;
-    } else if (c === '`' || (/[$<>]/.test(c) && text[i + 1] === '(')) {
+    } else if (c === "`" || (/[$<>]/.test(c) && text[i + 1] === "(")) {
       // `$(...)`, backticks, and process substitution: `<(...)`, `>(...)`.
       i = substitution(i);
     } else if (
-      (c === '&' && (text[i - 1] === '>' || text[i + 1] === '>')) ||
-      (c === '>' && text[i + 1] === '&')
+      (c === "&" && (text[i - 1] === ">" || text[i + 1] === ">")) ||
+      (c === ">" && text[i + 1] === "&")
     ) {
       word += c;
       started = true;
-    } else if (c === '|' && text[i + 1] === '&') {
+    } else if (c === "|" && text[i + 1] === "&") {
       endCommand();
       i++;
     } else if (/[;&|\n()]/.test(c)) {
@@ -313,8 +302,8 @@ function commandsOf(text) {
 // The `gh api` call that starts at `words[0]`.
 function apiCall(words) {
   let i = 1;
-  while (words[i]?.startsWith('-')) i += GH_VALUE_FLAGS.has(words[i]) ? 2 : 1;
-  if (words[i] !== 'api') return undefined;
+  while (words[i]?.startsWith("-")) i += GH_VALUE_FLAGS.has(words[i]) ? 2 : 1;
+  if (words[i] !== "api") return undefined;
   const call = {
     path: undefined,
     method: undefined,
@@ -323,16 +312,15 @@ function apiCall(words) {
     hostname: undefined,
   };
   const take = (flag, value) => {
-    if (flag === 'X' || flag === 'method') call.method = value;
-    else if (['f', 'F', 'field', 'raw-field'].includes(flag))
-      call.fields.push(value ?? '');
-    else if (flag === 'input') call.input = true;
-    else if (flag === 'hostname') call.hostname = value;
+    if (flag === "X" || flag === "method") call.method = value;
+    else if (["f", "F", "field", "raw-field"].includes(flag)) call.fields.push(value ?? "");
+    else if (flag === "input") call.input = true;
+    else if (flag === "hostname") call.hostname = value;
   };
   for (let j = i + 1; j < words.length; j++) {
     const arg = words[j];
     const long = arg.match(/^--([\w-]+)(?:=([\s\S]*))?$/);
-    if (arg === '--') {
+    if (arg === "--") {
       call.path ??= words[j + 1];
       break;
     } else if (REDIRECTION.test(arg)) {
@@ -346,7 +334,7 @@ function apiCall(words) {
       // reads -X=POST as -X POST.
       for (let k = 1; k < arg.length; k++) {
         if (!API_SHORT_VALUE.has(arg[k])) continue;
-        const attached = arg.slice(k + 1).replace(/^=(?=.)/, '');
+        const attached = arg.slice(k + 1).replace(/^=(?=.)/, "");
         take(arg[k], attached || words[++j]);
         break;
       }
@@ -363,44 +351,42 @@ function apiCall(words) {
 // when the script comes from stdin, as in `bash <<EOF` or `echo ... | sh`. A
 // here-string, as in `bash <<< "gh pr create"`, is the script itself.
 function shellScript(words, at) {
-  if (words[at].split('/').at(-1) === 'eval')
-    return words.slice(at + 1).join(' ');
+  if (words[at].split("/").at(-1) === "eval") return words.slice(at + 1).join(" ");
   let reads = false;
   let stdin = false;
   let i = at + 1;
-  for (; /^[-+]/.test(words[i] ?? ''); i++) {
+  for (; /^[-+]/.test(words[i] ?? ""); i++) {
     if (/^-[A-Za-z]*c/.test(words[i])) reads = true;
-    else if (words[i] === '-' || /^-[A-Za-z]*s/.test(words[i])) stdin = true;
+    else if (words[i] === "-" || /^-[A-Za-z]*s/.test(words[i])) stdin = true;
     else if (/^(?:[-+][oO]|--rcfile|--init-file)$/.test(words[i])) i++;
   }
   if (reads) return words[i];
-  if (words[i]?.startsWith('<<<'))
-    return words[i].slice(3) || words[i + 1] || '';
+  if (words[i]?.startsWith("<<<")) return words[i].slice(3) || words[i + 1] || "";
   return stdin || words[i] === undefined ? null : undefined;
 }
 
 // The value of each -R or --repo among a gh call's words. A flag such as
 // --title takes the next word, or the rest of its own word in -tRelease, as
 // its value, whatever that looks like.
-const CREATE_SHORT_VALUE = 'abBFHlmprTt';
+const CREATE_SHORT_VALUE = "abBFHlmprTt";
 const CREATE_LONG_VALUE =
   /^--(?:assignee|base|body|body-file|head|label|milestone|project|recover|reviewer|template|title)$/;
 function repoFlags(args) {
   const repos = [];
   for (let k = 0; k < args.length; k++) {
     const long = args[k].match(/^--repo(?:=([\s\S]*))?$/);
-    if (long) repos.push(long[1] ?? args[++k] ?? '');
+    if (long) repos.push(long[1] ?? args[++k] ?? "");
     else if (CREATE_LONG_VALUE.test(args[k])) k++;
     else if (/^-[A-Za-z]/.test(args[k])) {
       // gh reads -dR o/r as -d -R o/r, so any letter may start a value.
       const letters = args[k].slice(1);
       const at = [...letters].findIndex(
-        letter => letter === 'R' || CREATE_SHORT_VALUE.includes(letter)
+        (letter) => letter === "R" || CREATE_SHORT_VALUE.includes(letter),
       );
       if (at === -1) continue;
-      const attached = letters.slice(at + 1).replace(/^=(?=.)/, '');
-      const value = attached || args[++k] || '';
-      if (letters[at] === 'R') repos.push(value);
+      const attached = letters.slice(at + 1).replace(/^=(?=.)/, "");
+      const value = attached || args[++k] || "";
+      if (letters[at] === "R") repos.push(value);
     }
     // A variable, substitution or brace expansion in a flag's place, or in
     // a flag's name, may add -R itself.
@@ -431,7 +417,7 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
   const plain = depth > 4 ? null : withoutHeredocs(text);
   if (plain === null) return null;
   const calls = [];
-  const nested = inner => {
+  const nested = (inner) => {
     context.inners.push(inner);
     const found = ghApiCalls(inner, depth + 1, context);
     if (!found) return false;
@@ -444,13 +430,9 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
     // that start a compound command, and after the name in `function f {`.
     let i = 0;
     for (;;) {
-      if (words[i] === 'function') i += 2;
-      else if (words[i] === 'coproc' && words[i + 2] === '{') i += 2;
-      else if (
-        KEYWORDS.has(words[i]) ||
-        /^[A-Za-z_]\w*\+?=/.test(words[i] ?? '')
-      )
-        i++;
+      if (words[i] === "function") i += 2;
+      else if (words[i] === "coproc" && words[i + 2] === "{") i += 2;
+      else if (KEYWORDS.has(words[i]) || /^[A-Za-z_]\w*\+?=/.test(words[i] ?? "")) i++;
       else break;
     }
     // A GH_REPO or GH_HOST set in a command that runs no gh itself may reach
@@ -459,11 +441,8 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
     // nothing.
     if (!words.some(isGh)) {
       let command = i;
-      while (words[command] === 'command' || words[command] === 'builtin')
-        command++;
-      const sets = DECLARES.has(baseName(words[command] ?? ''))
-        ? words
-        : words.slice(0, i);
+      while (words[command] === "command" || words[command] === "builtin") command++;
+      const sets = DECLARES.has(baseName(words[command] ?? "")) ? words : words.slice(0, i);
       for (const word of sets) {
         const [, name, value] = word.match(GH_VARIABLE) ?? [];
         if (name) context.assigned[name].push(value);
@@ -472,7 +451,7 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
     if (i >= words.length) continue;
     // How the gh word at `at` runs: the variables its own command sets, as a
     // prefix or through env, and whether `env -C` or `sudo -D` moves it.
-    const setting = at => {
+    const setting = (at) => {
       const before = words.slice(0, at);
       const env = {};
       for (const word of before) {
@@ -480,14 +459,14 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
         if (name) env[name] = value;
       }
       const moves = (wrapper, option) => {
-        const from = before.findIndex(word => baseName(word) === wrapper);
-        return from !== -1 && before.slice(from + 1).some(w => option.test(w));
+        const from = before.findIndex((word) => baseName(word) === wrapper);
+        return from !== -1 && before.slice(from + 1).some((w) => option.test(w));
       };
       return {
         env,
         moved:
-          moves('env', /^(?:-[A-Za-z0-9]*C|--chdir(?:=|$))/) ||
-          moves('sudo', /^(?:-[A-Za-z0-9]*D|--chdir(?:=|$))/),
+          moves("env", /^(?:-[A-Za-z0-9]*C|--chdir(?:=|$))/) ||
+          moves("sudo", /^(?:-[A-Za-z0-9]*D|--chdir(?:=|$))/),
       };
     };
     for (let at = 0; at < words.length; at++) {
@@ -500,25 +479,23 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
       }
       // Anything but plain flag and path characters reads as `_`, so a
       // quoted value stays one word.
-      const shape = args.map(arg => arg.replace(/[^\w./:=@,+-]/g, '_') || '_');
-      if (CREATE_WORDS.test(['gh', ...shape].join(' '))) {
+      const shape = args.map((arg) => arg.replace(/[^\w./:=@,+-]/g, "_") || "_");
+      if (CREATE_WORDS.test(["gh", ...shape].join(" "))) {
         const repos = repoFlags(args);
         // xargs adds flags the hook can't see.
-        if (words.slice(0, at).some(word => baseName(word) === 'xargs'))
-          repos.push('');
+        if (words.slice(0, at).some((word) => baseName(word) === "xargs")) repos.push("");
         context.creates.push({ repos, ...setting(at) });
       }
     }
     // A script that the word at `at` runs gets what its command sets, even
     // when a later word, such as the script's own name, reads `gh`.
-    const inherit = at => {
+    const inherit = (at) => {
       const outer = setting(at);
-      for (const [name, value] of Object.entries(outer.env))
-        context.assigned[name].push(value);
+      for (const [name, value] of Object.entries(outer.env)) context.assigned[name].push(value);
       if (outer.moved) context.moved = true;
     };
     // Reads the gh call or shell script at `words[at]`.
-    const read = at => {
+    const read = (at) => {
       if (isGh(words[at])) {
         const call = apiCall(words.slice(at));
         if (call) calls.push(Object.assign(call, setting(at)));
@@ -535,18 +512,14 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
       // its string, with the words after it, as a command.
       let own = false;
       for (let at = i; at < words.length; at++) {
-        if (baseName(words[at]) === 'env') own = true;
-        else if (isGh(words[at]) || SHELLS.has(baseName(words[at])))
-          own = false;
+        if (baseName(words[at]) === "env") own = true;
+        else if (isGh(words[at]) || SHELLS.has(baseName(words[at]))) own = false;
         const split =
-          own &&
-          at > i &&
-          words[at].match(/^(?:-[A-Za-z0-9]*S|--split-string)=?([\s\S]*)$/);
+          own && at > i && words[at].match(/^(?:-[A-Za-z0-9]*S|--split-string)=?([\s\S]*)$/);
         if (split) {
           const rest = words.slice(at + (split[1] ? 1 : 2));
           inherit(at);
-          if (!nested([split[1] || words[at + 1] || '', ...rest].join(' ')))
-            return null;
+          if (!nested([split[1] || words[at + 1] || "", ...rest].join(" "))) return null;
         }
         if (at > i && !read(at)) return null;
       }
@@ -565,17 +538,16 @@ function ghApiCalls(text, depth = 0, context = newContext()) {
 // read as a field of that query. A value that closes the braces and starts
 // a mutation is not caught.
 function namesFieldFromShell(query) {
-  const code = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*/g, '');
+  const code = query.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*/g, "");
   const reads = /^\s*(?:query\b|\{)/.test(code) && !/\bmutation\b/i.test(code);
   let parens = 0;
   let braces = 0;
   for (const c of code) {
-    if (c === '(') parens++;
-    else if (c === ')') parens--;
-    else if (c === '{') braces++;
-    else if (c === '}') braces--;
-    else if ((c === '$' || c === '`') && parens <= 0 && !(reads && braces > 0))
-      return true;
+    if (c === "(") parens++;
+    else if (c === ")") parens--;
+    else if (c === "{") braces++;
+    else if (c === "}") braces--;
+    else if ((c === "$" || c === "`") && parens <= 0 && !(reads && braces > 0)) return true;
   }
   return false;
 }
@@ -584,50 +556,45 @@ function namesFieldFromShell(query) {
 // it doesn't open one, `.` for gh's placeholder for the current repository,
 // `?` when the hook can't read it, or host:o/r on another host.
 function apiPullRequest(call) {
-  const url = (call.path ?? '').match(/^https?:\/\/([^/]+)/);
-  const host = (call.hostname ?? url?.[1] ?? 'github.com')
-    .toLowerCase()
-    .replace(/^api\./, '');
-  const path = (call.path ?? '')
-    .replace(/^https?:\/\/[^/]+(?:\/api\/v3)?/, '')
-    .replace(/^\/+/, '')
-    .replace(/[?#][\s\S]*$/, '');
-  if (path === 'graphql') {
+  const url = (call.path ?? "").match(/^https?:\/\/([^/]+)/);
+  const host = (call.hostname ?? url?.[1] ?? "github.com").toLowerCase().replace(/^api\./, "");
+  const path = (call.path ?? "")
+    .replace(/^https?:\/\/[^/]+(?:\/api\/v3)?/, "")
+    .replace(/^\/+/, "")
+    .replace(/[?#][\s\S]*$/, "");
+  if (path === "graphql") {
     // Only the query says what the call does. Other fields are its
     // variables, such as a thread id read from a shell variable, unless the
     // hook can't read a field's name.
     const unread =
       call.input ||
       call.fields.some(
-        f =>
+        (f) =>
           /^query=(?:@|\$)/.test(f) ||
           /^[^=]*[$`]/.test(f) ||
-          (f.startsWith('query=') && namesFieldFromShell(f.slice(6)))
+          (f.startsWith("query=") && namesFieldFromShell(f.slice(6))),
       );
-    if (unread || call.fields.some(f => /createPullRequest/i.test(f)))
-      return '?';
+    if (unread || call.fields.some((f) => /createPullRequest/i.test(f))) return "?";
     return undefined;
   }
-  const method = (
-    call.method ?? (call.fields.length || call.input ? 'POST' : 'GET')
-  ).toUpperCase();
+  const method = (call.method ?? (call.fields.length || call.input ? "POST" : "GET")).toUpperCase();
   // A method from a variable or a command's output may be POST.
-  if (method !== 'POST' && !/[$`]/.test(method)) return undefined;
+  if (method !== "POST" && !/[$`]/.test(method)) return undefined;
   // A path built from a variable counts when the hook can't tell it isn't a
   // pull request: a command's output, or a variable in its last part or
   // before a last part of pulls.
-  if (!path) return '?';
+  if (!path) return "?";
   if (
     /\$\(|`/.test(path) ||
-    (path.includes('$') && /(?:^|\/)(?:pulls|[^/]*\$[^/]*)\/?$/.test(path))
+    (path.includes("$") && /(?:^|\/)(?:pulls|[^/]*\$[^/]*)\/?$/.test(path))
   )
-    return '?';
+    return "?";
   const target = path.match(/^repos\/(\S+)\/pulls\/?$/)?.[1];
   if (!target) return undefined;
   const named = /^[\w.-]+\/[\w.-]+$/.test(target) ? target : undefined;
-  if (host !== 'github.com') return `${host}:${named ?? target}`;
-  if (target === '{owner}/{repo}' || target === ':owner/:repo') return '.';
-  return named ?? '?';
+  if (host !== "github.com") return `${host}:${named ?? target}`;
+  if (target === "{owner}/{repo}" || target === ":owner/:repo") return ".";
+  return named ?? "?";
 }
 
 // Whether the command may open a pull request over the API: undefined when it
@@ -638,13 +605,13 @@ function apiPullRequests(bare, calls) {
   if (!MENTIONS_GH_API.test(bare)) return undefined;
   if (!calls) return { repos: [], current: true, calls: [] };
   const opens = calls
-    .map(call => ({ ...call, target: apiPullRequest(call) }))
-    .filter(call => call.target !== undefined);
+    .map((call) => ({ ...call, target: apiPullRequest(call) }))
+    .filter((call) => call.target !== undefined);
   if (!opens.length) return undefined;
-  const targets = opens.map(call => call.target);
+  const targets = opens.map((call) => call.target);
   return {
-    repos: targets.filter(t => t !== '.' && t !== '?'),
-    current: targets.some(t => t === '.' || t === '?'),
+    repos: targets.filter((t) => t !== "." && t !== "?"),
+    current: targets.some((t) => t === "." || t === "?"),
     calls: opens,
   };
 }
@@ -657,11 +624,11 @@ const GITHUB_REMOTE =
   /(?:[@/.]github\.com(?::\d+)?[:/]|\s(?:[\w.-]+@)?[\w-]+:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?\s/i;
 function remoteRepos(top) {
   try {
-    return git(top, ['remote', '-v'])
-      .split('\n')
-      .map(line => line.match(GITHUB_REMOTE)?.[1])
+    return git(top, ["remote", "-v"])
+      .split("\n")
+      .map((line) => line.match(GITHUB_REMOTE)?.[1])
       .filter(Boolean)
-      .map(repo => repo.toLowerCase());
+      .map((repo) => repo.toLowerCase());
   } catch {
     return [];
   }
@@ -671,9 +638,9 @@ function remoteRepos(top) {
 // or undefined when it names another host or the hook can't read it.
 function namedRepo(value) {
   const repo = value
-    .replace(/^(?:git@github\.com:|(?:https?:\/\/)?(?:github\.com\/)?)/i, '')
-    .replace(/\/+$/, '')
-    .replace(/\.git$/, '');
+    .replace(/^(?:git@github\.com:|(?:https?:\/\/)?(?:github\.com\/)?)/i, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
   return /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo.toLowerCase() : undefined;
 }
 
@@ -695,39 +662,39 @@ function unquoted(command) {
     command
       .replace(/'[^']*'/g, "''")
       .replace(/"(?:\\.|[^"\\])*"/g, '""')
-      .replace(/\\\n/g, '')
+      .replace(/\\\n/g, "")
   );
 }
 
 function git(cwd, args, extraEnv) {
-  return execFileSync('git', args, {
+  return execFileSync("git", args, {
     cwd,
-    encoding: 'utf8',
+    encoding: "utf8",
     env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 64 * 1024 * 1024,
   }).trim();
 }
 
 function repoTop(dir) {
   try {
-    return git(dir, ['rev-parse', '--show-toplevel']);
+    return git(dir, ["rev-parse", "--show-toplevel"]);
   } catch {
     return null;
   }
 }
 
 function gitPath(top, name) {
-  return resolve(top, git(top, ['rev-parse', '--git-path', name]));
+  return resolve(top, git(top, ["rev-parse", "--git-path", name]));
 }
 
 // The tree of the whole working tree, built in a throwaway copy of the index
 // so the real index and staging area are never touched.
 function workingTree(top) {
-  const tmp = mkdtempSync(join(tmpdir(), 'claude-review-'));
-  const index = join(tmp, 'index');
+  const tmp = mkdtempSync(join(tmpdir(), "claude-review-"));
+  const index = join(tmp, "index");
   try {
-    const indexPath = gitPath(top, 'index');
+    const indexPath = gitPath(top, "index");
     if (existsSync(indexPath)) {
       copyFileSync(indexPath, index);
       // Git trusts cached file stats only for entries older than the index
@@ -738,8 +705,8 @@ function workingTree(top) {
       utimesSync(index, atimeMs / 1000, Math.floor(mtimeMs - 1) / 1000);
     }
     const env = { GIT_INDEX_FILE: index };
-    git(top, ['add', '--all', '--', '.'], env);
-    return git(top, ['write-tree'], env);
+    git(top, ["add", "--all", "--", "."], env);
+    return git(top, ["write-tree"], env);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -747,7 +714,7 @@ function workingTree(top) {
 
 function readMarker(top) {
   try {
-    return readFileSync(gitPath(top, MARKER_NAME), 'utf8').trim();
+    return readFileSync(gitPath(top, MARKER_NAME), "utf8").trim();
   } catch {
     return null;
   }
@@ -755,10 +722,10 @@ function readMarker(top) {
 
 // A branch that deletes REVIEW.md still owes the review its base asks for.
 function hasReviewGuide(top) {
-  if (existsSync(join(top, 'REVIEW.md'))) return true;
-  for (const base of ['origin/HEAD', 'origin/main']) {
+  if (existsSync(join(top, "REVIEW.md"))) return true;
+  for (const base of ["origin/HEAD", "origin/main"]) {
     try {
-      git(top, ['cat-file', '-e', `${base}:REVIEW.md`]);
+      git(top, ["cat-file", "-e", `${base}:REVIEW.md`]);
       return true;
     } catch {
       // Try the next base, then fall back to a plain review.
@@ -781,16 +748,16 @@ function blockReason(top) {
     : `1. Run ${skill}`;
   return [
     `Pull request blocked: the branch in ${top} hasn't been reviewed.`,
-    '',
-    'Before opening the pull request:',
+    "",
+    "Before opening the pull request:",
     review,
-    '2. Fix every issue it flags. If you leave one unfixed on purpose, tell the user which one and why.',
-    '3. Run the checks the change needs again.',
+    "2. Fix every issue it flags. If you leave one unfixed on purpose, tell the user which one and why.",
+    "3. Run the checks the change needs again.",
     `4. Record the review: ${mark}`,
-    '5. Retry creating the pull request.',
-    '',
-    'Recording a review ties it to the current files. Any later edit needs another review before the pull request is opened.',
-  ].join('\n');
+    "5. Retry creating the pull request.",
+    "",
+    "Recording a review ties it to the current files. Any later edit needs another review before the pull request is opened.",
+  ].join("\n");
 }
 
 function checkRepo(top) {
@@ -803,11 +770,11 @@ function deny(reason) {
   process.stdout.write(
     JSON.stringify({
       hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        permissionDecision: 'deny',
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
         permissionDecisionReason: reason,
       },
-    })
+    }),
   );
 }
 
@@ -816,40 +783,35 @@ function targetDir(command, raw, cwd, at) {
   const before = command.slice(0, at);
   const cd = raw.match(LEADING_CD);
   if (!cd) return DIR_CHANGE.test(before) ? null : cwd;
-  if (DIR_CHANGE.test(before.slice(command.match(LEADING_CD)?.[0].length ?? 0)))
-    return null;
-  const dir = cd[1].replace(/^(["'])(.*)\1$/, '$2');
-  if (dir === '-' || dir.startsWith('~')) return null;
+  if (DIR_CHANGE.test(before.slice(command.match(LEADING_CD)?.[0].length ?? 0))) return null;
+  const dir = cd[1].replace(/^(["'])(.*)\1$/, "$2");
+  if (dir === "-" || dir.startsWith("~")) return null;
   return resolve(cwd, dir);
 }
 
 function runHook() {
   let input;
   try {
-    input = JSON.parse(readFileSync(0, 'utf8'));
+    input = JSON.parse(readFileSync(0, "utf8"));
   } catch (error) {
-    console.error(
-      `require-code-review: couldn't parse hook input: ${error.message}`
-    );
+    console.error(`require-code-review: couldn't parse hook input: ${error.message}`);
     return;
   }
   const command = input?.tool_input?.command;
-  if (typeof command !== 'string') return;
+  if (typeof command !== "string") return;
   const plain = unquoted(command);
   const cli = plain.search(PR_CREATE);
-  const bare = command.replace(/['"\\]/g, '');
+  const bare = command.replace(/['"\\]/g, "");
   // Substitutions and `bash -c` scripts, which quotes hide from `plain`.
   const context = newContext();
   // The shell joins a line that ends in a backslash to the next one, even in
   // the middle of a word.
-  const joined = command.replace(/\\\n/g, '');
+  const joined = command.replace(/\\\n/g, "");
   const followed =
-    /\bgh\b/.test(joined) || MENTIONS_GH_API.test(bare)
-      ? ghApiCalls(command, 0, context)
-      : [];
+    /\bgh\b/.test(joined) || MENTIONS_GH_API.test(bare) ? ghApiCalls(command, 0, context) : [];
   const { inners, creates } = context;
   const nestedCli = followed
-    ? inners.some(inner => PR_CREATE.test(unquoted(inner)))
+    ? inners.some((inner) => PR_CREATE.test(unquoted(inner)))
     : /\bgh\b[\s\S]*\b(?:pr|stack)\b/.test(command);
   const api = apiPullRequests(bare, followed);
   // The word-by-word read also finds a call with a quoted word, as in
@@ -862,19 +824,15 @@ function runHook() {
   const opens = [...creates, ...(api?.calls ?? [])];
   const movedInside =
     context.moved ||
-    opens.some(call => call.moved) ||
-    inners.some(
-      inner => /\bgh\b/.test(inner) && DIR_CHANGE.test(unquoted(inner))
-    );
+    opens.some((call) => call.moved) ||
+    inners.some((inner) => /\bgh\b/.test(inner) && DIR_CHANGE.test(unquoted(inner)));
   const lastApi = [...plain.matchAll(GH_API)].at(-1)?.index ?? plain.length;
   const at = cli === -1 || api ? Math.max(cli, lastApi) : cli;
-  const dir = movedInside
-    ? null
-    : targetDir(plain, command, input.cwd || process.cwd(), at);
+  const dir = movedInside ? null : targetDir(plain, command, input.cwd || process.cwd(), at);
   const top = dir && existsSync(dir) ? repoTop(dir) : null;
   if (!top) {
     deny(
-      'Pull request blocked: the review gate could not tell which repository this pull request comes from. Run `gh pr create` or `gh api repos/OWNER/REPO/pulls` from inside the repository, on its own or after one `cd` with a literal path.'
+      "Pull request blocked: the review gate could not tell which repository this pull request comes from. Run `gh pr create` or `gh api repos/OWNER/REPO/pulls` from inside the repository, on its own or after one `cd` with a literal path.",
     );
     return;
   }
@@ -884,38 +842,28 @@ function runHook() {
     // repository, to one the checkout's review covers only if its remotes
     // name it. A call's own command sets these last; otherwise an assignment
     // anywhere in the command or the environment does.
-    const ambient = name =>
-      [...context.assigned[name], process.env[name]].filter(Boolean);
+    const ambient = (name) => [...context.assigned[name], process.env[name]].filter(Boolean);
     const set = (call, name) =>
-      call.env[name] === undefined
-        ? ambient(name)
-        : [call.env[name]].filter(Boolean);
+      call.env[name] === undefined ? ambient(name) : [call.env[name]].filter(Boolean);
     // Every call that may open a pull request was read word by word.
-    const read =
-      followed &&
-      (!creating || creates.length > 0) &&
-      (!api || api.calls.length > 0);
+    const read = followed && (!creating || creates.length > 0) && (!api || api.calls.length > 0);
     if (!read && UNREAD_TARGET.test(joined)) {
       deny(
-        'Pull request blocked: the review gate could not read where -R, --repo, GH_REPO or GH_HOST sends this pull request. Run `gh pr create` on its own and write the repository as OWNER/REPO.'
+        "Pull request blocked: the review gate could not read where -R, --repo, GH_REPO or GH_HOST sends this pull request. Run `gh pr create` on its own and write the repository as OWNER/REPO.",
       );
       return;
     }
-    const hosts = read
-      ? opens.flatMap(call => set(call, 'GH_HOST'))
-      : ambient('GH_HOST');
-    if (hosts.some(host => host !== 'github.com')) {
+    const hosts = read ? opens.flatMap((call) => set(call, "GH_HOST")) : ambient("GH_HOST");
+    if (hosts.some((host) => host !== "github.com")) {
       deny(
-        'Pull request blocked: GH_HOST points gh at another host, so the review gate could not tell where this pull request goes. Leave GH_HOST unset.'
+        "Pull request blocked: GH_HOST points gh at another host, so the review gate could not tell where this pull request goes. Leave GH_HOST unset.",
       );
       return;
     }
     const remotes = remoteRepos(top);
-    const outside = repo =>
+    const outside = (repo) =>
       `Pull request blocked: this command opens a pull request in ${repo}, but it runs in ${top}, whose remotes don't include it. Run it from inside a clone of ${repo}.`;
-    const elsewhere = api?.repos.find(
-      repo => !remotes.includes(repo.toLowerCase())
-    );
+    const elsewhere = api?.repos.find((repo) => !remotes.includes(repo.toLowerCase()));
     if (elsewhere) {
       deny(outside(elsewhere));
       return;
@@ -923,31 +871,27 @@ function runHook() {
     const named = read
       ? [
           // gh reads GH_REPO only when the call has no -R or --repo.
-          ...creates.flatMap(call =>
-            call.repos.length ? call.repos : set(call, 'GH_REPO')
-          ),
+          ...creates.flatMap((call) => (call.repos.length ? call.repos : set(call, "GH_REPO"))),
           ...(api?.calls ?? [])
-            .filter(call => call.target === '.' || call.target === '?')
-            .flatMap(call => set(call, 'GH_REPO')),
+            .filter((call) => call.target === "." || call.target === "?")
+            .flatMap((call) => set(call, "GH_REPO")),
         ]
-      : ambient('GH_REPO');
-    const other = named.find(repo => !remotes.includes(namedRepo(repo)));
+      : ambient("GH_REPO");
+    const other = named.find((repo) => !remotes.includes(namedRepo(repo)));
     if (other !== undefined) {
       deny(
         namedRepo(other)
           ? outside(namedRepo(other))
-          : 'Pull request blocked: the review gate could not read which repository -R, --repo or GH_REPO names, or which flags a variable or xargs adds. Write the flags out, with the repository as OWNER/REPO.'
+          : "Pull request blocked: the review gate could not read which repository -R, --repo or GH_REPO names, or which flags a variable or xargs adds. Write the flags out, with the repository as OWNER/REPO.",
       );
       return;
     }
     const result = checkRepo(top);
     if (!result.ok) deny(result.reason);
   } catch (error) {
-    console.error(
-      `require-code-review: check failed in ${top}: ${error.message}`
-    );
+    console.error(`require-code-review: check failed in ${top}: ${error.message}`);
     deny(
-      `Pull request blocked: the review gate failed in ${top}: ${error.message}. Fix the cause, or ask the user how to proceed.`
+      `Pull request blocked: the review gate failed in ${top}: ${error.message}. Fix the cause, or ask the user how to proceed.`,
     );
   }
 }
@@ -963,12 +907,12 @@ function repoFromArgs(arg) {
 }
 
 const [mode, arg] = process.argv.slice(2);
-if (mode === '--mark') {
+if (mode === "--mark") {
   const top = repoFromArgs(arg);
   const tree = workingTree(top);
   writeFileSync(gitPath(top, MARKER_NAME), `${tree}\n`);
   console.log(`Recorded the code review for ${top} (tree ${tree}).`);
-} else if (mode === '--status') {
+} else if (mode === "--status") {
   const top = repoFromArgs(arg);
   const result = checkRepo(top);
   console.log(result.ok ? `Pull requests allowed in ${top}.` : result.reason);
@@ -976,8 +920,6 @@ if (mode === '--mark') {
 } else if (mode === undefined) {
   runHook();
 } else {
-  console.error(
-    `Unknown option: ${mode}. Use --mark or --status, or no option to run as a hook.`
-  );
+  console.error(`Unknown option: ${mode}. Use --mark or --status, or no option to run as a hook.`);
   process.exit(2);
 }

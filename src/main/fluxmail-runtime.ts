@@ -2289,10 +2289,7 @@ export class FluxmailRuntime {
   private enqueueProviderMutation<T>(accountId: string, work: () => Promise<T>): Promise<T> {
     const previous = this.providerMutationQueues.get(accountId) ?? Promise.resolve();
     const result = previous.catch(() => undefined).then(work);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
+    const tail = result.then(() => undefined).catch(() => undefined);
     this.providerMutationQueues.set(accountId, tail);
     void tail.then(() => {
       if (this.providerMutationQueues.get(accountId) === tail)

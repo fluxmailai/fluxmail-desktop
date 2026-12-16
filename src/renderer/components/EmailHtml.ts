@@ -372,6 +372,8 @@ export function applyContentScaling(document: Document, containerWidth: number):
   const root = document.getElementById("email-root");
   if (!root || containerWidth <= 0) return 1;
   root.style.transform = "none";
+  // Reading offsetWidth makes the browser lay out the untransformed email before it's measured.
+  // oxlint-disable-next-line typescript/no-meaningless-void-operator
   void root.offsetWidth;
   const naturalWidth = root.scrollWidth;
   if (naturalWidth <= containerWidth) return 1;
