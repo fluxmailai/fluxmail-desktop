@@ -268,7 +268,10 @@ describe("context menu", () => {
   });
 
   it("keeps the submenu open while the pointer crosses other items to reach it", () => {
-    vi.useFakeTimers();
+    // Only the hover delays are faked. jsdom runs animation frames and focus fixes on a Node
+    // interval, and one started on a fake clock never fires again after the clock is removed,
+    // which would stop requestAnimationFrame for every later test in this file.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       renderMenu([
         {

@@ -37,6 +37,9 @@ const account = {
 const directories: string[] = [];
 
 afterEach(() => {
+  // A spy on a faked timer, such as setTimeout, puts the fake back when it is restored, so spies
+  // are restored before the real timers return.
+  vi.restoreAllMocks();
   vi.useRealTimers();
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });

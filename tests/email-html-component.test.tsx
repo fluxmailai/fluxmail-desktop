@@ -101,8 +101,10 @@ describe("EmailHtml remote image consent", () => {
       />,
     );
 
-    await waitFor(() => expect(proxy).toHaveBeenCalledWith([image]));
-    expect(frameDocument(container).querySelector("img")?.getAttribute("src")).toBe(proxied);
+    await waitFor(() =>
+      expect(frameDocument(container).querySelector("img")?.getAttribute("src")).toBe(proxied),
+    );
+    expect(proxy).toHaveBeenCalledWith([image]);
     expect(frameSource(container)).not.toContain("t.yesware.com");
     expect(frameSource(container)).not.toContain("utm_source");
     expect(frameSource(container)).not.toContain("mc_eid");

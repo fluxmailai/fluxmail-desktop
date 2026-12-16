@@ -14,6 +14,10 @@ GitHub CI runs formatting, lint, type checks, unit tests, and the Electron end-t
 
 Run `pnpm test:e2e` locally before finishing changes that affect user flows, Electron integration, or app packaging.
 
+Unit tests run in a random order. When a test fails only in some orders, rerun it with the seed the run printed, find the state it shares with another test, and fix the leak. Don't make the order fixed.
+
+When you fix a failing test, add a row to `docs/test-failures.md` saying whether it caught a regression or only detected a change.
+
 # Parallel sessions
 
 Other sessions may be using the main checkout, so don't switch its branch, stash its changes or edit its files. Do each task in its own worktree: start Claude with `claude --worktree <name>`, or call `EnterWorktree` before you change anything. The hooks in `.claude/settings.json` install dependencies in a new worktree and set `FLUXMAIL_DESKTOP_TEST_DATA_DIR` and `FLUXMAIL_DATA_DIR` for every Bash command in it. `pnpm dev` then uses the worktree's own app profile and data instead of `~/.fluxmail`, and another session's app doesn't hold its single-instance lock. To set up a worktree you created with `git worktree add`, run `bash scripts/worktree-setup.sh` in it. In the main checkout, `pnpm dev` uses the installed app's profile and `~/.fluxmail`, so it won't start while Fluxmail is open.
