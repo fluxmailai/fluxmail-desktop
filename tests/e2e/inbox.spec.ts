@@ -881,11 +881,30 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     await expect(page.locator(".compose-dialog")).toHaveCount(0);
     await page.locator(".quick-reply").getByRole("button", { name: "Cancel" }).click();
 
-    await page.locator(".reading-toolbar").getByRole("button", { name: "Archive" }).click();
-    await expect(page.locator(".conversation-title h1")).toHaveText("Receipt for Tuesday", {
-      timeout: 200,
+    // Hold the archive open: the next conversation shows before the provider answers, and the
+    // notice that the archive finished waits for the answer.
+    await electronApp.evaluate(() => {
+      const state = globalThis as typeof globalThis & {
+        fluxmailFakeArchiveHold?: Promise<void>;
+        releaseFakeArchive?: () => void;
+      };
+      state.fluxmailFakeArchiveHold = new Promise((resolve) => {
+        state.releaseFakeArchive = resolve;
+      });
     });
+    await page.locator(".reading-toolbar").getByRole("button", { name: "Archive" }).click();
+    await expect(page.locator(".conversation-title h1")).toHaveText("Receipt for Tuesday");
     await expect(page.locator(".thread-row.active")).toContainText("Receipt for Tuesday");
+    await expect(page.getByText("Archived", { exact: true })).toHaveCount(0);
+    await electronApp.evaluate(() => {
+      const state = globalThis as typeof globalThis & {
+        fluxmailFakeArchiveHold?: Promise<void>;
+        releaseFakeArchive?: () => void;
+      };
+      state.releaseFakeArchive?.();
+      delete state.fluxmailFakeArchiveHold;
+    });
+    await expect(page.getByText("Archived", { exact: true })).toBeVisible();
     await expect(page.getByText("Welcome to Fluxmail", { exact: true })).toHaveCount(0);
 
     const search = page.getByRole("combobox", { name: "Search mail" });
