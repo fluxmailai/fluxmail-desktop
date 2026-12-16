@@ -103,8 +103,6 @@
     "import/no-nodejs-modules": "off",
     // The repository has no path aliases, so tests reach src/ through ../.
     "import/no-relative-parent-imports": "off",
-    // Stylesheets and fonts are imported for their side effects.
-    "import/no-unassigned-import": "off",
     // The code uses named exports.
     "import/prefer-default-export": "off",
     // A size limit at the rule's default; a flow test checks each step.
@@ -127,28 +125,6 @@
     "promise/avoid-new": "off",
     // Event listeners and Node callbacks are callbacks by design.
     "promise/prefer-await-to-callbacks": "off",
-    // Components take className and style on purpose.
-    "react/forbid-component-props": "off",
-    // JSX lives in .tsx files; the rule only allows .jsx.
-    "react/jsx-filename-extension": "off",
-    // A size limit at the rule's default; meeting it is a redesign, not a fix.
-    "react/jsx-max-depth": "off",
-    // The app isn't translated, so its strings live in the JSX.
-    "react/jsx-no-literals": "off",
-    // Small components live next to the one component that uses them.
-    "react/no-multi-comp": "off",
-    // The automatic JSX runtime doesn't need React in scope.
-    "react/react-in-jsx-scope": "off",
-    // Reports what the React Compiler can't compile yet, not a problem in the code.
-    "react/todo": "off",
-    // New references only cost a render when the child is memoized, which the rule can't tell.
-    "react-perf/jsx-no-jsx-as-prop": "off",
-    // New references only cost a render when the child is memoized, which the rule can't tell.
-    "react-perf/jsx-no-new-array-as-prop": "off",
-    // New references only cost a render when the child is memoized, which the rule can't tell.
-    "react-perf/jsx-no-new-function-as-prop": "off",
-    // New references only cost a render when the child is memoized, which the rule can't tell.
-    "react-perf/jsx-no-new-object-as-prop": "off",
     // The code lets TypeScript infer return types.
     "typescript/explicit-function-return-type": "off",
     // Members are public unless marked private.
@@ -165,8 +141,6 @@
     "unicorn/no-null": "off",
     // Asks for uppercase hex digits, and oxfmt prints them in lowercase.
     "unicorn/number-literal-case": "off",
-    // Playwright specs end in .spec.ts and unit tests in .test.ts, so the two runners find only their own files.
-    "vitest/consistent-test-filename": "off",
     // Same as jest/max-expects.
     "vitest/max-expects": "off",
     // Same as jest/no-hooks.
