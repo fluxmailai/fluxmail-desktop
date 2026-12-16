@@ -6,6 +6,9 @@
 # worktree of this repository shares. Each one runs this repository's scripts from the checkout
 # the commit or push happens in, so a checkout of a branch without them does nothing, and the
 # pinned hk is downloaded again if its cache is gone. HK=0 skips them.
+#
+# Because they run the checked-out branch's hk.pkl, scripts and tests, a commit or push on a
+# branch runs that branch's code. Set HK=0 to work on a branch whose code you don't trust.
 set -uo pipefail
 
 [ -z "${CI:-}" ] || exit 0

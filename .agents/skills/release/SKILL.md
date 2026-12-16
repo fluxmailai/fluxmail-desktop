@@ -117,13 +117,13 @@ Keep release notes in the tracked root `CHANGELOG.md`. Move the user-visible cha
 
 ## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v<version>...HEAD)
 
-## [<version>](release-url) - YYYY-MM-DD
+## [<version>](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v<version>) - YYYY-MM-DD
 
 _<Signing and notarization notice, when needed>_
 
 ### Added
 
-- Describe a user-visible change ([#123](pull-request-url))
+- Describe a user-visible change ([#123](https://github.com/fluxmailai/fluxmail-desktop/pull/123))
 ```
 
 Include only changes that users can observe. Omit refactors, implementation details, tests, internal documentation, CI work, release tooling, and dependency or code-only changes with no user-visible effect. Describe what changes for the user, not how the code changed. If a changelog entry cannot state a concrete user-facing effect, omit it.
@@ -156,9 +156,9 @@ Build the exact candidate tree in a temporary clean clone before running tests. 
 pnpm install --frozen-lockfile
 .agents/skills/release/scripts/verify-clean-install.sh
 pnpm notices:generate
-pnpm fmt --check
+pnpm format:check
 pnpm lint
-pnpm check
+pnpm typecheck
 pnpm test
 pnpm release:notes "<version>"
 cargo fmt --manifest-path native/Cargo.toml --check
