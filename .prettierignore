@@ -1,5 +1,6 @@
 # bun fmt reads this file. These files are written by other tools (pnpm and Renovate, Cargo and
-# Claude Code), each in its own style, and weren't formatted before bun fmt.
+# Claude Code), each in its own style, and weren't formatted before bun fmt. bun fmt formats
+# files it's given by name anyway, so the pre-commit hook in hk.pkl lists them again: change both.
 /pnpm-workspace.yaml
 /native/Cargo.toml
 /.claude/settings.json

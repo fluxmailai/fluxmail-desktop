@@ -12,6 +12,8 @@ head="$(git rev-parse HEAD)"
 refs="$(cat)"
 while read -r local_ref local_sha _remote_ref _remote_sha; do
   [ -n "${local_ref:-}" ] || continue
+  # A tag names a commit that CI has already checked, such as a release tag on main.
+  case "$local_ref" in refs/tags/*) continue ;; esac
   # A push that deletes a branch sends no commit.
   [ "$local_sha" != "0000000000000000000000000000000000000000" ] || continue
   if [ "$local_sha" != "$head" ]; then

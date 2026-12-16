@@ -45,7 +45,9 @@ hooks {
       ["check"] {
         check = "scripts/bun.sh check --no-script"
       }
+      // CI runs the tests in a job of their own, so they don't share the machine with the others.
       ["test"] {
+        depends = List("fmt", "lint", "check")
         check = "scripts/bun.sh test --isolate --timeout=10000 --parallel"
       }
     }

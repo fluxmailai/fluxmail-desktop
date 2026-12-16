@@ -33,8 +33,12 @@ set_config() {
   skip "git config $1 failed. Run bash scripts/install-hooks.sh again."
 }
 
-guard='test "${HK:-1}" = 0 || test ! -x scripts/hk.sh ||'
+# Git refuses to run any hook while one has an event but no command, so each command goes in
+# before its event: an install that stops halfway leaves nothing that breaks git.
+skip_unless='test "${HK:-1}" = 0 || test ! -x'
+set_config hook.fluxmail-pre-commit.command \
+  "$skip_unless scripts/hk.sh || scripts/hk.sh run pre-commit --from-hook"
 set_config hook.fluxmail-pre-commit.event pre-commit
-set_config hook.fluxmail-pre-commit.command "$guard scripts/hk.sh run pre-commit --from-hook"
+set_config hook.fluxmail-pre-push.command \
+  "$skip_unless scripts/pre-push.sh || scripts/pre-push.sh"
 set_config hook.fluxmail-pre-push.event pre-push
-set_config hook.fluxmail-pre-push.command "$guard scripts/pre-push.sh"
