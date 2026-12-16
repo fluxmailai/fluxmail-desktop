@@ -993,18 +993,26 @@ describe("email HTML security", () => {
          .c td { font-weight: 700; }
          :where(.a:not(.c), .b) p { font-weight: 300; }
          p { font-weight: 700; }
-         :not(.x, #y) span { font-weight: 700; }
+         :not(.x, .y) span { font-weight: 700; }
          .z span { font-weight: 300; }
+         :not(.x, #y) b { font-weight: 700; }
+         .z b { font-weight: 300; }
          div:has(.q, .r) { font-weight: 300; }
          div.s { font-weight: 700; }
          .t:not(:where(#u, .v), :is(.w)) { font-weight: 700; }
          .t.t { font-weight: 300; }
+         li:nth-child(odd of .f, #g) { font-weight: 700; }
+         .list li.f { font-weight: 300; }
+         .\\31 0col span { font-weight: 300; }
+         .grid span { font-weight: 700; }
        </style>
        <table class="a c"><tr><td id="is-td">Is</td></tr></table>
        <div class="b"><p id="where-p">Where</p></div>
-       <div class="z"><span id="not-span">Not</span></div>
+       <div class="z"><span id="not-span">Not</span><b id="not-b">Not</b></div>
        <div class="s" id="has-div"><i class="q">Has</i></div>
-       <div class="t" id="nested">Nested</div>`,
+       <div class="t" id="nested">Nested</div>
+       <ul class="list"><li class="f" id="nth-li">Nth</li></ul>
+       <div class="10col grid"><span id="escaped-span">Escaped</span></div>`,
     );
     const parsed = new DOMParser().parseFromString(document, "text/html");
     const weight = (id: string) => parsed.getElementById(id)?.style.fontWeight;
@@ -1013,12 +1021,18 @@ describe("email HTML security", () => {
     expect(weight("is-td")).toBe("700");
     // [0,0,1] each, so the later rule wins.
     expect(weight("where-p")).toBe("700");
+    // [0,1,1] each, from the most specific argument rather than the sum, so the later rule wins.
+    expect(weight("not-span")).toBe("300");
     // [1,0,1] beats [0,1,1].
-    expect(weight("not-span")).toBe("700");
+    expect(weight("not-b")).toBe("700");
     // [0,1,1] each, so the later rule wins.
     expect(weight("has-div")).toBe("700");
     // [0,2,0] each, because :where(#u, .v) adds nothing, so the later rule wins.
     expect(weight("nested")).toBe("300");
+    // [1,1,1], one for :nth-child() and #g from its selector list, beats [0,2,1].
+    expect(weight("nth-li")).toBe("700");
+    // `\31 0` is one escaped character, so [0,1,1] each and the later rule wins.
+    expect(weight("escaped-span")).toBe("700");
   });
 
   it("removes inline color-scheme declarations without dropping surrounding content", () => {

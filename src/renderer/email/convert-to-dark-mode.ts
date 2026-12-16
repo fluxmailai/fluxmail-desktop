@@ -878,6 +878,8 @@ function splitSelectorList(selectorText: string): string[] {
 
 // Pseudo-classes that take a selector list and get their specificity from it.
 const SELECTOR_LIST_PSEUDO_CLASSES = new Set(["is", "not", "has", "where"]);
+// Pseudo-classes that take `An+B of S` and add the most specific selector in S.
+const NTH_OF_PSEUDO_CLASSES = new Set(["nth-child", "nth-last-child"]);
 // Pseudo-elements that may still be written with one colon.
 const LEGACY_PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter"]);
 
@@ -885,16 +887,20 @@ function isCssIdentifierCharacter(char: string): boolean {
   return /[\w-]/.test(char) || char.charCodeAt(0) >= 0x80;
 }
 
+function isHexDigit(char: string | undefined): boolean {
+  return char !== undefined && /^[0-9a-f]$/i.test(char);
+}
+
 function maxCssSpecificity(a: CssSpecificity, b: CssSpecificity): CssSpecificity {
   return compareCssSpecificity(a, b) >= 0 ? a : b;
 }
 
-// Computes one complex selector's specificity the way a browser does: `:where()` adds nothing, and
-// `:is()`, `:not()` and `:has()` add their most specific argument. Arguments of other functional
-// pseudo-classes, such as `:nth-child(2n of .a)`, aren't counted. It reads the selector once, with
-// an explicit stack in place of recursion, so deep nesting can't exhaust the call stack and the
-// time stays linear. An unclosed `(`, `[` or string runs to the end of the selector, as it does
-// when a browser parses it.
+// Computes one complex selector's specificity the way a browser does: `:where()` adds nothing,
+// `:is()`, `:not()` and `:has()` add their most specific argument, and `:nth-child(An+B of S)` adds
+// one plus the most specific selector in S. Arguments of other functional pseudo-classes aren't
+// counted. It reads the selector once, with an explicit stack in place of recursion, so deep nesting
+// can't exhaust the call stack and the time stays linear. An unclosed `(`, `[` or string runs to
+// the end of the selector, as it does when a browser parses it.
 function calculateCssSpecificity(selector: string): CssSpecificity {
   const frames: { where: boolean; outer: CssSpecificity; best: CssSpecificity }[] = [];
   let current: CssSpecificity = [0, 0, 0];
@@ -904,7 +910,18 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
     const start = index;
     while (index < selector.length) {
       if (selector[index] === "\\") {
-        index += 2;
+        // A hex escape such as `\31 ` is up to six hex digits and one optional whitespace.
+        index++;
+        if (isHexDigit(selector[index])) {
+          for (let digits = 0; digits < 6 && isHexDigit(selector[index]); digits++) {
+            index++;
+          }
+          if (/^\s$/.test(selector[index] ?? "")) {
+            index++;
+          }
+        } else {
+          index++;
+        }
       } else if (isCssIdentifierCharacter(selector[index])) {
         index++;
       } else {
@@ -934,6 +951,25 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
         return;
       }
     }
+  };
+
+  // With the index on the `(` of `:nth-child(`, returns the index just past `of` if the arguments
+  // are `An+B of S`, or -1. It stops at the first character that can't be part of `An+B`, so
+  // together with the skipGroup that follows a miss it reads each character at most twice.
+  const findNthOf = () => {
+    for (let cursor = index + 1; cursor < selector.length; cursor++) {
+      if (!/^[\w\s+-]$/.test(selector[cursor])) {
+        return -1;
+      }
+      if (
+        /^\s$/.test(selector[cursor - 1]) &&
+        selector.slice(cursor, cursor + 2).toLowerCase() === "of" &&
+        /^\s$/.test(selector[cursor + 2] ?? "")
+      ) {
+        return cursor + 2;
+      }
+    }
+    return -1;
   };
 
   const closeFrame = () => {
@@ -971,6 +1007,18 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
       if (!pseudoElement && functional && SELECTOR_LIST_PSEUDO_CLASSES.has(name)) {
         index++;
         frames.push({ where: name === "where", outer: current, best: [0, 0, 0] });
+        current = [0, 0, 0];
+        continue;
+      }
+      const nthOf =
+        !pseudoElement && functional && NTH_OF_PSEUDO_CLASSES.has(name) ? findNthOf() : -1;
+      if (nthOf !== -1) {
+        index = nthOf;
+        frames.push({
+          where: false,
+          outer: [current[0], current[1] + 1, current[2]],
+          best: [0, 0, 0],
+        });
         current = [0, 0, 0];
         continue;
       }
