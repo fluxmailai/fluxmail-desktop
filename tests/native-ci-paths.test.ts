@@ -105,6 +105,7 @@ describe("native CI path filter", () => {
         ".github/workflows/release.yml",
         "bunfig.toml",
         ".oxlintrc.json",
+        ".prettierignore",
         ".bun-version",
         "scripts/bun.sh",
       ]),

@@ -30,6 +30,7 @@ const IGNORED = [
   /^playwright\.config\.ts$/,
   /^bunfig\.toml$/,
   /^\.oxlintrc\.json$/,
+  /^\.prettierignore$/,
   /^\.bun-version$/,
   /^scripts\/bun\.sh$/,
   /^vite\.(renderer|preload)\.config\.ts$/,

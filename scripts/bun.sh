@@ -4,8 +4,9 @@
 #
 # To change versions, update .bun-version and add the new version's hashes from
 # `npm view @oven/bun-<platform>@<version> dist.integrity`. The pin is a canary build because
-# `bun lint`, which the lint check is moving to, isn't in a stable release yet. bun-types in
-# package.json is the canary published from the same day's build.
+# `bun fmt`, `bun lint` and `bun check`, which the fmt, lint and check scripts and CI's Format,
+# Lint and Types steps run, aren't in a stable release yet. bun-types in package.json is the
+# canary published from the same day's build.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

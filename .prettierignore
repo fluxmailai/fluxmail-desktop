@@ -1,0 +1,5 @@
+# bun fmt reads this file. These files are written by other tools (pnpm and Renovate, Cargo and
+# Claude Code), each in its own style, and weren't formatted before bun fmt.
+/pnpm-workspace.yaml
+/native/Cargo.toml
+/.claude/settings.json
