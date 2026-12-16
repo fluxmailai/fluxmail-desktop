@@ -11,6 +11,7 @@
     "make": "electron-forge make",
     "release:notes": "node scripts/release-notes.mjs",
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
+    "prepare": "bash scripts/install-hooks.sh",
     "fmt": "scripts/bun.sh fmt --no-script",
     "lint": "scripts/bun.sh lint --no-script",
     "check": "scripts/bun.sh check --no-script",

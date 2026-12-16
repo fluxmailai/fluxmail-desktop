@@ -108,6 +108,9 @@ describe("native CI path filter", () => {
         ".prettierignore",
         ".bun-version",
         "scripts/bun.sh",
+        "scripts/hk.sh",
+        "scripts/install-hooks.sh",
+        "hk.pkl",
       ]),
     ).toBeUndefined();
   });

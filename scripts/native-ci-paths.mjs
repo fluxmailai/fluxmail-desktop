@@ -33,6 +33,9 @@ const IGNORED = [
   /^\.prettierignore$/,
   /^\.bun-version$/,
   /^scripts\/bun\.sh$/,
+  /^scripts\/hk\.sh$/,
+  /^scripts\/install-hooks\.sh$/,
+  /^hk\.pkl$/,
   /^vite\.(renderer|preload)\.config\.ts$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];
