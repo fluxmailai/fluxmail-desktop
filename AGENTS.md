@@ -10,9 +10,9 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 
 # Testing
 
-GitHub CI runs formatting, lint, type checks, unit tests, and the Electron end-to-end suite.
+GitHub CI runs formatting, lint, type checks and unit tests. When a change touches what the native app builds from, it also runs Rust formatting, Clippy, the Rust tests and every demo in `native/demos`.
 
-Run `pnpm test:e2e` locally before finishing changes that affect user flows, Electron integration, or app packaging.
+Run `pnpm test:e2e` locally before finishing changes that affect user flows, the mail service or app packaging. It builds the app and runs the demos on fake mail with the window kept off the screen. When a change adds a flow the demos don't reach, add a demo for it.
 
 # Parallel sessions
 
@@ -27,13 +27,13 @@ Before reporting a change as finished, run the app and confirm it works. Passing
 - Reproduce a bug before fixing it, then repeat the same steps after the fix.
 - For a user-facing change, record a video of the affected flow before and after it. Record the before video on `origin/main`, in a separate worktree or before you edit anything.
 - For a new feature, record every case a user can reach: the main path, empty, loading and error states, offline or failed provider requests, and light and dark appearance when styling changes.
-- Record with Playwright. Build with `pnpm exec electron-forge package`, then launch the app from the repository the way `tests/e2e/` does, with `args: [process.cwd()]`. The packaged executable ignores the test data directory and fake mail. Set `FLUXMAIL_DESKTOP_FAKE_MAIL=1` and `FLUXMAIL_DESKTOP_E2E_HEADLESS=1`, point `FLUXMAIL_DESKTOP_TEST_DATA_DIR` and `FLUXMAIL_DATA_DIR` at a new temporary directory, and pass `recordVideo: { dir, size: { width: 1440, height: 900 } }` to `electron.launch` so the video matches the window. The headless setting hides the window and its Dock icon, and Playwright still records the page. It also adds the e2e test messages to the fake mailbox. With its own temporary directory, the recording doesn't share a profile or a single-instance lock with `pnpm dev` or another recording. Save videos as MP4, because WebM doesn't play in every viewer. Playwright only writes WebM, so convert its videos with `ffmpeg -i <path>.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart <path>.mp4`. Save recordings and screenshots under `.context/verification/` and don't commit them.
+- Record with `pnpm native:capture <demo> .context/verification/<name>.mp4` after `pnpm native:build`. It runs a demo file, one from `native/demos/` or one you write for the flow, on a debug build with fake mail and a new profile, and records it as MP4 on a temporary virtual display, so it doesn't take over your screen or share a profile with `pnpm dev`. The "Record it" section of `native/README.md` lists the demo steps. To record dark appearance, point `FLUXMAIL_CAPTURE_PREFERENCES` at a `desktop-preferences.json` with `"appearance":"dark"`. A capture fails while the screen is locked. Save recordings and screenshots under `.context/verification/` and don't commit them.
 - Verify with fake mail or a synthetic mailbox. Never send mail from, or change, a real account to verify a change.
 - In the final report, say what you checked and how, link each recording, and list anything you couldn't verify and why, such as signed builds, auto-update or OS integration that needs a release build.
 
 # Dependency updates
 
-Renovate opens the dependency PRs. CI and packaging run `pnpm notices:generate`, which writes `THIRD_PARTY_NOTICES.md` and `licenses/ELECTRON_LICENSE`. Git ignores both files. If the script stops on a package, review its license and update the exact-version exception in `scripts/generate-third-party-notices.mjs`.
+Renovate opens the dependency PRs. CI and packaging run `pnpm notices:generate`, which writes `THIRD_PARTY_NOTICES.md`. Git ignores it. If the script stops on a package, review its license and update the exact-version exception in `scripts/generate-third-party-notices.mjs`.
 
 # Commit messages
 

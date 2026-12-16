@@ -1,12 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outputPath = path.join(repositoryRoot, "THIRD_PARTY_NOTICES.md");
-const electronLicenseSource = path.join(repositoryRoot, "node_modules/electron/LICENSE");
-const electronLicenseOutput = path.join(repositoryRoot, "licenses", "ELECTRON_LICENSE");
 const licenseFallbacksPath = path.join(repositoryRoot, "scripts", "third-party-license-fallbacks");
 const excludedPackages = new Set(["fluxmail"]);
 // Native Argon2 packages share @node-rs/argon2's project and license.
@@ -383,5 +381,3 @@ Declared license: ${entry.license}${project}${licenseText}
 }
 
 writeFileSync(outputPath, renderNotices(productionPackages()));
-mkdirSync(path.dirname(electronLicenseOutput), { recursive: true });
-writeFileSync(electronLicenseOutput, readFileSync(electronLicenseSource, "utf8"));

@@ -40,12 +40,6 @@ done < <(git -C "$repository_root" ls-files -z --others --exclude-standard)
 cd "$candidate_root"
 pnpm install --frozen-lockfile
 
-electron_licenses="node_modules/electron/dist/LICENSES.chromium.html"
-if [[ ! -s "$electron_licenses" ]]; then
-  echo "Electron install is incomplete: $electron_licenses is missing or empty." >&2
-  exit 1
-fi
-
 # The release app: the native shell with its mail service, signed as the release workflow signs
 # it when the Apple variables are set, ad hoc otherwise.
 pnpm native:package
