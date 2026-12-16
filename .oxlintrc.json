@@ -95,7 +95,7 @@
     "import/group-exports": "off",
     // A size limit at the rule's default; meeting it is a redesign, not a fix.
     "import/max-dependencies": "off",
-    // Vite, Electron Forge and Playwright read their config files' default export.
+    // Vite and Vitest read their config files' default export.
     "import/no-default-export": "off",
     // Contradicts import/no-default-export and import/prefer-default-export. The code uses named exports.
     "import/no-named-export": "off",
