@@ -1,7 +1,11 @@
 name: CI
 
+# Pull requests may run only the checks their changes can reach. The merge queue runs every
+# check on the commit that would land. Main's ruleset has to require the queue and these checks
+# for that to hold.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -11,7 +15,7 @@ permissions:
 # A new push to a PR cancels its older run. Each push to main gets its own
 # group, so main runs never cancel each other and each one can save caches.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -54,9 +58,17 @@ jobs:
         with:
           path: node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
+      # Runs only when every step above passed. The checks below each run even when another
+      # one fails, so one run lists every failure.
+      - name: Ready to check
+        id: ready
+        run: "true"
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm format:check
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm lint
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm typecheck
 
   # Third-party notices list the macOS packages, so the notices and the unit
   # tests that check them run on macOS.
@@ -129,7 +141,7 @@ jobs:
 
   # Whether the native job has anything to check. A pull request runs it only when it changes a
   # file the native app builds from or a file scripts/native-ci-paths.mjs doesn't know about.
-  # Pushes to main always run it, so main's Rust build cache stays current.
+  # The merge queue and pushes to main always run it, so main's Rust build cache stays current.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -141,6 +153,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # The diff needs both commits' trees but none of their files' contents. A depth-1
+          # checkout needs every file anyway, and a blob filter only adds a second round trip.
+          filter: blob:none
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.2
