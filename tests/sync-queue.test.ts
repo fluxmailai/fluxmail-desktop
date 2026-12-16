@@ -101,13 +101,17 @@ describe("createSyncQueue", () => {
     void queue.request("poll");
     void queue.request("manual");
     runs[0]?.finish();
-    // Requests across the microtasks between the poll ending and the queued sync starting.
-    for (let tick = 0; tick < 5; tick += 1) {
+    // Requests on every microtask between the poll ending and the queued sync starting. How many
+    // there are depends on the JavaScript engine, so this stops when the queued sync starts.
+    let requests = 0;
+    while (runs.length < 2) {
+      expect(requests).toBeLessThan(100);
       void queue.request("mutation");
       expect(queue.isBusy()).toBe(true);
+      requests += 1;
       await Promise.resolve();
     }
-    await vi.waitFor(() => expect(runs).toHaveLength(2));
+    expect(requests).toBeGreaterThan(0);
     runs[1]?.finish();
     await vi.waitFor(() => expect(queue.isBusy()).toBe(false));
 
