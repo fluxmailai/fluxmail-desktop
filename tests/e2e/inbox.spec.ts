@@ -896,13 +896,12 @@ test("uses the desktop bridge for the inbox, secure reading, search, compose, an
     await expect(page.locator(".conversation-title h1")).toHaveText("Receipt for Tuesday");
     await expect(page.locator(".thread-row.active")).toContainText("Receipt for Tuesday");
     await expect(page.getByText("Archived", { exact: true })).toHaveCount(0);
+    // The released hold stays in place: the fake may read it after its delay, and a resolved
+    // promise doesn't hold anything.
     await electronApp.evaluate(() => {
-      const state = globalThis as typeof globalThis & {
-        fluxmailFakeArchiveHold?: Promise<void>;
-        releaseFakeArchive?: () => void;
-      };
-      state.releaseFakeArchive?.();
-      delete state.fluxmailFakeArchiveHold;
+      (
+        globalThis as typeof globalThis & { releaseFakeArchive?: () => void }
+      ).releaseFakeArchive?.();
     });
     await expect(page.getByText("Archived", { exact: true })).toBeVisible();
     await expect(page.getByText("Welcome to Fluxmail", { exact: true })).toHaveCount(0);
