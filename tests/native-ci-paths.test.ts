@@ -33,8 +33,6 @@ describe("native CI path filter", () => {
     // Imported by the reader, and outside the entry directories.
     expect(sources).toContain("src/renderer/conversation-folding.ts");
     expect(sources).toContain("src/shared/contracts.ts");
-    expect(sources).not.toContain("src/renderer/components/Sidebar.tsx");
-    expect(sources).not.toContain("src/main/index.ts");
   });
 
   it("runs the job for the native app's own files and the source it builds", () => {
@@ -93,19 +91,22 @@ describe("native CI path filter", () => {
     expect(needs(["docs/telemetry.md", "something-new.config.ts"])).toBe("something-new.config.ts");
   });
 
-  it("skips the job for Electron-only, test and documentation changes", () => {
+  it("skips the job for test and documentation changes", () => {
     expect(
       needs([
-        "src/renderer/components/Sidebar.tsx",
-        "src/main/index.ts",
-        "tests/sidebar.test.tsx",
+        "tests/snippet.test.ts",
         "docs/telemetry.md",
         "native/README.md",
-        "forge.config.ts",
         ".github/workflows/release.yml",
         ".oxlintrc.json",
         ".prettierignore",
       ]),
     ).toBeUndefined();
+  });
+
+  it("skips the job for a source file nothing the native app builds imports", () => {
+    withCheckout({ "src/shared/unused.ts": "" }, (checkout) => {
+      expect(pathNeedingNative(["src/shared/unused.ts"], checkout)).toBeUndefined();
+    });
   });
 });

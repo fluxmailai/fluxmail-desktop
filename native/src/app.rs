@@ -2062,7 +2062,11 @@ impl MailWindow {
             FontWeight::NORMAL
         };
         div()
-            .id(("thread", index))
+            // Named for its conversation, not its place, so a row that moves up under the pointer
+            // when the one above leaves starts unhovered and hears the pointer enter it. With the
+            // place as its ID, it would take over the hover and the half-made click of the row
+            // that left, and show no buttons until the pointer left and came back.
+            .id(SharedString::from(format!("thread:{key}")))
             .relative()
             .h(px(ROW_HEIGHT))
             .w_full()
@@ -2795,8 +2799,8 @@ impl Focusable for MailWindow {
 }
 
 /// Asks the mail service to sign remote image URLs through the image relay, for the reader or a
-/// composer's quoted message. The service signs at most MAX_RELAY_URLS per request, as the
-/// Electron app splits them in `EmailHtml.tsx`. Resolves to relay URLs by original URL.
+/// composer's quoted message. The service signs at most MAX_RELAY_URLS per request, so larger
+/// lists go in batches. Resolves to relay URLs by original URL.
 fn sign_relay_urls(
     bridge: &Bridge,
     urls: &[String],

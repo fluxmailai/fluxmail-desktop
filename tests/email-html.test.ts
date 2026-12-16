@@ -1,17 +1,13 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act, createElement, useLayoutEffect, useRef } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   buildEmailDocument,
   clearEmailFindHighlights,
-  EmailHtml,
   hasRemoteImages,
   highlightEmailMatches,
 } from "../src/renderer/components/EmailHtml";
-import { TrackingPixelIndicator } from "../src/renderer/components/TrackingPixelIndicator";
 import {
   convertEmailToDarkMode,
   removeSenderDarkModeCSS,
@@ -23,15 +19,6 @@ import {
   hasEmailOpenPath,
   TRACKING_RULESET_METADATA,
 } from "../src/renderer/email/tracking-pixels";
-import type { MailMessage } from "../src/shared/contracts";
-
-globalThis.ResizeObserver = class ResizeObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-} as unknown as typeof ResizeObserver;
-
-afterEach(cleanup);
 
 describe("email find", () => {
   it("highlights case-insensitive literal matches and restores the original text", () => {
@@ -74,43 +61,6 @@ describe("email find", () => {
 
     expect(highlightEmailMatches(document, "Hidden")).toHaveLength(0);
     expect(highlightEmailMatches(document, "Visible")).toHaveLength(1);
-  });
-});
-
-describe("email frame sizing", () => {
-  it("stops polling when the frame load event attaches the current document first", async () => {
-    const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1);
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Quick load",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: "<p>Hello</p>" },
-      flags: { read: true, starred: false, draft: false },
-    };
-
-    function LoadedFrame() {
-      const wrapper = useRef<HTMLDivElement>(null);
-      useLayoutEffect(() => {
-        const frame = wrapper.current!.querySelector("iframe")!;
-        const source = frame.getAttribute("srcdoc")!;
-        const sourceId = source.match(/data-fluxmail-source="([^"]+)"/)?.[1];
-        const document = frame.contentDocument!;
-        document.body.innerHTML = `<div id="email-root" data-fluxmail-source="${sourceId}"><p>Hello</p></div>`;
-        Object.defineProperty(document, "readyState", { configurable: true, value: "complete" });
-        fireEvent.load(frame);
-      }, []);
-      return createElement("div", { ref: wrapper }, createElement(EmailHtml, { message }));
-    }
-
-    await act(async () => {
-      render(createElement(LoadedFrame));
-    });
-
-    expect(requestFrame).not.toHaveBeenCalled();
   });
 });
 
@@ -973,6 +923,94 @@ describe("email HTML security", () => {
     expect(desktop?.textContent).toBe("Desktop content");
   });
 
+  it("inlines selector lists split only on their top-level commas", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: bold; }
+         :where(.a, .b) { font-style: italic; }
+         [title="a,b"], [title='it\\'s, ok'] { text-decoration: underline; }
+       </style>
+       <table class="a" id="table-a"><tr><td id="td-a">A</td></tr></table>
+       <table class="b" id="table-b"><tr><td id="td-b">B</td></tr></table>
+       <table><tr><td id="td-other">Other</td></tr></table>
+       <span id="title-ab" title="a,b">AB</span>
+       <span id="title-a" title="a">A</span>
+       <span id="title-its" title="it's, ok">It's</span>
+       <span id="title-it" title="it's">It</span>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const style = (id: string) => parsed.getElementById(id)?.style;
+
+    expect(style("td-a")?.fontWeight).toBe("bold");
+    expect(style("td-b")?.fontWeight).toBe("bold");
+    expect(style("table-a")?.fontWeight).toBe("");
+    expect(style("table-b")?.fontWeight).toBe("");
+    expect(style("td-other")?.fontWeight).toBe("");
+
+    expect(style("table-a")?.fontStyle).toBe("italic");
+    expect(style("table-b")?.fontStyle).toBe("italic");
+    expect(style("td-a")?.fontStyle).toBe("");
+
+    expect(style("title-ab")?.textDecoration).toBe("underline");
+    expect(style("title-its")?.textDecoration).toBe("underline");
+    expect(style("title-a")?.textDecoration).toBe("");
+    expect(style("title-it")?.textDecoration).toBe("");
+  });
+
+  it("ranks :is(), :not(), :has() and :where() rules by the specificity a browser gives them", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: 300; }
+         .c td { font-weight: 700; }
+         :where(.a:not(.c), .b) p { font-weight: 300; }
+         p { font-weight: 700; }
+         :not(.x, .y) span { font-weight: 700; }
+         .z span { font-weight: 300; }
+         :not(.x, #y) b { font-weight: 700; }
+         .z b { font-weight: 300; }
+         div:has(.q, .r) { font-weight: 300; }
+         div.s { font-weight: 700; }
+         .t:not(:where(#u, .v), :is(.w)) { font-weight: 700; }
+         .t.t { font-weight: 300; }
+         li:nth-child(odd of .f, #g) { font-weight: 700; }
+         .list li.f { font-weight: 300; }
+         .\\31 0col span { font-weight: 300; }
+         .grid span { font-weight: 700; }
+         :is(.k, #unused:unknown-pseudo) { font-weight: 300; }
+         .k.l { font-weight: 700; }
+       </style>
+       <table class="a c"><tr><td id="is-td">Is</td></tr></table>
+       <div class="b"><p id="where-p">Where</p></div>
+       <div class="z"><span id="not-span">Not</span><b id="not-b">Not</b></div>
+       <div class="s" id="has-div"><i class="q">Has</i></div>
+       <div class="t" id="nested">Nested</div>
+       <ul class="list"><li class="f" id="nth-li">Nth</li></ul>
+       <div class="10col grid"><span id="escaped-span">Escaped</span></div>
+       <div class="k l" id="forgiving-div">Forgiving</div>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const weight = (id: string) => parsed.getElementById(id)?.style.fontWeight;
+
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("is-td")).toBe("700");
+    // [0,0,1] each, so the later rule wins.
+    expect(weight("where-p")).toBe("700");
+    // [0,1,1] each, from the most specific argument rather than the sum, so the later rule wins.
+    expect(weight("not-span")).toBe("300");
+    // [1,0,1] beats [0,1,1].
+    expect(weight("not-b")).toBe("700");
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("has-div")).toBe("700");
+    // [0,2,0] each, because :where(#u, .v) adds nothing, so the later rule wins.
+    expect(weight("nested")).toBe("300");
+    // [1,1,1], one for :nth-child() and #g from its selector list, beats [0,2,1].
+    expect(weight("nth-li")).toBe("700");
+    // `\31 0` is one escaped character, so [0,1,1] each and the later rule wins.
+    expect(weight("escaped-span")).toBe("700");
+    // :is() drops the argument it can't parse, so [0,1,0] loses to [0,2,0].
+    expect(weight("forgiving-div")).toBe("700");
+  });
+
   it("removes inline color-scheme declarations without dropping surrounding content", () => {
     const html = '<div style="color-scheme: light">First</div><p style="color: red">Second</p>';
 
@@ -1087,8 +1125,8 @@ describe("email HTML security", () => {
   });
 
   it("lets the sandbox opt into HTTPS images without enabling them by default", () => {
-    const shell = readFileSync(path.join(process.cwd(), "index.html"), "utf8");
-    expect(shell).toContain("img-src 'self' data: blob: https:");
+    const shell = readFileSync(path.join(process.cwd(), "src/reader/shell.html"), "utf8");
+    expect(shell).toContain("img-src data: blob: https:");
     expect(buildEmailDocument('<img src="https://images.example/photo.jpg">', {}, false)).toContain(
       "img-src data: blob:;",
     );
@@ -1152,94 +1190,5 @@ describe("email HTML security", () => {
         `<div style="background-image:url('https://images.example/photo(large).jpg')"></div>`,
       ),
     ).toBe(true);
-  });
-
-  it("loads remote images automatically when image blocking is off", async () => {
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Remote image",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: '<img src="https://images.example/photo.jpg">' },
-      flags: { read: true, starred: false, draft: false },
-    };
-    const rendered = render(
-      createElement(EmailHtml, { message, blockRemoteImages: false, imageRelay: false }),
-    );
-
-    expect(screen.queryByRole("button", { name: "Load remote images" })).toBeNull();
-    expect(screen.getByTitle("Email message").getAttribute("srcdoc")).toContain(
-      'src="https://images.example/photo.jpg"',
-    );
-
-    rendered.rerender(
-      createElement(EmailHtml, { message, blockRemoteImages: true, imageRelay: false }),
-    );
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Load remote images" })).toBeTruthy(),
-    );
-    expect(screen.getByTitle("Email message").getAttribute("srcdoc")).toContain(
-      'data-remote-src="https://images.example/photo.jpg"',
-    );
-  });
-
-  it("shows blocked tracking domains when the privacy indicator is hovered", async () => {
-    render(
-      createElement(TrackingPixelIndicator, {
-        trackingPixels: [
-          {
-            url: "https://t.yesware.com/t/message-1.gif",
-            domain: "t.yesware.com",
-            reason: "Known tracking service",
-          },
-          {
-            url: "https://eotrx.substackcdn.com/open.gif",
-            domain: "eotrx.substackcdn.com",
-            reason: "Known tracking service",
-          },
-        ],
-      }),
-    );
-
-    const indicator = screen.getByLabelText("Blocked 2 tracking pixels");
-    fireEvent.pointerEnter(indicator.parentElement!);
-
-    const tooltip = await screen.findByRole("tooltip", { name: /Blocked 2 tracking pixels/ });
-    expect(tooltip.textContent).toContain("t.yesware.com");
-    expect(tooltip.textContent).toContain("eotrx.substackcdn.com");
-    expect(tooltip.textContent).toContain("Known tracking service");
-  });
-
-  it("reports blocked tracking pixels to the message header", async () => {
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Tracked message",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: '<img src="https://t.yesware.com/t/message-1.gif">' },
-      flags: { read: true, starred: false, draft: false },
-    };
-    const onTrackingPixelsChange = vi.fn();
-
-    render(
-      createElement(EmailHtml, {
-        message,
-        blockRemoteImages: true,
-        onTrackingPixelsChange,
-      }),
-    );
-
-    await waitFor(() =>
-      expect(onTrackingPixelsChange).toHaveBeenCalledWith([
-        expect.objectContaining({ domain: "t.yesware.com" }),
-      ]),
-    );
   });
 });
