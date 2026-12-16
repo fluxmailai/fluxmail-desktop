@@ -952,6 +952,40 @@ describe("email HTML security", () => {
     expect(desktop?.textContent).toBe("Desktop content");
   });
 
+  it("inlines selector lists split only on their top-level commas", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: bold; }
+         :where(.a, .b) { font-style: italic; }
+         [title="a,b"], [title='it\\'s, ok'] { text-decoration: underline; }
+       </style>
+       <table class="a" id="table-a"><tr><td id="td-a">A</td></tr></table>
+       <table class="b" id="table-b"><tr><td id="td-b">B</td></tr></table>
+       <table><tr><td id="td-other">Other</td></tr></table>
+       <span id="title-ab" title="a,b">AB</span>
+       <span id="title-a" title="a">A</span>
+       <span id="title-its" title="it's, ok">It's</span>
+       <span id="title-it" title="it's">It</span>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const style = (id: string) => parsed.getElementById(id)?.style;
+
+    expect(style("td-a")?.fontWeight).toBe("bold");
+    expect(style("td-b")?.fontWeight).toBe("bold");
+    expect(style("table-a")?.fontWeight).toBe("");
+    expect(style("table-b")?.fontWeight).toBe("");
+    expect(style("td-other")?.fontWeight).toBe("");
+
+    expect(style("table-a")?.fontStyle).toBe("italic");
+    expect(style("table-b")?.fontStyle).toBe("italic");
+    expect(style("td-a")?.fontStyle).toBe("");
+
+    expect(style("title-ab")?.textDecoration).toBe("underline");
+    expect(style("title-its")?.textDecoration).toBe("underline");
+    expect(style("title-a")?.textDecoration).toBe("");
+    expect(style("title-it")?.textDecoration).toBe("");
+  });
+
   it("removes inline color-scheme declarations without dropping surrounding content", () => {
     const html = '<div style="color-scheme: light">First</div><p style="color: red">Second</p>';
 

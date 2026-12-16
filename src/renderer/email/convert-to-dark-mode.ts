@@ -843,6 +843,39 @@ function forEachTopLevelCssRule(
   }
 }
 
+// Splits a selector list on its top-level commas only. A comma inside parentheses, brackets or a
+// quoted string, as in `:is(.a, .b) td` or `[title="a,b"]`, belongs to one selector. A backslash
+// escapes the next character. One pass, so it runs in time linear in the selector list.
+function splitSelectorList(selectorText: string): string[] {
+  const selectors: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+
+  for (let index = 0; index < selectorText.length; index++) {
+    const char = selectorText[index];
+    if (char === "\\") {
+      index++;
+    } else if (quote) {
+      if (char === quote) {
+        quote = "";
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(" || char === "[") {
+      depth++;
+    } else if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1);
+    } else if (char === "," && depth === 0) {
+      selectors.push(selectorText.slice(start, index));
+      start = index + 1;
+    }
+  }
+
+  selectors.push(selectorText.slice(start));
+  return selectors;
+}
+
 function calculateCssSpecificity(selector: string): CssSpecificity {
   // An unclosed `(` or `[` runs to the end of the selector, as it does when a browser parses it.
   // Requiring the closing character would rescan the rest of the selector from each opening one.
@@ -949,8 +982,7 @@ function inlineTransformedStyleRules(doc: Document): void {
         return;
       }
 
-      selectorText
-        .split(",")
+      splitSelectorList(selectorText)
         .map((selector) => selector.trim())
         .filter(Boolean)
         .forEach((selector) => {
