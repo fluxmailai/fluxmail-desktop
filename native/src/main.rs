@@ -137,8 +137,8 @@ fn headless() -> bool {
 /// writes the cache, and can still be finishing after this process has ended.
 fn lock_profile(directory: &Path) -> Result<File> {
     fs::create_dir_all(directory)?;
-    // Take this lock before checking Electron's: Electron checks this one after taking its own
-    // (`src/main/native-shell-lock.ts`), so at most one of the two runs.
+    // Take this lock before checking Electron's. No released Electron version checks this one,
+    // so the check below is all that keeps an Electron install off a profile the shell has.
     let file = File::create(directory.join("fluxmail-native.lock"))?;
     // A copy started by Restart waits for the one that started it, and its mail service, to quit.
     let wait = if std::env::var_os(termination::RELAUNCHED).is_some() {
@@ -163,8 +163,8 @@ fn lock_profile(directory: &Path) -> Result<File> {
     }
     // SAFETY: `file` is open. Clearing close-on-exec lets the mail service inherit the lock.
     unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) };
-    // When both apps start at once, Electron may already hold its lock and be about to quit on
-    // seeing this one, so give it a moment rather than leave neither running.
+    // Electron may be quitting, such as an install that is about to update to this app, so give
+    // it a moment before refusing to start.
     let deadline = Instant::now() + Duration::from_secs(2);
     while electron_is_running(directory) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
@@ -505,7 +505,8 @@ mod tests {
         directory
     }
 
-    /// Whether `src/main/native-shell-lock.ts` would see the profile as held.
+    /// Whether `lockf`, which a process outside the shell can use to check the lock, sees the
+    /// profile as held.
     fn electron_sees_lock(directory: &Path) -> bool {
         let status = Command::new("/usr/bin/lockf")
             .args(["-k", "-s", "-t", "0"])

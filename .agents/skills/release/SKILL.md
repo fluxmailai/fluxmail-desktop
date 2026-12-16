@@ -146,7 +146,7 @@ Adjust `First release` for later versions. Do not claim that ad hoc signing prev
 
 For a self-signed release, replace `ad hoc signatures` with `Fluxmail's self-signed certificate`. State that Apple has not notarized the artifacts and macOS will still require approval. Do not claim that a self-signed certificate makes Gatekeeper trust the app.
 
-Self-signed builds get a `cdhash:` Keychain partition, so every new version loses access to existing Keychain items, even with the same certificate. Always Allow does not carry over to the next version. Do not add Keychain use to a self-signed build: `safeStorage` and the `EnableCookieEncryption` fuse both prompt for a password after each update.
+Self-signed builds get a `cdhash:` Keychain partition, so every new version loses access to existing Keychain items, even with the same certificate. Always Allow does not carry over to the next version. Do not add Keychain use to a self-signed build: it would prompt for a password after each update.
 
 ## 4. Run the release preflight
 
@@ -161,7 +161,6 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm release:notes "<version>"
-pnpm test:e2e
 cargo fmt --manifest-path native/Cargo.toml --check
 pnpm native:build
 cargo clippy --manifest-path native/Cargo.toml --all-targets -- -D warnings
@@ -171,9 +170,9 @@ bash native/scripts/demos.sh
 
 Run `pnpm native:build` before clippy and the Rust tests, as CI does. The shell embeds the reader and editor scripts from `.vite/`, so the crate doesn't compile in a fresh checkout until that build has written them.
 
-The clean-install script copies the current tracked and untracked candidate files into a temporary clone, applies the complete worktree diff, installs with the frozen lockfile, checks the installed Electron license files the notices need, and runs `pnpm native:package` and `native/scripts/make.sh`. Require it to produce a DMG and ZIP for the host architecture.
+The clean-install script copies the current tracked and untracked candidate files into a temporary clone, applies the complete worktree diff, installs with the frozen lockfile, and runs `pnpm native:package` and `native/scripts/make.sh`. Require it to produce a DMG and ZIP for the host architecture.
 
-The demos drive the native app on fake mail, so they cover the app users install. `pnpm test:e2e` covers the mail service code the native app shares with the Electron app.
+The demos drive the native app on fake mail, so they cover the app users install, its mail service included.
 
 If a check fails, diagnose it. Fix failures caused by release-related changes, rerun the narrow check, then rerun the full preflight. Do not absorb unrelated user changes into the release.
 

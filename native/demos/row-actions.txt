@@ -10,4 +10,20 @@ wait 1500
 hover 4
 click 563 486
 wait 1500
+# A press whose pointer moves a little before the release still counts as a click on the button,
+# not on the row: star, mark read and archive the row that moved up into the fifth place, with
+# the real pointer over it. The list should lose that row and no conversation should open.
+point 615 486
+wait 600
+drag 615 486 617 487
+wait 1500
+point 589 486
+wait 600
+drag 589 486 591 487
+wait 1500
+point 563 486
+wait 600
+drag 563 486 565 487
+wait 1500
+dump-list
 quit

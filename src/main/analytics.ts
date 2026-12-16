@@ -21,11 +21,6 @@ export type MailOperation =
   | "download_attachment";
 
 export type SyncTrigger = "startup" | "poll" | "manual" | "resume" | "mutation";
-export type PerformanceMetric =
-  | "warm_launch"
-  | "cached_inbox_paint"
-  | "folder_switch"
-  | "thread_open";
 
 interface AnalyticsOptions {
   dataDir: string;
@@ -114,18 +109,6 @@ export class DesktopAnalytics {
       outcome: input.outcome,
       duration_ms: roundedDuration(input.durationMs),
       item_count: Math.max(0, Math.round(input.itemCount)),
-    });
-  }
-
-  capturePerformance(input: {
-    metric: PerformanceMetric;
-    durationMs: number;
-    cacheHit: boolean;
-  }): void {
-    this.capture("desktop performance measured", {
-      metric: input.metric,
-      duration_ms: roundedDuration(input.durationMs),
-      cache_hit: input.cacheHit,
     });
   }
 
