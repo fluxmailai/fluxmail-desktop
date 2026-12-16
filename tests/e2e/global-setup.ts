@@ -45,7 +45,11 @@ async function startApp(): Promise<number> {
 export default async function globalSetup(config: FullConfig): Promise<void> {
   if (!process.env.CI) return;
   const alone = await startApp();
-  const together = await Promise.all(Array.from({ length: config.workers }, startApp));
+  // Every app closes before a failure is reported, so none is left running.
+  const results = await Promise.allSettled(Array.from({ length: config.workers }, startApp));
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+  const together = results.map((result) => (result as PromiseFulfilledResult<number>).value);
   console.log(
     `The first app start took ${alone} ms, then ${config.workers} at once took ${together.join(", ")} ms.`,
   );
