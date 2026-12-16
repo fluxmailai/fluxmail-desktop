@@ -2799,8 +2799,8 @@ impl Focusable for MailWindow {
 }
 
 /// Asks the mail service to sign remote image URLs through the image relay, for the reader or a
-/// composer's quoted message. The service signs at most MAX_RELAY_URLS per request, as the
-/// Electron app splits them in `EmailHtml.tsx`. Resolves to relay URLs by original URL.
+/// composer's quoted message. The service signs at most MAX_RELAY_URLS per request, so larger
+/// lists go in batches. Resolves to relay URLs by original URL.
 fn sign_relay_urls(
     bridge: &Bridge,
     urls: &[String],

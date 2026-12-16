@@ -1,17 +1,13 @@
 /** @vitest-environment jsdom */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { act, createElement, useLayoutEffect, useRef } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   buildEmailDocument,
   clearEmailFindHighlights,
-  EmailHtml,
   hasRemoteImages,
   highlightEmailMatches,
 } from "../src/renderer/components/EmailHtml";
-import { TrackingPixelIndicator } from "../src/renderer/components/TrackingPixelIndicator";
 import {
   convertEmailToDarkMode,
   removeSenderDarkModeCSS,
@@ -23,15 +19,6 @@ import {
   hasEmailOpenPath,
   TRACKING_RULESET_METADATA,
 } from "../src/renderer/email/tracking-pixels";
-import type { MailMessage } from "../src/shared/contracts";
-
-globalThis.ResizeObserver = class ResizeObserver {
-  observe(): void {}
-  unobserve(): void {}
-  disconnect(): void {}
-} as unknown as typeof ResizeObserver;
-
-afterEach(cleanup);
 
 describe("email find", () => {
   it("highlights case-insensitive literal matches and restores the original text", () => {
@@ -74,43 +61,6 @@ describe("email find", () => {
 
     expect(highlightEmailMatches(document, "Hidden")).toHaveLength(0);
     expect(highlightEmailMatches(document, "Visible")).toHaveLength(1);
-  });
-});
-
-describe("email frame sizing", () => {
-  it("stops polling when the frame load event attaches the current document first", async () => {
-    const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1);
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Quick load",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: "<p>Hello</p>" },
-      flags: { read: true, starred: false, draft: false },
-    };
-
-    function LoadedFrame() {
-      const wrapper = useRef<HTMLDivElement>(null);
-      useLayoutEffect(() => {
-        const frame = wrapper.current!.querySelector("iframe")!;
-        const source = frame.getAttribute("srcdoc")!;
-        const sourceId = source.match(/data-fluxmail-source="([^"]+)"/)?.[1];
-        const document = frame.contentDocument!;
-        document.body.innerHTML = `<div id="email-root" data-fluxmail-source="${sourceId}"><p>Hello</p></div>`;
-        Object.defineProperty(document, "readyState", { configurable: true, value: "complete" });
-        fireEvent.load(frame);
-      }, []);
-      return createElement("div", { ref: wrapper }, createElement(EmailHtml, { message }));
-    }
-
-    await act(async () => {
-      render(createElement(LoadedFrame));
-    });
-
-    expect(requestFrame).not.toHaveBeenCalled();
   });
 });
 
@@ -1154,8 +1104,8 @@ describe("email HTML security", () => {
   });
 
   it("lets the sandbox opt into HTTPS images without enabling them by default", () => {
-    const shell = readFileSync(path.join(process.cwd(), "index.html"), "utf8");
-    expect(shell).toContain("img-src 'self' data: blob: https:");
+    const shell = readFileSync(path.join(process.cwd(), "src/reader/shell.html"), "utf8");
+    expect(shell).toContain("img-src data: blob: https:");
     expect(buildEmailDocument('<img src="https://images.example/photo.jpg">', {}, false)).toContain(
       "img-src data: blob:;",
     );
@@ -1219,94 +1169,5 @@ describe("email HTML security", () => {
         `<div style="background-image:url('https://images.example/photo(large).jpg')"></div>`,
       ),
     ).toBe(true);
-  });
-
-  it("loads remote images automatically when image blocking is off", async () => {
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Remote image",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: '<img src="https://images.example/photo.jpg">' },
-      flags: { read: true, starred: false, draft: false },
-    };
-    const rendered = render(
-      createElement(EmailHtml, { message, blockRemoteImages: false, imageRelay: false }),
-    );
-
-    expect(screen.queryByRole("button", { name: "Load remote images" })).toBeNull();
-    expect(screen.getByTitle("Email message").getAttribute("srcdoc")).toContain(
-      'src="https://images.example/photo.jpg"',
-    );
-
-    rendered.rerender(
-      createElement(EmailHtml, { message, blockRemoteImages: true, imageRelay: false }),
-    );
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Load remote images" })).toBeTruthy(),
-    );
-    expect(screen.getByTitle("Email message").getAttribute("srcdoc")).toContain(
-      'data-remote-src="https://images.example/photo.jpg"',
-    );
-  });
-
-  it("shows blocked tracking domains when the privacy indicator is hovered", async () => {
-    render(
-      createElement(TrackingPixelIndicator, {
-        trackingPixels: [
-          {
-            url: "https://t.yesware.com/t/message-1.gif",
-            domain: "t.yesware.com",
-            reason: "Known tracking service",
-          },
-          {
-            url: "https://eotrx.substackcdn.com/open.gif",
-            domain: "eotrx.substackcdn.com",
-            reason: "Known tracking service",
-          },
-        ],
-      }),
-    );
-
-    const indicator = screen.getByLabelText("Blocked 2 tracking pixels");
-    fireEvent.pointerEnter(indicator.parentElement!);
-
-    const tooltip = await screen.findByRole("tooltip", { name: /Blocked 2 tracking pixels/ });
-    expect(tooltip.textContent).toContain("t.yesware.com");
-    expect(tooltip.textContent).toContain("eotrx.substackcdn.com");
-    expect(tooltip.textContent).toContain("Known tracking service");
-  });
-
-  it("reports blocked tracking pixels to the message header", async () => {
-    const message: MailMessage = {
-      id: "message-1",
-      threadId: "thread-1",
-      accountId: "account-1",
-      from: { email: "sender@example.com" },
-      to: [{ email: "me@example.com" }],
-      subject: "Tracked message",
-      date: "2026-07-18T12:00:00Z",
-      body: { html: '<img src="https://t.yesware.com/t/message-1.gif">' },
-      flags: { read: true, starred: false, draft: false },
-    };
-    const onTrackingPixelsChange = vi.fn();
-
-    render(
-      createElement(EmailHtml, {
-        message,
-        blockRemoteImages: true,
-        onTrackingPixelsChange,
-      }),
-    );
-
-    await waitFor(() =>
-      expect(onTrackingPixelsChange).toHaveBeenCalledWith([
-        expect.objectContaining({ domain: "t.yesware.com" }),
-      ]),
-    );
   });
 });
