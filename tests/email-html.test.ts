@@ -986,6 +986,41 @@ describe("email HTML security", () => {
     expect(style("title-it")?.textDecoration).toBe("");
   });
 
+  it("ranks :is(), :not(), :has() and :where() rules by the specificity a browser gives them", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: 300; }
+         .c td { font-weight: 700; }
+         :where(.a:not(.c), .b) p { font-weight: 300; }
+         p { font-weight: 700; }
+         :not(.x, #y) span { font-weight: 700; }
+         .z span { font-weight: 300; }
+         div:has(.q, .r) { font-weight: 300; }
+         div.s { font-weight: 700; }
+         .t:not(:where(#u, .v), :is(.w)) { font-weight: 700; }
+         .t.t { font-weight: 300; }
+       </style>
+       <table class="a c"><tr><td id="is-td">Is</td></tr></table>
+       <div class="b"><p id="where-p">Where</p></div>
+       <div class="z"><span id="not-span">Not</span></div>
+       <div class="s" id="has-div"><i class="q">Has</i></div>
+       <div class="t" id="nested">Nested</div>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const weight = (id: string) => parsed.getElementById(id)?.style.fontWeight;
+
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("is-td")).toBe("700");
+    // [0,0,1] each, so the later rule wins.
+    expect(weight("where-p")).toBe("700");
+    // [1,0,1] beats [0,1,1].
+    expect(weight("not-span")).toBe("700");
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("has-div")).toBe("700");
+    // [0,2,0] each, because :where(#u, .v) adds nothing, so the later rule wins.
+    expect(weight("nested")).toBe("300");
+  });
+
   it("removes inline color-scheme declarations without dropping surrounding content", () => {
     const html = '<div style="color-scheme: light">First</div><p style="color: red">Second</p>';
 

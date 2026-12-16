@@ -876,27 +876,130 @@ function splitSelectorList(selectorText: string): string[] {
   return selectors;
 }
 
-function calculateCssSpecificity(selector: string): CssSpecificity {
-  // An unclosed `(` or `[` runs to the end of the selector, as it does when a browser parses it.
-  // Requiring the closing character would rescan the rest of the selector from each opening one.
-  const withoutWhere = selector.replace(/:where\([^)]*(?:\)|$)/gi, "");
-  const idCount = withoutWhere.match(/#[\w-]+/g)?.length || 0;
-  const classCount = withoutWhere.match(/\.[\w-]+/g)?.length || 0;
-  const attributeCount = withoutWhere.match(/\[[^\]]+(?:\]|$)/g)?.length || 0;
-  const pseudoClassCount = withoutWhere.match(/:(?!:)[\w-]+(?:\([^)]*(?:\)|$))?/g)?.length || 0;
-  const pseudoElementCount = withoutWhere.match(/::[\w-]+/g)?.length || 0;
-  const typeSelectorText = withoutWhere
-    .replace(/#[\w-]+/g, " ")
-    .replace(/\.[\w-]+/g, " ")
-    .replace(/\[[^\]]+(?:\]|$)/g, " ")
-    .replace(/::[\w-]+/g, " ")
-    .replace(/:(?!:)[\w-]+(?:\([^)]*(?:\)|$))?/g, " ");
-  const typeCount =
-    typeSelectorText
-      .match(/(^|[\s>+~])([a-zA-Z][\w-]*|\*)/g)
-      ?.filter((match) => !match.trim().startsWith("*")).length || 0;
+// Pseudo-classes that take a selector list and get their specificity from it.
+const SELECTOR_LIST_PSEUDO_CLASSES = new Set(["is", "not", "has", "where"]);
+// Pseudo-elements that may still be written with one colon.
+const LEGACY_PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter"]);
 
-  return [idCount, classCount + attributeCount + pseudoClassCount, typeCount + pseudoElementCount];
+function isCssIdentifierCharacter(char: string): boolean {
+  return /[\w-]/.test(char) || char.charCodeAt(0) >= 0x80;
+}
+
+function maxCssSpecificity(a: CssSpecificity, b: CssSpecificity): CssSpecificity {
+  return compareCssSpecificity(a, b) >= 0 ? a : b;
+}
+
+// Computes one complex selector's specificity the way a browser does: `:where()` adds nothing, and
+// `:is()`, `:not()` and `:has()` add their most specific argument. Arguments of other functional
+// pseudo-classes, such as `:nth-child(2n of .a)`, aren't counted. It reads the selector once, with
+// an explicit stack in place of recursion, so deep nesting can't exhaust the call stack and the
+// time stays linear. An unclosed `(`, `[` or string runs to the end of the selector, as it does
+// when a browser parses it.
+function calculateCssSpecificity(selector: string): CssSpecificity {
+  const frames: { where: boolean; outer: CssSpecificity; best: CssSpecificity }[] = [];
+  let current: CssSpecificity = [0, 0, 0];
+  let index = 0;
+
+  const readIdentifier = () => {
+    const start = index;
+    while (index < selector.length) {
+      if (selector[index] === "\\") {
+        index += 2;
+      } else if (isCssIdentifierCharacter(selector[index])) {
+        index++;
+      } else {
+        break;
+      }
+    }
+    return selector.slice(start, index);
+  };
+
+  // Moves past the `(` or `[` at the index and everything up to its matching close.
+  const skipGroup = () => {
+    let depth = 0;
+    let quote = "";
+    while (index < selector.length) {
+      const char = selector[index++];
+      if (char === "\\") {
+        index++;
+      } else if (quote) {
+        if (char === quote) {
+          quote = "";
+        }
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === "(" || char === "[") {
+        depth++;
+      } else if ((char === ")" || char === "]") && --depth === 0) {
+        return;
+      }
+    }
+  };
+
+  const closeFrame = () => {
+    const frame = frames.pop()!;
+    const best = maxCssSpecificity(frame.best, current);
+    current = frame.where
+      ? frame.outer
+      : [frame.outer[0] + best[0], frame.outer[1] + best[1], frame.outer[2] + best[2]];
+  };
+
+  while (index < selector.length) {
+    const char = selector[index];
+    if (char === "\\" || isCssIdentifierCharacter(char)) {
+      readIdentifier();
+      // In `svg|rect` only the element name counts.
+      if (selector[index] !== "|") {
+        current[2]++;
+      }
+    } else if (char === "#") {
+      index++;
+      readIdentifier();
+      current[0]++;
+    } else if (char === ".") {
+      index++;
+      readIdentifier();
+      current[1]++;
+    } else if (char === "[") {
+      skipGroup();
+      current[1]++;
+    } else if (char === ":") {
+      const pseudoElement = selector[index + 1] === ":";
+      index += pseudoElement ? 2 : 1;
+      const name = readIdentifier().toLowerCase();
+      const functional = selector[index] === "(";
+      if (!pseudoElement && functional && SELECTOR_LIST_PSEUDO_CLASSES.has(name)) {
+        index++;
+        frames.push({ where: name === "where", outer: current, best: [0, 0, 0] });
+        current = [0, 0, 0];
+        continue;
+      }
+      if (functional) {
+        skipGroup();
+      }
+      if (pseudoElement || LEGACY_PSEUDO_ELEMENTS.has(name)) {
+        current[2]++;
+      } else {
+        current[1]++;
+      }
+    } else if (char === "," && frames.length > 0) {
+      const frame = frames[frames.length - 1];
+      frame.best = maxCssSpecificity(frame.best, current);
+      current = [0, 0, 0];
+      index++;
+    } else if (char === ")" && frames.length > 0) {
+      closeFrame();
+      index++;
+    } else {
+      index++;
+    }
+  }
+
+  while (frames.length > 0) {
+    closeFrame();
+  }
+
+  return current;
 }
 
 function compareCssSpecificity(a: CssSpecificity, b: CssSpecificity): number {
