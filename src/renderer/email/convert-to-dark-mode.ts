@@ -843,6 +843,21 @@ function forEachTopLevelCssRule(
   }
 }
 
+// Real email selectors are short. A long or deeply nested one can only come from a crafted
+// message, and the selector engine may take time superlinear in its nesting to parse it: jsdom
+// takes 22 seconds on 2,000 nested `:where(`. Such rules are left in the stylesheet, not inlined.
+const MAX_INLINED_SELECTOR_LENGTH = 1_000;
+const MAX_INLINED_SELECTOR_PARENTHESES = 16;
+
+function isInlinableSelector(selector: string): boolean {
+  if (selector.length > MAX_INLINED_SELECTOR_LENGTH) return false;
+  let parentheses = 0;
+  for (const character of selector) {
+    if (character === "(" && ++parentheses > MAX_INLINED_SELECTOR_PARENTHESES) return false;
+  }
+  return true;
+}
+
 function calculateCssSpecificity(selector: string): CssSpecificity {
   // An unclosed `(` or `[` runs to the end of the selector, as it does when a browser parses it.
   // Requiring the closing character would rescan the rest of the selector from each opening one.
@@ -954,6 +969,9 @@ function inlineTransformedStyleRules(doc: Document): void {
         .map((selector) => selector.trim())
         .filter(Boolean)
         .forEach((selector) => {
+          if (!isInlinableSelector(selector)) {
+            return;
+          }
           const specificity = calculateCssSpecificity(selector);
           let matchedElements: Element[];
           try {
