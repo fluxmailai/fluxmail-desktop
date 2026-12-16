@@ -15,7 +15,7 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
-    "types": ["node", "vite/client"]
+    "types": ["node", "vite/client", "bun-types/vitest"]
   },
   "include": ["src", "tests", "*.ts"],
   "exclude": ["vendor", "out", ".vite"]

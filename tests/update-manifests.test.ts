@@ -21,7 +21,7 @@ describe("update manifests", () => {
       writeFileSync(path.join(zipDirectory, `Fluxmail-darwin-${arch}-0.9.0.zip`), "");
     }
 
-    execFileSync(process.execPath, [updateManifestsScript, "v0.9.0", artifactRoot]);
+    execFileSync("node", [updateManifestsScript, "v0.9.0", artifactRoot]);
 
     for (const arch of ["arm64", "x64"]) {
       const manifest = JSON.parse(
@@ -42,7 +42,7 @@ describe("update manifests", () => {
     artifactRoot = mkdtempSync(path.join(tmpdir(), "fluxmail-manifests-"));
     writeFileSync(path.join(artifactRoot, "Fluxmail-darwin-arm64-0.9.0.zip"), "");
 
-    const result = spawnSync(process.execPath, [updateManifestsScript, "v0.9.0", artifactRoot], {
+    const result = spawnSync("node", [updateManifestsScript, "v0.9.0", artifactRoot], {
       encoding: "utf8",
     });
 

@@ -16,9 +16,9 @@ function noticeFor(packageName: string): string {
 }
 
 describe("third-party software notices", () => {
-  it("uses the parent Argon2 notice for both release architectures", () => {
+  it("uses the parent Argon2 notice for every platform's native package", () => {
     expect(noticeFor("@node-rs/argon2")).toContain("Declared license: MIT");
-    expect(notices).not.toMatch(/^## @node-rs\/argon2-darwin-(?:arm64|x64) /m);
+    expect(notices).not.toMatch(/^## @node-rs\/argon2-/m);
   });
 
   it("normalizes legacy object-valued license metadata", () => {

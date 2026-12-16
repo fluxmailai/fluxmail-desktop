@@ -15,15 +15,15 @@
     "format": "oxfmt \"src/**/*\" \"tests/**/*\" \"scripts/**/*.mjs\" README.md CHANGELOG.md \"docs/**/*\" \".github/**/*\" \"*.json\" \"*.ts\" \"*.html\" \"*.css\"",
     "format:check": "oxfmt --check \"src/**/*\" \"tests/**/*\" \"scripts/**/*.mjs\" README.md CHANGELOG.md \"docs/**/*\" \".github/**/*\" \"*.json\" \"*.ts\" \"*.html\" \"*.css\"",
     "typecheck": "tsc --noEmit",
-    "test": "ELECTRON_RUN_AS_NODE=1 electron node_modules/vitest/vitest.mjs run",
-    "test:watch": "ELECTRON_RUN_AS_NODE=1 electron node_modules/vitest/vitest.mjs",
+    "test": "scripts/bun.sh test --isolate --timeout=10000",
     "test:e2e": "electron-forge package && playwright test",
     "native:icons": "node scripts/native-icons.mjs",
     "native:build": "vite build --config vite.sidecar.config.ts && vite build --config vite.reader.config.ts && vite build --config vite.editor.config.ts && cargo build --manifest-path native/Cargo.toml && bash native/scripts/bundle.sh",
     "native:package": "pnpm notices:generate && bash scripts/generate-icon.sh && vite build --config vite.sidecar.config.ts && vite build --config vite.reader.config.ts && vite build --config vite.editor.config.ts && cargo build --release --manifest-path native/Cargo.toml && bash native/scripts/bundle.sh release",
     "native:start": "pnpm native:build && native/target/debug/fluxmail",
     "native:capture": "bash native/scripts/capture.sh",
-    "postinstall": "install-electron"
+    "postinstall": "install-electron",
+    "test:watch": "scripts/bun.sh test --isolate --timeout=10000 --watch"
   },
   "dependencies": {
     "@fluxmail/core": "0.35.2",
@@ -63,14 +63,14 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "bun-types": "1.4.5-canary.20261208T141806",
     "electron": "45.5.0",
     "jsdom": "31.0.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.4.1",
-    "vitest": "^5.1.2"
+    "vite": "^8.4.1"
   },
   "packageManager": "pnpm@12.27.0",
   "productName": "Fluxmail"

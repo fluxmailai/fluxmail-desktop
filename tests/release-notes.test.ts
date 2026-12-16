@@ -6,7 +6,7 @@ const releaseNotesScript = path.join(process.cwd(), "scripts/release-notes.mjs")
 
 describe("release notes", () => {
   it("renders one committed changelog entry", () => {
-    const notes = execFileSync(process.execPath, [releaseNotesScript, "v0.2.0"], {
+    const notes = execFileSync("node", [releaseNotesScript, "v0.2.0"], {
       encoding: "utf8",
     });
 
@@ -19,15 +19,13 @@ describe("release notes", () => {
 
   it("checks the signing notice", () => {
     expect(() =>
-      execFileSync(
-        process.execPath,
-        [releaseNotesScript, "0.2.0", "--signing-mode", "self-signed"],
-        { stdio: "pipe" },
-      ),
+      execFileSync("node", [releaseNotesScript, "0.2.0", "--signing-mode", "self-signed"], {
+        stdio: "pipe",
+      }),
     ).not.toThrow();
 
     const mismatched = spawnSync(
-      process.execPath,
+      "node",
       [releaseNotesScript, "0.2.0", "--signing-mode", "ad-hoc"],
       { encoding: "utf8" },
     );
@@ -36,7 +34,7 @@ describe("release notes", () => {
   });
 
   it("rejects missing changelog entries", () => {
-    const missing = spawnSync(process.execPath, [releaseNotesScript, "9.9.9"], {
+    const missing = spawnSync("node", [releaseNotesScript, "9.9.9"], {
       encoding: "utf8",
     });
 

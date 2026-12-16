@@ -10,11 +10,9 @@ const electronLicenseOutput = path.join(repositoryRoot, "licenses", "ELECTRON_LI
 const licenseFallbacksPath = path.join(repositoryRoot, "scripts", "third-party-license-fallbacks");
 const excludedPackages = new Set(["fluxmail"]);
 // Native Argon2 packages share @node-rs/argon2's project and license.
-// Keeping their notice under the parent avoids architecture-specific output.
-const packagesCoveredByParentNotice = new Set([
-  "@node-rs/argon2-darwin-arm64",
-  "@node-rs/argon2-darwin-x64",
-]);
+// Keeping their notice under the parent avoids architecture-specific output, and lets
+// the unit tests generate the notices on Linux, which installs the Linux package.
+const packageCoveredByParentNotice = /^@node-rs\/argon2-[a-z0-9-]+$/;
 // Keep immutable upstream sources beside each fallback so license changes can be reviewed.
 const reviewedLicenseFallbacks = new Map([
   [
@@ -333,7 +331,7 @@ function productionPackages() {
     if (
       excludedPackages.has(packageName) ||
       packageName.startsWith("@fluxmail/") ||
-      packagesCoveredByParentNotice.has(packageName)
+      packageCoveredByParentNotice.test(packageName)
     ) {
       continue;
     }

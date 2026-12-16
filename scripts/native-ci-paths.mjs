@@ -28,7 +28,9 @@ const IGNORED = [
   /^index\.html$/,
   /^forge\.config\.ts$/,
   /^playwright\.config\.ts$/,
-  /^vitest\.config\.ts$/,
+  /^bunfig\.toml$/,
+  /^\.bun-version$/,
+  /^scripts\/bun\.sh$/,
   /^vite\.(renderer|preload)\.config\.ts$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];

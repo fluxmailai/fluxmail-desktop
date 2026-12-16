@@ -1064,8 +1064,10 @@ describe("ReadingPane", () => {
     expect(await screen.findByRole("region", { name: "Draft" })).toBeTruthy();
     expect(screen.queryByRole("dialog", { name: "New message" })).toBeNull();
     expect((screen.getByLabelText("Subject") as HTMLInputElement).value).toBe("Saved reply");
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
-      "Saved answer",
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
+        "Saved answer",
+      ),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1134,8 +1136,10 @@ describe("ReadingPane", () => {
     renderPane(summary({ draft: true, messageCount: 2 }));
 
     expect(await screen.findByRole("region", { name: "Draft" })).toBeTruthy();
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
-      "Saved answer",
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
+        "Saved answer",
+      ),
     );
     expect(screen.queryByText("logo.png")).toBeNull();
 
@@ -1196,8 +1200,10 @@ describe("ReadingPane", () => {
     renderPane(summary({ draft: true, messageCount: 3 }));
 
     expect(await screen.findByRole("region", { name: "Draft" })).toBeTruthy();
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
-      "Saved answer",
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
+        "Saved answer",
+      ),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1257,8 +1263,10 @@ describe("ReadingPane", () => {
     renderPane(summary({ draft: true, messageCount: 3 }));
 
     expect(await screen.findByRole("region", { name: "Draft" })).toBeTruthy();
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toContain(
-      "Receipt",
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toContain(
+        "Receipt",
+      ),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -1336,8 +1344,11 @@ describe("ReadingPane", () => {
     expect(((await screen.findByLabelText("Subject")) as HTMLInputElement).value).toBe(
       "First scheduled reply",
     );
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
-      "First body",
+    // The editor mounts a render after the subject field, so wait for its text too.
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
+        "First body",
+      ),
     );
 
     rerender(
@@ -1356,8 +1367,10 @@ describe("ReadingPane", () => {
         "Second scheduled reply",
       ),
     );
-    expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
-      "Second body",
+    await waitFor(() =>
+      expect(document.querySelector(".inline-draft-composer .tiptap")?.textContent).toBe(
+        "Second body",
+      ),
     );
     await act(async () => {
       cleanup();
@@ -1938,7 +1951,11 @@ describe("ReadingPane", () => {
 });
 
 async function writeReply(text: string): Promise<void> {
-  const paragraph = document.querySelector(".quick-reply .tiptap p")!;
+  const paragraph = await waitFor(() => {
+    const element = document.querySelector(".quick-reply .tiptap p");
+    expect(element).not.toBeNull();
+    return element!;
+  });
   paragraph.textContent = text;
   await waitFor(() =>
     expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(
