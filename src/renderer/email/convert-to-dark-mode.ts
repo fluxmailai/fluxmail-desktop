@@ -843,27 +843,254 @@ function forEachTopLevelCssRule(
   }
 }
 
-function calculateCssSpecificity(selector: string): CssSpecificity {
-  // An unclosed `(` or `[` runs to the end of the selector, as it does when a browser parses it.
-  // Requiring the closing character would rescan the rest of the selector from each opening one.
-  const withoutWhere = selector.replace(/:where\([^)]*(?:\)|$)/gi, "");
-  const idCount = withoutWhere.match(/#[\w-]+/g)?.length || 0;
-  const classCount = withoutWhere.match(/\.[\w-]+/g)?.length || 0;
-  const attributeCount = withoutWhere.match(/\[[^\]]+(?:\]|$)/g)?.length || 0;
-  const pseudoClassCount = withoutWhere.match(/:(?!:)[\w-]+(?:\([^)]*(?:\)|$))?/g)?.length || 0;
-  const pseudoElementCount = withoutWhere.match(/::[\w-]+/g)?.length || 0;
-  const typeSelectorText = withoutWhere
-    .replace(/#[\w-]+/g, " ")
-    .replace(/\.[\w-]+/g, " ")
-    .replace(/\[[^\]]+(?:\]|$)/g, " ")
-    .replace(/::[\w-]+/g, " ")
-    .replace(/:(?!:)[\w-]+(?:\([^)]*(?:\)|$))?/g, " ");
-  const typeCount =
-    typeSelectorText
-      .match(/(^|[\s>+~])([a-zA-Z][\w-]*|\*)/g)
-      ?.filter((match) => !match.trim().startsWith("*")).length || 0;
+// Splits a selector list on its top-level commas only. A comma inside parentheses, brackets or a
+// quoted string, as in `:is(.a, .b) td` or `[title="a,b"]`, belongs to one selector. A backslash
+// escapes the next character. One pass, so it runs in time linear in the selector list.
+function splitSelectorList(selectorText: string): string[] {
+  const selectors: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
 
-  return [idCount, classCount + attributeCount + pseudoClassCount, typeCount + pseudoElementCount];
+  for (let index = 0; index < selectorText.length; index++) {
+    const char = selectorText[index];
+    if (char === "\\") {
+      index++;
+    } else if (quote) {
+      if (char === quote) {
+        quote = "";
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(" || char === "[") {
+      depth++;
+    } else if (char === ")" || char === "]") {
+      depth = Math.max(0, depth - 1);
+    } else if (char === "," && depth === 0) {
+      selectors.push(selectorText.slice(start, index));
+      start = index + 1;
+    }
+  }
+
+  selectors.push(selectorText.slice(start));
+  return selectors;
+}
+
+// Pseudo-classes that take a selector list and get their specificity from it.
+const SELECTOR_LIST_PSEUDO_CLASSES = new Set(["is", "not", "has", "where"]);
+// The most parentheses an `:is()` argument may hold for it to be checked before it counts.
+const MAX_VALIDATED_ARGUMENT_PARENTHESES = 4;
+// Pseudo-classes that take `An+B of S` and add the most specific selector in S.
+const NTH_OF_PSEUDO_CLASSES = new Set(["nth-child", "nth-last-child"]);
+// Pseudo-elements that may still be written with one colon.
+const LEGACY_PSEUDO_ELEMENTS = new Set(["before", "after", "first-line", "first-letter"]);
+
+function isCssIdentifierCharacter(char: string): boolean {
+  return /[\w-]/.test(char) || char.charCodeAt(0) >= 0x80;
+}
+
+function isHexDigit(char: string | undefined): boolean {
+  return char !== undefined && /^[0-9a-f]$/i.test(char);
+}
+
+function maxCssSpecificity(a: CssSpecificity, b: CssSpecificity): CssSpecificity {
+  return compareCssSpecificity(a, b) >= 0 ? a : b;
+}
+
+// Computes one complex selector's specificity the way a browser does: `:where()` adds nothing,
+// `:is()`, `:not()` and `:has()` add their most specific argument, and `:nth-child(An+B of S)` adds
+// one plus the most specific selector in S. Arguments of other functional pseudo-classes aren't
+// counted. `:is()` takes a forgiving list, so an argument that `isValidSelector` rejects adds
+// nothing, as the browser drops it. It reads the selector once, with an explicit stack in place of
+// recursion, so deep nesting can't exhaust the call stack and the time stays linear. An unclosed
+// `(`, `[` or string runs to the end of the selector, as it does when a browser parses it.
+function calculateCssSpecificity(
+  selector: string,
+  isValidSelector?: (selector: string) => boolean,
+): CssSpecificity {
+  const frames: {
+    where: boolean;
+    forgiving: boolean;
+    start: number;
+    outer: CssSpecificity;
+    best: CssSpecificity;
+  }[] = [];
+  let current: CssSpecificity = [0, 0, 0];
+  let index = 0;
+  // Nested arguments overlap, so checking every one could parse the selector once per level. The
+  // checks stop at twice the selector's length, which keeps them linear, and later arguments count.
+  // An argument nested deeper than real mail goes counts without a check too, because the selector
+  // parser can take time superlinear in the nesting.
+  let validationBudget = selector.length * 2;
+
+  const readIdentifier = () => {
+    const start = index;
+    while (index < selector.length) {
+      if (selector[index] === "\\") {
+        // A hex escape such as `\31 ` is up to six hex digits and one optional whitespace.
+        index++;
+        if (isHexDigit(selector[index])) {
+          for (let digits = 0; digits < 6 && isHexDigit(selector[index]); digits++) {
+            index++;
+          }
+          if (/^\s$/.test(selector[index] ?? "")) {
+            index++;
+          }
+        } else {
+          index++;
+        }
+      } else if (isCssIdentifierCharacter(selector[index])) {
+        index++;
+      } else {
+        break;
+      }
+    }
+    return selector.slice(start, index);
+  };
+
+  // Moves past the `(` or `[` at the index and everything up to its matching close.
+  const skipGroup = () => {
+    let depth = 0;
+    let quote = "";
+    while (index < selector.length) {
+      const char = selector[index++];
+      if (char === "\\") {
+        index++;
+      } else if (quote) {
+        if (char === quote) {
+          quote = "";
+        }
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === "(" || char === "[") {
+        depth++;
+      } else if ((char === ")" || char === "]") && --depth === 0) {
+        return;
+      }
+    }
+  };
+
+  // With the index on the `(` of `:nth-child(`, returns the index just past `of` if the arguments
+  // are `An+B of S`, or -1. It stops at the first character that can't be part of `An+B`, so
+  // together with the skipGroup that follows a miss it reads each character at most twice.
+  const findNthOf = () => {
+    for (let cursor = index + 1; cursor < selector.length; cursor++) {
+      if (!/^[\w\s+-]$/.test(selector[cursor])) {
+        return -1;
+      }
+      if (
+        /^\s$/.test(selector[cursor - 1]) &&
+        selector.slice(cursor, cursor + 2).toLowerCase() === "of" &&
+        /^\s$/.test(selector[cursor + 2] ?? "")
+      ) {
+        return cursor + 2;
+      }
+    }
+    return -1;
+  };
+
+  // Folds the argument that ends at the index into its frame's most specific one.
+  const endArgument = (frame: (typeof frames)[number]) => {
+    const length = index - frame.start;
+    if (frame.forgiving && isValidSelector && length <= validationBudget) {
+      validationBudget -= length;
+      const argument = selector.slice(frame.start, index).trim();
+      if (
+        argument.split("(").length - 1 <= MAX_VALIDATED_ARGUMENT_PARENTHESES &&
+        !isValidSelector(argument)
+      ) {
+        return;
+      }
+    }
+    frame.best = maxCssSpecificity(frame.best, current);
+  };
+
+  const closeFrame = () => {
+    const frame = frames.pop()!;
+    endArgument(frame);
+    const best = frame.best;
+    current = frame.where
+      ? frame.outer
+      : [frame.outer[0] + best[0], frame.outer[1] + best[1], frame.outer[2] + best[2]];
+  };
+
+  while (index < selector.length) {
+    const char = selector[index];
+    if (char === "\\" || isCssIdentifierCharacter(char)) {
+      readIdentifier();
+      // In `svg|rect` only the element name counts.
+      if (selector[index] !== "|") {
+        current[2]++;
+      }
+    } else if (char === "#") {
+      index++;
+      readIdentifier();
+      current[0]++;
+    } else if (char === ".") {
+      index++;
+      readIdentifier();
+      current[1]++;
+    } else if (char === "[") {
+      skipGroup();
+      current[1]++;
+    } else if (char === ":") {
+      const pseudoElement = selector[index + 1] === ":";
+      index += pseudoElement ? 2 : 1;
+      const name = readIdentifier().toLowerCase();
+      const functional = selector[index] === "(";
+      if (!pseudoElement && functional && SELECTOR_LIST_PSEUDO_CLASSES.has(name)) {
+        index++;
+        frames.push({
+          where: name === "where",
+          forgiving: name === "is",
+          start: index,
+          outer: current,
+          best: [0, 0, 0],
+        });
+        current = [0, 0, 0];
+        continue;
+      }
+      const nthOf =
+        !pseudoElement && functional && NTH_OF_PSEUDO_CLASSES.has(name) ? findNthOf() : -1;
+      if (nthOf !== -1) {
+        index = nthOf;
+        frames.push({
+          where: false,
+          forgiving: false,
+          start: index,
+          outer: [current[0], current[1] + 1, current[2]],
+          best: [0, 0, 0],
+        });
+        current = [0, 0, 0];
+        continue;
+      }
+      if (functional) {
+        skipGroup();
+      }
+      if (pseudoElement || LEGACY_PSEUDO_ELEMENTS.has(name)) {
+        current[2]++;
+      } else {
+        current[1]++;
+      }
+    } else if (char === "," && frames.length > 0) {
+      const frame = frames[frames.length - 1];
+      endArgument(frame);
+      current = [0, 0, 0];
+      index++;
+      frame.start = index;
+    } else if (char === ")" && frames.length > 0) {
+      closeFrame();
+      index++;
+    } else {
+      index++;
+    }
+  }
+
+  while (frames.length > 0) {
+    closeFrame();
+  }
+
+  return current;
 }
 
 function compareCssSpecificity(a: CssSpecificity, b: CssSpecificity): number {
@@ -933,6 +1160,17 @@ function inlineTransformedStyleRules(doc: Document): void {
     return declarations;
   };
 
+  // Parses a selector without matching it against anything, to tell whether a browser accepts it.
+  const fragment = doc.createDocumentFragment();
+  const isValidSelector = (selector: string) => {
+    try {
+      fragment.querySelector(selector);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   let ruleOrder = 0;
   const styleElements = Array.from(doc.querySelectorAll("style"));
   styleElements.forEach((styleElement) => {
@@ -949,12 +1187,11 @@ function inlineTransformedStyleRules(doc: Document): void {
         return;
       }
 
-      selectorText
-        .split(",")
+      splitSelectorList(selectorText)
         .map((selector) => selector.trim())
         .filter(Boolean)
         .forEach((selector) => {
-          const specificity = calculateCssSpecificity(selector);
+          const specificity = calculateCssSpecificity(selector, isValidSelector);
           let matchedElements: Element[];
           try {
             matchedElements = Array.from(doc.querySelectorAll(selector));

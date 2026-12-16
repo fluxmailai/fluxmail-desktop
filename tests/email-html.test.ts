@@ -952,6 +952,94 @@ describe("email HTML security", () => {
     expect(desktop?.textContent).toBe("Desktop content");
   });
 
+  it("inlines selector lists split only on their top-level commas", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: bold; }
+         :where(.a, .b) { font-style: italic; }
+         [title="a,b"], [title='it\\'s, ok'] { text-decoration: underline; }
+       </style>
+       <table class="a" id="table-a"><tr><td id="td-a">A</td></tr></table>
+       <table class="b" id="table-b"><tr><td id="td-b">B</td></tr></table>
+       <table><tr><td id="td-other">Other</td></tr></table>
+       <span id="title-ab" title="a,b">AB</span>
+       <span id="title-a" title="a">A</span>
+       <span id="title-its" title="it's, ok">It's</span>
+       <span id="title-it" title="it's">It</span>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const style = (id: string) => parsed.getElementById(id)?.style;
+
+    expect(style("td-a")?.fontWeight).toBe("bold");
+    expect(style("td-b")?.fontWeight).toBe("bold");
+    expect(style("table-a")?.fontWeight).toBe("");
+    expect(style("table-b")?.fontWeight).toBe("");
+    expect(style("td-other")?.fontWeight).toBe("");
+
+    expect(style("table-a")?.fontStyle).toBe("italic");
+    expect(style("table-b")?.fontStyle).toBe("italic");
+    expect(style("td-a")?.fontStyle).toBe("");
+
+    expect(style("title-ab")?.textDecoration).toBe("underline");
+    expect(style("title-its")?.textDecoration).toBe("underline");
+    expect(style("title-a")?.textDecoration).toBe("");
+    expect(style("title-it")?.textDecoration).toBe("");
+  });
+
+  it("ranks :is(), :not(), :has() and :where() rules by the specificity a browser gives them", () => {
+    const document = convertEmailToDarkMode(
+      `<style>
+         :is(.a, .b) td { font-weight: 300; }
+         .c td { font-weight: 700; }
+         :where(.a:not(.c), .b) p { font-weight: 300; }
+         p { font-weight: 700; }
+         :not(.x, .y) span { font-weight: 700; }
+         .z span { font-weight: 300; }
+         :not(.x, #y) b { font-weight: 700; }
+         .z b { font-weight: 300; }
+         div:has(.q, .r) { font-weight: 300; }
+         div.s { font-weight: 700; }
+         .t:not(:where(#u, .v), :is(.w)) { font-weight: 700; }
+         .t.t { font-weight: 300; }
+         li:nth-child(odd of .f, #g) { font-weight: 700; }
+         .list li.f { font-weight: 300; }
+         .\\31 0col span { font-weight: 300; }
+         .grid span { font-weight: 700; }
+         :is(.k, #unused:unknown-pseudo) { font-weight: 300; }
+         .k.l { font-weight: 700; }
+       </style>
+       <table class="a c"><tr><td id="is-td">Is</td></tr></table>
+       <div class="b"><p id="where-p">Where</p></div>
+       <div class="z"><span id="not-span">Not</span><b id="not-b">Not</b></div>
+       <div class="s" id="has-div"><i class="q">Has</i></div>
+       <div class="t" id="nested">Nested</div>
+       <ul class="list"><li class="f" id="nth-li">Nth</li></ul>
+       <div class="10col grid"><span id="escaped-span">Escaped</span></div>
+       <div class="k l" id="forgiving-div">Forgiving</div>`,
+    );
+    const parsed = new DOMParser().parseFromString(document, "text/html");
+    const weight = (id: string) => parsed.getElementById(id)?.style.fontWeight;
+
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("is-td")).toBe("700");
+    // [0,0,1] each, so the later rule wins.
+    expect(weight("where-p")).toBe("700");
+    // [0,1,1] each, from the most specific argument rather than the sum, so the later rule wins.
+    expect(weight("not-span")).toBe("300");
+    // [1,0,1] beats [0,1,1].
+    expect(weight("not-b")).toBe("700");
+    // [0,1,1] each, so the later rule wins.
+    expect(weight("has-div")).toBe("700");
+    // [0,2,0] each, because :where(#u, .v) adds nothing, so the later rule wins.
+    expect(weight("nested")).toBe("300");
+    // [1,1,1], one for :nth-child() and #g from its selector list, beats [0,2,1].
+    expect(weight("nth-li")).toBe("700");
+    // `\31 0` is one escaped character, so [0,1,1] each and the later rule wins.
+    expect(weight("escaped-span")).toBe("700");
+    // :is() drops the argument it can't parse, so [0,1,0] loses to [0,2,0].
+    expect(weight("forgiving-div")).toBe("700");
+  });
+
   it("removes inline color-scheme declarations without dropping surrounding content", () => {
     const html = '<div style="color-scheme: light">First</div><p style="color: red">Second</p>';
 
