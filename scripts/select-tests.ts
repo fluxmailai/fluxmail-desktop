@@ -220,6 +220,8 @@ export async function audit(root: string, tests: string[]): Promise<string[]> {
           "node_modules/vitest/vitest.mjs",
           "run",
           "--coverage.enabled",
+          // Vitest writes no report for a failing run unless asked to.
+          "--coverage.reportOnFailure",
           "--coverage.provider=v8",
           "--coverage.reporter=lcov",
           `--coverage.reportsDirectory=${dir}`,
