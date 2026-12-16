@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-// Zod compiles object parsers with `new Function`, which the renderer's CSP blocks and reports as a
-// violation. This has to run before any schema is built, because each one reads it when created.
+// Zod compiles object parsers with `new Function`, which a Content Security Policy without
+// `unsafe-eval`, such as the shell's web views have, blocks and reports as a violation. This has
+// to run before any schema is built, because each one reads it when created.
 z.config({ jitless: true });
 
 export const mailboxViewSchema = z.enum([
@@ -554,108 +555,6 @@ export const appEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("find-in-conversation-requested") }),
 ]);
 export type AppEvent = z.infer<typeof appEventSchema>;
-
-export interface FluxmailDesktopApi {
-  bootstrap(): Promise<BootstrapState>;
-  startupError(): Promise<AppError | null>;
-  accounts: {
-    list(): Promise<AccountInfo[]>;
-    connect(provider: OAuthProvider): Promise<AccountInfo>;
-    connectImap(input: ImapConnectInput): Promise<ImapConnectResult>;
-    imapSettings(accountId: string): Promise<ImapSettings>;
-    outlookSetup(): Promise<OutlookSetup>;
-    configureOutlook(input: OutlookAppInput): Promise<OutlookSetup>;
-    reconnect(accountId: string): Promise<AccountInfo>;
-    remove(accountId: string): Promise<void>;
-    sendAs(accountId: string): Promise<SendAsIdentity[]>;
-  };
-  mail: {
-    listThreads(input: ThreadListInput): Promise<ThreadPage>;
-    search(input: ThreadListInput): Promise<ThreadPage>;
-    getThread(target: z.infer<typeof threadTargetSchema>): Promise<MailThread>;
-    prefetchThreads(targets: Array<z.infer<typeof threadTargetSchema>>): Promise<void>;
-    modify(input: {
-      targets: Array<z.infer<typeof threadTargetSchema>>;
-      action: ModifyActionInput;
-      undoable?: boolean;
-    }): Promise<MailModifyResult>;
-    undo(input: z.infer<typeof mailUndoInputSchema>): Promise<MailUndoResult>;
-    forward(input: {
-      target: z.infer<typeof threadTargetSchema>;
-      messageId: string;
-      from?: string;
-      to: Address[];
-      cc?: Address[];
-      bcc?: Address[];
-      subject: string;
-      comment?: string;
-      text?: string;
-      html?: string;
-      attachments?: ComposeAttachment[];
-      includeAttachments?: boolean;
-      sendAt?: string;
-      delaySeconds?: Exclude<UndoSendDelaySeconds, 0>;
-    }): Promise<ScheduledSendResult | undefined>;
-  };
-  drafts: {
-    save(input: ComposeInput): Promise<{ draftId: string; messageId?: string }>;
-    delete(input: { accountId: string; draftId: string }): Promise<void>;
-    send(input: ComposeInput): Promise<{ id: string; threadId: string }>;
-    schedule(input: ScheduledSendInput): Promise<ScheduledSendResult>;
-    cancelScheduled(input: { scheduleId: string }): Promise<{ draftId: string }>;
-    recipientFields(input: {
-      accountId: string;
-      draftId: string;
-    }): Promise<DraftRecipientFields | undefined>;
-  };
-  attachments: {
-    pick(): Promise<ComposeAttachment[]>;
-    prepare(input: z.infer<typeof attachmentPrepareInputSchema>): Promise<ComposeAttachment[]>;
-    release(tokens: string[]): Promise<void>;
-    save(input: {
-      accountId: string;
-      messageId: string;
-      attachment: AttachmentInfo;
-    }): Promise<boolean>;
-    inlineData(input: {
-      accountId: string;
-      messageId: string;
-      attachmentId: string;
-      mimeType: string;
-    }): Promise<string>;
-  };
-  sync: { refresh(input?: ThreadListInput): Promise<void> };
-  telemetry: {
-    getStatus(): Promise<TelemetryStatus>;
-    setEnabled(enabled: boolean): Promise<TelemetryStatus>;
-  };
-  preferences: {
-    setAppearance(appearance: AppearancePreference): Promise<AppearancePreference>;
-    setDockBadge(enabled: boolean): Promise<boolean>;
-    setOpenNextAfterArchive(enabled: boolean): Promise<boolean>;
-    setBlockRemoteImages(enabled: boolean): Promise<boolean>;
-    setImageRelay(enabled: boolean): Promise<boolean>;
-    setUndoSendDelaySeconds(delay: UndoSendDelaySeconds): Promise<UndoSendDelaySeconds>;
-  };
-  images: {
-    proxy(urls: z.infer<typeof imageRelayInputSchema>): Promise<Record<string, string>>;
-  };
-  license: {
-    activate(key: string): Promise<LicenseActivationResult>;
-  };
-  analytics: { trackFeature(event: FeatureEvent): Promise<void> };
-  system: {
-    openExternal(url: string): Promise<void>;
-    openLegalNotices(): Promise<void>;
-    updateStatus(): Promise<UpdateStatus>;
-    checkForUpdates(): Promise<UpdateStatus>;
-    installUpdate(): Promise<void>;
-    cancelWindowClose(): Promise<void>;
-    confirmWindowClose(): Promise<void>;
-    restart(): Promise<void>;
-  };
-  onEvent(callback: (event: AppEvent) => void): () => void;
-}
 
 export const IPC = {
   bootstrap: "fluxmail:bootstrap",

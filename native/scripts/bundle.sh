@@ -72,7 +72,7 @@ if [ "$profile" = "release" ]; then
   done
 fi
 
-# The packaged Electron app's native modules, as `packagedPaths` in forge.config.ts lists them.
+# The sidecar's native modules, which Vite leaves out of its build.
 modules=(
   better-sqlite3/LICENSE
   better-sqlite3/package.json
@@ -102,7 +102,7 @@ if [ -f "$root/build/icon.icns" ]; then
 elif [ "$profile" = "release" ]; then
   fail "build/icon.icns is missing. Run scripts/generate-icon.sh first."
 fi
-# The license files the Electron app's Resources hold, which Settings opens, and Node's license.
+# The license files Settings opens, and Node's license.
 # `pnpm notices:generate` writes THIRD_PARTY_NOTICES.md.
 legal=(
   "$root/LICENSE"

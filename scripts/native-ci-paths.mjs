@@ -20,16 +20,11 @@ const ENTRY_DIRECTORIES = ["src/reader", "src/editor", "src/sidecar"];
 const IGNORED = [
   /^docs\//,
   /^tests\//,
-  /^licenses\//,
   /^\.claude\//,
   /^\.agents\//,
   /\.md$/,
   /^LICENSE$/,
-  /^index\.html$/,
-  /^forge\.config\.ts$/,
-  /^playwright\.config\.ts$/,
   /^vitest\.config\.ts$/,
-  /^vite\.(renderer|preload)\.config\.ts$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];
 

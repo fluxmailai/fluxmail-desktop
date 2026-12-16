@@ -1,7 +1,7 @@
 /**
- * The mail service for the GPUI shell in `native/`. It runs the same runtime, cache, analytics and
- * preferences as the Electron main process, and answers the same requests over stdin and stdout
- * instead of Electron IPC.
+ * The mail service for the GPUI shell in `native/`. It runs the runtime, cache, analytics and
+ * preferences in `src/main/`, which the Electron app's main process ran through version 0.11, and
+ * answers the requests in `IPC` over stdin and stdout.
  *
  * Each line on stdin is a request: `{"id": 1, "method": "fluxmail:mail:list", "params": {...}}`.
  * Each line on stdout is a response, `{"id": 1, "result": ...}` or `{"id": 1, "error": AppError}`,
@@ -138,7 +138,7 @@ let unavailableUpdateStatus: UpdateStatus = { state: "unavailable", reason: "dev
 let windowFocused = true;
 let shuttingDown = false;
 const syncQueue = createSyncQueue(runSync);
-/** Channels only the GPUI shell uses, beside the Electron app's `IPC`. */
+/** Requests added for the GPUI shell, beside the ones in `IPC` that the Electron app also made. */
 const NATIVE = {
   attachmentWrite: "fluxmail:native:attachment:write",
   attachmentAdd: "fluxmail:native:attachment:add",
