@@ -110,6 +110,7 @@ describe("native CI path filter", () => {
         "scripts/bun.sh",
         "scripts/hk.sh",
         "scripts/install-hooks.sh",
+        "scripts/pre-push.sh",
         "hk.pkl",
       ]),
     ).toBeUndefined();

@@ -1,23 +1,40 @@
 #!/usr/bin/env bash
-# Sets up the git hooks in hk.pkl. `pnpm install` runs it through the prepare script.
+# Sets up the git hooks in hk.pkl. `pnpm install` runs it through the prepare script. It never
+# fails the install: when it can't set the hooks up, it says why and stops.
 #
 # The hooks are git config entries (hook.<name>.command, Git 2.54 or later), which every
-# worktree of this repository shares. Each one runs scripts/hk.sh from the checkout the
-# commit or push happens in, so a checkout of a branch without hk does nothing, and the
+# worktree of this repository shares. Each one runs this repository's scripts from the checkout
+# the commit or push happens in, so a checkout of a branch without them does nothing, and the
 # pinned hk is downloaded again if its cache is gone. HK=0 skips them.
-set -euo pipefail
+set -uo pipefail
 
 [ -z "${CI:-}" ] || exit 0
+command -v git >/dev/null && git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
-version="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
-read -r major minor <<<"$version"
-if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 54 ]; }; then
-  echo "The git hooks need Git 2.54 or later, and this is $(git --version). They aren't set up." >&2
+skip() {
+  echo "The git hooks aren't set up: $1" >&2
   exit 0
-fi
+}
 
-for hook in pre-commit pre-push; do
-  git config --local "hook.fluxmail-$hook.event" "$hook"
-  git config --local "hook.fluxmail-$hook.command" \
-    "test \"\${HK:-1}\" = 0 || test ! -x scripts/hk.sh || scripts/hk.sh run $hook --from-hook"
-done
+read -r major minor < <(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')
+if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 54 ]; }; then
+  skip "they need Git 2.54 or later, and this is $(git --version)."
+fi
+scripts/hk.sh --version >/dev/null || skip "hk doesn't run here."
+
+set_config() {
+  # Several worktrees can install at once, and git doesn't wait for another's lock on the shared
+  # config, so write only what differs, and try again when the lock is taken.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ "$(git config --local --get "$1")" != "$2" ] || return 0
+    git config --local "$1" "$2" 2>/dev/null && return 0
+    sleep 0.2
+  done
+  skip "git config $1 failed. Run bash scripts/install-hooks.sh again."
+}
+
+guard='test "${HK:-1}" = 0 || test ! -x scripts/hk.sh ||'
+set_config hook.fluxmail-pre-commit.event pre-commit
+set_config hook.fluxmail-pre-commit.command "$guard scripts/hk.sh run pre-commit --from-hook"
+set_config hook.fluxmail-pre-push.event pre-push
+set_config hook.fluxmail-pre-push.command "$guard scripts/pre-push.sh"

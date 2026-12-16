@@ -13,6 +13,14 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=x86_64-unknown-linux-gnu ;;
   Linux-aarch64 | Linux-arm64) platform=aarch64-unknown-linux-gnu ;;
   Darwin-arm64) platform=aarch64-apple-darwin ;;
+  # A shell under Rosetta reports x86_64 on Apple silicon, where the arm64 build runs.
+  Darwin-x86_64)
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] || {
+      echo "hk publishes no build for Intel Macs." >&2
+      exit 1
+    }
+    platform=aarch64-apple-darwin
+    ;;
   *)
     echo "No hk build is pinned for $(uname -s) $(uname -m)." >&2
     exit 1

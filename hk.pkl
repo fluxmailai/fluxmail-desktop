@@ -1,4 +1,5 @@
-// Git hooks, run by scripts/hk.sh. `pnpm install` installs them through the prepare script.
+// Git hooks, run by scripts/hk.sh. `pnpm install` installs them through the prepare script, and
+// scripts/pre-push.sh runs the pre-push hook after checking the checkout matches the push.
 //
 // pre-commit formats the staged files and lints them. pre-push runs the static and unit checks
 // that CI runs, so a push that would fail them doesn't leave the machine.
@@ -7,7 +8,10 @@ amends "hk:/Config.pkl"
 min_hk_version = "2.16.0"
 
 local fmt = new Step {
-  glob = "**/*"
+  // The file types bun fmt formats, less the files .prettierignore leaves out. bun fmt fails when
+  // it gets no file it formats.
+  glob = List("**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,json,jsonc,json5,css,html,md,yml,yaml,toml}")
+  exclude = List("pnpm-workspace.yaml", "native/Cargo.toml", ".claude/settings.json")
   check = "scripts/bun.sh fmt --no-script --check --ignore-unknown {{files}}"
   fix = "scripts/bun.sh fmt --no-script --ignore-unknown {{files}}"
 }
