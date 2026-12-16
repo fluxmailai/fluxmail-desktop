@@ -878,6 +878,8 @@ function splitSelectorList(selectorText: string): string[] {
 
 // Pseudo-classes that take a selector list and get their specificity from it.
 const SELECTOR_LIST_PSEUDO_CLASSES = new Set(["is", "not", "has", "where"]);
+// The most parentheses an `:is()` argument may hold for it to be checked before it counts.
+const MAX_VALIDATED_ARGUMENT_PARENTHESES = 4;
 // Pseudo-classes that take `An+B of S` and add the most specific selector in S.
 const NTH_OF_PSEUDO_CLASSES = new Set(["nth-child", "nth-last-child"]);
 // Pseudo-elements that may still be written with one colon.
@@ -917,6 +919,8 @@ function calculateCssSpecificity(
   let index = 0;
   // Nested arguments overlap, so checking every one could parse the selector once per level. The
   // checks stop at twice the selector's length, which keeps them linear, and later arguments count.
+  // An argument nested deeper than real mail goes counts without a check too, because the selector
+  // parser can take time superlinear in the nesting.
   let validationBudget = selector.length * 2;
 
   const readIdentifier = () => {
@@ -990,7 +994,11 @@ function calculateCssSpecificity(
     const length = index - frame.start;
     if (frame.forgiving && isValidSelector && length <= validationBudget) {
       validationBudget -= length;
-      if (!isValidSelector(selector.slice(frame.start, index).trim())) {
+      const argument = selector.slice(frame.start, index).trim();
+      if (
+        argument.split("(").length - 1 <= MAX_VALIDATED_ARGUMENT_PARENTHESES &&
+        !isValidSelector(argument)
+      ) {
         return;
       }
     }
