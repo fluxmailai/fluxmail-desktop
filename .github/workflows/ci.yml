@@ -116,10 +116,15 @@ jobs:
       # Vitest ran exactly the files it was given: a path is a filter, so one could match more.
       - name: Run tests
         run: |
-          if [ -s "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
+          if [ -f "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
             list=$(cat "$RUNNER_TEMP/tests.txt")
           else
             list=$(node scripts/select-tests.ts --list)
+          fi
+          # Given no paths, Vitest would run every test.
+          if [ -z "$list" ]; then
+            echo "No test file can reach this change."
+            exit 0
           fi
           files=()
           while IFS= read -r file; do files+=("./$file"); done <<<"$list"
