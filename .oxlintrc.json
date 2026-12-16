@@ -1,5 +1,5 @@
-// bun lint reads this file. Every category of every plugin that applies to this
-// repository is on, and so is every bun/ rule, which no category turns on. A rule that
+// oxlint reads this file. Every category of every plugin that applies to this
+// repository is on. A rule that
 // fails today is off below: for good, with the reason, or until a later change fixes its
 // failures. Rules only get turned on from here.
 {
@@ -28,28 +28,21 @@
   },
   "options": { "typeAware": true },
   "rules": {
-    // bun's own rules, which no category turns on.
-    "bun/axios-no-unbounded-requests": "error",
-    "bun/consistent-directive-prefix": "error",
-    "bun/fast-check-no-unseeded-random": "error",
-    "bun/format": "error",
-    "bun/jsx-no-forbidden-nesting": "error",
-    "bun/no-array-just-to-count": "error",
-    "bun/no-cast-to-brand": "error",
-    "bun/no-eager-dynamic-import": "error",
-    "bun/no-eager-native-addon": "error",
-    "bun/no-negative-repeat-count": "error",
-    "bun/no-redundant-catch-type": "error",
-    "bun/no-restricted-text": "error",
-    "bun/no-unhandled-emitter-errors": "error",
-    "bun/prefer-local-module": "error",
-    "bun/prefer-timeout-signal": "error",
-    "bun/react-no-namespace-hooks": "error",
-    "bun/react-prefer-updater-function": "error",
+    // Off until a later change fixes their failures: blank lines inside tests, and test fakes
+    // typed as the class they imitate.
+    "jest/padding-around-all": "off",
+    "jest/padding-around-expect-groups": "off",
+    "jest/padding-around-test-blocks": "off",
+    "jest/padding-around-before-each-blocks": "off",
+    "jest/padding-around-after-each-blocks": "off",
+    "vitest/padding-around-all": "off",
+    "vitest/padding-around-expect-groups": "off",
+    "vitest/padding-around-test-blocks": "off",
+    "vitest/padding-around-before-each-blocks": "off",
+    "vitest/padding-around-after-each-blocks": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
 
     // Off for good.
-    // Asks for Bun.sleep, and the app runs on Node and Electron.
-    "bun/prefer-builtin-sleep": "off",
     // Comments often start with a code name, which keeps its case.
     "eslint/capitalized-comments": "off",
     // A size limit at the rule's default; meeting it is a redesign, not a fix.
@@ -172,7 +165,7 @@
     "unicorn/max-nested-calls": "off",
     // DOM, JSON and React APIs use null.
     "unicorn/no-null": "off",
-    // Asks for uppercase hex digits, and bun fmt prints them in lowercase.
+    // Asks for uppercase hex digits, and oxfmt prints them in lowercase.
     "unicorn/number-literal-case": "off",
     // Playwright specs end in .spec.ts and unit tests in .test.ts, so the two runners find only their own files.
     "vitest/consistent-test-filename": "off",
@@ -180,7 +173,7 @@
     "vitest/max-expects": "off",
     // Same as jest/no-hooks.
     "vitest/no-hooks": "off",
-    // Test files import from vitest by design, so they run on both Vitest's API and bun test.
+    // Test files import test functions from vitest by design: the config turns on no globals.
     "vitest/no-importing-vitest-globals": "off",
     // Contradicts vitest/prefer-called-times, which asks for toHaveBeenCalledTimes(1).
     "vitest/prefer-called-once": "off",
@@ -196,17 +189,6 @@
     "vitest/require-top-level-describe": "off",
 
     // Off until their failures are fixed. Each fix turns its rule on.
-    "bun/no-console-window-flash": "off",
-    "bun/no-cwd-dependent-path": "off",
-    "bun/no-env-at-module-scope": "off",
-    "bun/no-literal-temp-dir": "off",
-    "bun/no-side-effects-on-import": "off",
-    "bun/no-unportable-commands": "off",
-    "bun/no-useless-spread-fallback": "off",
-    "bun/prefer-url-for-sibling-files": "off",
-    "bun/react-no-latest-value-ref": "off",
-    "bun/react-no-local-render-helpers": "off",
-    "bun/zod-prefer-lazy-schema": "off",
     "eslint/class-methods-use-this": "off",
     "eslint/default-case": "off",
     "eslint/eqeqeq": "off",

@@ -524,10 +524,12 @@ export function App() {
     [],
   );
 
+  // One value for both callbacks' dependencies, which React's compiler can keep.
+  const accounts = bootstrap?.accounts;
   const openCompose = useCallback(async () => {
     const account = accountId
-      ? bootstrap?.accounts.find((candidate) => candidate.id === accountId)
-      : bootstrap?.accounts[0];
+      ? accounts?.find((candidate) => candidate.id === accountId)
+      : accounts?.[0];
     if (!account) return;
     const canNavigate = prepareReadingNavigation();
     if (canNavigate === false || (canNavigate !== true && !(await canNavigate))) return;
@@ -535,14 +537,13 @@ export function App() {
     void window.fluxmail.analytics
       .trackFeature({ feature: "compose", action: "opened", source: "sidebar" })
       .catch(() => undefined);
-  }, [accountId, bootstrap?.accounts, prepareReadingNavigation]);
+  }, [accountId, accounts, prepareReadingNavigation]);
 
   const openMailto = useCallback(
     async ({ body, ...fields }: MailtoFields) => {
       const preferredAccountId = selectedThread?.accountId ?? accountId;
       const account =
-        bootstrap?.accounts.find((candidate) => candidate.id === preferredAccountId) ??
-        bootstrap?.accounts[0];
+        accounts?.find((candidate) => candidate.id === preferredAccountId) ?? accounts?.[0];
       if (!account) return;
       const canNavigate = prepareReadingNavigation();
       if (canNavigate === false || (canNavigate !== true && !(await canNavigate))) return;
@@ -551,7 +552,7 @@ export function App() {
         .trackFeature({ feature: "compose", action: "opened", source: "thread_detail" })
         .catch(() => undefined);
     },
-    [accountId, bootstrap?.accounts, prepareReadingNavigation, selectedThread?.accountId],
+    [accountId, accounts, prepareReadingNavigation, selectedThread?.accountId],
   );
 
   const changeAccount = useCallback(

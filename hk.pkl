@@ -8,17 +8,15 @@ amends "hk:/Config.pkl"
 min_hk_version = "2.16.0"
 
 local fmt = new Step {
-  // The file types bun fmt formats, less the files .prettierignore leaves out. bun fmt fails when
-  // it gets no file it formats.
+  // The file types oxfmt formats. It skips the files .prettierignore lists, even by name.
   glob = List("**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx,json,jsonc,json5,css,html,md,yml,yaml,toml}")
-  exclude = List("pnpm-workspace.yaml", "native/Cargo.toml", ".claude/settings.json")
-  check = "scripts/bun.sh fmt --no-script --check --ignore-unknown {{files}}"
-  fix = "scripts/bun.sh fmt --no-script --ignore-unknown {{files}}"
+  check = "node_modules/.bin/oxfmt --check --no-error-on-unmatched-pattern {{files}}"
+  fix = "node_modules/.bin/oxfmt --no-error-on-unmatched-pattern {{files}}"
 }
 
 local lint = new Step {
   glob = List("**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx", "**/*.jsx")
-  check = "scripts/bun.sh lint --no-script {{files}}"
+  check = "node_modules/.bin/oxlint {{files}}"
 }
 
 hooks {
@@ -37,18 +35,18 @@ hooks {
   ["pre-push"] {
     steps {
       ["fmt"] {
-        check = "scripts/bun.sh fmt --no-script --check"
+        check = "node_modules/.bin/oxfmt --check"
       }
       ["lint"] {
-        check = "scripts/bun.sh lint --no-script"
+        check = "node_modules/.bin/oxlint"
       }
       ["check"] {
-        check = "scripts/bun.sh check --no-script"
+        check = "node_modules/.bin/tsc --noEmit"
       }
       // CI runs the tests in a job of their own, so they don't share the machine with the others.
       ["test"] {
         depends = List("fmt", "lint", "check")
-        check = "scripts/bun.sh test --isolate --timeout=10000 --parallel"
+        check = "pnpm test"
       }
     }
   }

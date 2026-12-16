@@ -193,8 +193,11 @@ async function invoke<TInputSchema extends z.ZodType, TOutputSchema extends z.Zo
   try {
     return outputSchema.parse(await ipcRenderer.invoke(channel, input));
   } catch (error) {
-    if (error instanceof z.ZodError)
+    if (error instanceof z.ZodError) {
+      // The main process sent data of the wrong shape, which isn't a caller's TypeError.
+      // oxlint-disable-next-line unicorn/prefer-type-error
       throw new Error("Fluxmail received data that did not match the desktop contract.");
+    }
     throw normalizeIpcError(error);
   }
 }
