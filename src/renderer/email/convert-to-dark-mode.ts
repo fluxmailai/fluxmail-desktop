@@ -898,13 +898,26 @@ function maxCssSpecificity(a: CssSpecificity, b: CssSpecificity): CssSpecificity
 // Computes one complex selector's specificity the way a browser does: `:where()` adds nothing,
 // `:is()`, `:not()` and `:has()` add their most specific argument, and `:nth-child(An+B of S)` adds
 // one plus the most specific selector in S. Arguments of other functional pseudo-classes aren't
-// counted. It reads the selector once, with an explicit stack in place of recursion, so deep nesting
-// can't exhaust the call stack and the time stays linear. An unclosed `(`, `[` or string runs to
-// the end of the selector, as it does when a browser parses it.
-function calculateCssSpecificity(selector: string): CssSpecificity {
-  const frames: { where: boolean; outer: CssSpecificity; best: CssSpecificity }[] = [];
+// counted. `:is()` takes a forgiving list, so an argument that `isValidSelector` rejects adds
+// nothing, as the browser drops it. It reads the selector once, with an explicit stack in place of
+// recursion, so deep nesting can't exhaust the call stack and the time stays linear. An unclosed
+// `(`, `[` or string runs to the end of the selector, as it does when a browser parses it.
+function calculateCssSpecificity(
+  selector: string,
+  isValidSelector?: (selector: string) => boolean,
+): CssSpecificity {
+  const frames: {
+    where: boolean;
+    forgiving: boolean;
+    start: number;
+    outer: CssSpecificity;
+    best: CssSpecificity;
+  }[] = [];
   let current: CssSpecificity = [0, 0, 0];
   let index = 0;
+  // Nested arguments overlap, so checking every one could parse the selector once per level. The
+  // checks stop at twice the selector's length, which keeps them linear, and later arguments count.
+  let validationBudget = selector.length * 2;
 
   const readIdentifier = () => {
     const start = index;
@@ -972,9 +985,22 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
     return -1;
   };
 
+  // Folds the argument that ends at the index into its frame's most specific one.
+  const endArgument = (frame: (typeof frames)[number]) => {
+    const length = index - frame.start;
+    if (frame.forgiving && isValidSelector && length <= validationBudget) {
+      validationBudget -= length;
+      if (!isValidSelector(selector.slice(frame.start, index).trim())) {
+        return;
+      }
+    }
+    frame.best = maxCssSpecificity(frame.best, current);
+  };
+
   const closeFrame = () => {
     const frame = frames.pop()!;
-    const best = maxCssSpecificity(frame.best, current);
+    endArgument(frame);
+    const best = frame.best;
     current = frame.where
       ? frame.outer
       : [frame.outer[0] + best[0], frame.outer[1] + best[1], frame.outer[2] + best[2]];
@@ -1006,7 +1032,13 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
       const functional = selector[index] === "(";
       if (!pseudoElement && functional && SELECTOR_LIST_PSEUDO_CLASSES.has(name)) {
         index++;
-        frames.push({ where: name === "where", outer: current, best: [0, 0, 0] });
+        frames.push({
+          where: name === "where",
+          forgiving: name === "is",
+          start: index,
+          outer: current,
+          best: [0, 0, 0],
+        });
         current = [0, 0, 0];
         continue;
       }
@@ -1016,6 +1048,8 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
         index = nthOf;
         frames.push({
           where: false,
+          forgiving: false,
+          start: index,
           outer: [current[0], current[1] + 1, current[2]],
           best: [0, 0, 0],
         });
@@ -1032,9 +1066,10 @@ function calculateCssSpecificity(selector: string): CssSpecificity {
       }
     } else if (char === "," && frames.length > 0) {
       const frame = frames[frames.length - 1];
-      frame.best = maxCssSpecificity(frame.best, current);
+      endArgument(frame);
       current = [0, 0, 0];
       index++;
+      frame.start = index;
     } else if (char === ")" && frames.length > 0) {
       closeFrame();
       index++;
@@ -1117,6 +1152,17 @@ function inlineTransformedStyleRules(doc: Document): void {
     return declarations;
   };
 
+  // Parses a selector without matching it against anything, to tell whether a browser accepts it.
+  const fragment = doc.createDocumentFragment();
+  const isValidSelector = (selector: string) => {
+    try {
+      fragment.querySelector(selector);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   let ruleOrder = 0;
   const styleElements = Array.from(doc.querySelectorAll("style"));
   styleElements.forEach((styleElement) => {
@@ -1137,7 +1183,7 @@ function inlineTransformedStyleRules(doc: Document): void {
         .map((selector) => selector.trim())
         .filter(Boolean)
         .forEach((selector) => {
-          const specificity = calculateCssSpecificity(selector);
+          const specificity = calculateCssSpecificity(selector, isValidSelector);
           let matchedElements: Element[];
           try {
             matchedElements = Array.from(doc.querySelectorAll(selector));
