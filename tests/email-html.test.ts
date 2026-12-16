@@ -732,6 +732,21 @@ describe("email HTML security", () => {
     }
   });
 
+  it("inlines selectors with up to 16 parentheses and leaves longer ones in the stylesheet", () => {
+    const inlined = (parentheses: number) => {
+      const selector = `p${":not(.x)".repeat(parentheses)}`;
+      const document = buildEmailDocument(
+        `<style>${selector}{color:#123456}</style><p>Text</p>`,
+        {},
+        false,
+        true,
+      );
+      return /<p\b[^>]*\bstyle="[^"]*\bcolor:/.test(document);
+    };
+    expect(inlined(16)).toBe(true);
+    expect(inlined(17)).toBe(false);
+  });
+
   it("keeps dark mode CSS cleanup working on the linear matchers", () => {
     const document = buildEmailDocument(
       `<style>body, p, td, tr, .body, table, h1, div, span { background-color: #FEFEFE !important; }</style>
