@@ -1,8 +1,8 @@
 // Writes the Lucide icons that the GPUI shell in native/ draws as SVG files. GPUI draws an SVG as
 // a mask in the element's text color, so the files keep Lucide's stroke and drop its color.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as lucide from "lucide";
 
 const ICONS = [
   "archive",
@@ -53,21 +53,21 @@ function attributes(values) {
     .join(" ");
 }
 
-const iconsDir = path.resolve("node_modules/lucide-react/dist/esm/icons");
+const icons = new Map(Object.entries(lucide));
 
-// Lucide keeps renamed icons as modules that re-export the new one, such as `bold` for `letter-b`.
-async function iconData(name) {
-  const file = path.join(iconsDir, `${name}.mjs`);
-  const module = await import(pathToFileURL(file).href);
-  if (module.__iconData) return module.__iconData;
-  const alias = readFileSync(file, "utf8").match(/export \{ default \} from '\.\/([\w-]+)\.mjs'/);
-  if (!alias) throw new Error(`Lucide has no icon named ${name}.`);
-  return iconData(alias[1]);
+// Lucide exports each icon under its PascalCase name, and keeps renamed icons under their old
+// names, such as `Bold` for `LetterB`.
+function iconNode(name) {
+  const exportName = name.replace(/(^|-)(\w)/g, (_, _dash, letter) => letter.toUpperCase());
+  const node = icons.get(exportName);
+  // A missing name, not a value of the wrong type.
+  // oxlint-disable-next-line unicorn/prefer-type-error
+  if (!Array.isArray(node)) throw new Error(`Lucide has no icon named ${name}.`);
+  return node;
 }
 
 for (const name of ICONS) {
-  const __iconData = await iconData(name);
-  const children = __iconData.node.map(([tag, values]) => `<${tag} ${attributes(values)}/>`);
+  const children = iconNode(name).map(([tag, values]) => `<${tag} ${attributes(values)}/>`);
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${children.join("")}</svg>\n`;
   writeFileSync(path.join(outDir, `${name}.svg`), svg);
 }
