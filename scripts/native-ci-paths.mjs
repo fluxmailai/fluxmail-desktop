@@ -20,14 +20,10 @@ const ENTRY_DIRECTORIES = ["src/reader", "src/editor", "src/sidecar"];
 const IGNORED = [
   /^docs\//,
   /^tests\//,
-  /^licenses\//,
   /^\.claude\//,
   /^\.agents\//,
   /\.md$/,
   /^LICENSE$/,
-  /^index\.html$/,
-  /^forge\.config\.ts$/,
-  /^playwright\.config\.ts$/,
   /^vitest\.config\.ts$/,
   /^\.oxlintrc\.json$/,
   /^\.prettierignore$/,
@@ -36,7 +32,6 @@ const IGNORED = [
   /^scripts\/pre-push\.sh$/,
   /^scripts\/select-tests\.ts$/,
   /^hk\.pkl$/,
-  /^vite\.(renderer|preload)\.config\.ts$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];
 

@@ -226,10 +226,9 @@ export async function audit(root: string, tests: string[]): Promise<string[]> {
           "--coverage.exclude=**/node_modules/**",
           `./${test}`,
         ];
-        const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
         // The output is ignored, so no amount of it can stop the run.
         const code = await new Promise<number | string>((done) => {
-          spawn("node_modules/.bin/electron", args, { cwd: root, env, stdio: "ignore" })
+          spawn(process.execPath, args, { cwd: root, stdio: "ignore" })
             .on("error", (error) => done(error.message))
             .on("close", (status, signal) => done(status ?? signal ?? "no status"));
         });
@@ -265,7 +264,7 @@ export function testFiles(files: string[]): string[] {
   return files.filter((file) => TEST_FILE.test(file)).sort();
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+async function main(): Promise<void> {
   // -z keeps paths as they are: without it, git quotes unusual ones.
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "core.quotePath=false", ...args, "-z"], { encoding: "utf8" })
@@ -295,3 +294,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.error(reason);
   console.log(selected === "all" ? "all" : selected.join("\n"));
 }
+
+// A rejection ends the process with exit code 1 and prints the error.
+if (process.argv[1] === fileURLToPath(import.meta.url)) void main();

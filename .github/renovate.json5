@@ -54,11 +54,6 @@
       minimumReleaseAge: null,
     },
     {
-      matchPackageNames: ["electron", "@electron/**", "@electron-forge/**"],
-      groupName: "Electron",
-      groupSlug: "electron",
-    },
-    {
       // Both crates come from the same gpui repository. If their revisions
       // differ, Cargo builds two copies of gpui and the native app won't compile.
       matchManagers: ["cargo"],

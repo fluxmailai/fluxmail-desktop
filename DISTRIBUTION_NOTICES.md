@@ -20,7 +20,7 @@ https://github.com/fluxmailai/fluxmail
 
 ## Third-party software
 
-Other bundled components remain subject to their own licenses. See `THIRD_PARTY_NOTICES.md` in the application resources. `ELECTRON_LICENSE` and `LICENSES.chromium.html` contain notices for Electron, Chromium, and their dependencies.
+Other bundled components remain subject to their own licenses. See `THIRD_PARTY_NOTICES.md` in the application resources, which lists the npm packages and the native app's Rust crates. `NODE_LICENSE` contains the notices for the bundled Node.js runtime.
 
 ## Hosted services and subscriptions
 
