@@ -37,20 +37,30 @@ esac
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/fluxmail-desktop/bun"
 bin="$cache/bun-$version-$platform"
 
+# The package is kept next to the binary. CI caches only the package, so each job checks a
+# restored copy against the pinned hash before it runs anything from it.
+package="$bin.tgz"
+
 if [ ! -x "$bin" ]; then
   mkdir -p "$cache"
-  # The download goes in the cache folder, so the last step is a rename on one file system:
-  # another run sees either no binary or the whole checked one.
+  # Work happens in the cache folder, so the last steps are renames on one file system: another
+  # run sees either nothing or a whole checked file.
   tmp="$(mktemp -d "$cache/download.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
-  echo "Downloading Bun $version for $platform." >&2
-  curl -fsSL "https://registry.npmjs.org/@oven/bun-$platform/-/bun-$platform-$version.tgz" -o "$tmp/bun.tgz"
+  if [ -f "$package" ]; then
+    cp "$package" "$tmp/bun.tgz"
+  else
+    echo "Downloading Bun $version for $platform." >&2
+    curl -fsSL "https://registry.npmjs.org/@oven/bun-$platform/-/bun-$platform-$version.tgz" -o "$tmp/bun.tgz"
+  fi
   actual="sha512-$(openssl dgst -sha512 -binary "$tmp/bun.tgz" | base64 | tr -d '\n')"
   if [ "$actual" != "$integrity" ]; then
-    echo "The Bun download doesn't match its pinned hash: expected $integrity, got $actual." >&2
+    rm -f "$package"
+    echo "The Bun package doesn't match its pinned hash: expected $integrity, got $actual." >&2
     exit 1
   fi
   tar -xzf "$tmp/bun.tgz" -C "$tmp" package/bin/bun
+  [ -f "$package" ] || mv -f "$tmp/bun.tgz" "$package"
   mv -f "$tmp/package/bin/bun" "$bin"
   # exec skips the EXIT trap.
   rm -rf "$tmp"

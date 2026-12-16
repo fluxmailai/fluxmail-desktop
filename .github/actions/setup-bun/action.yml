@@ -5,16 +5,17 @@ runs:
   using: composite
   steps:
     # scripts/bun.sh downloads the pinned Bun the first time a job runs it, which took about 1.2s
-    # of the first check's time. Here it gets its own step, and main saves the copy. The key
-    # hashes scripts/bun.sh, whose integrity hashes say which build is allowed.
+    # of the first check's time. Here it gets its own step, and main saves the package. The key
+    # hashes scripts/bun.sh, whose integrity hashes say which build is allowed. Only the package
+    # is cached, never the binary: scripts/bun.sh checks a restored package against its pinned
+    # hash before it unpacks it, so a bad cache entry fails the job instead of running.
     - name: Restore Bun
       id: cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/fluxmail-desktop/bun
+        path: ~/.cache/fluxmail-desktop/bun/*.tgz
         key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.bun-version', 'scripts/bun.sh') }}
-    # Only main saves the copy, from a download scripts/bun.sh checked against its pinned hash, so
-    # a pull request can't put a different Bun in the cache.
+    # Only main saves the package, so a pull request can't put a different one in the cache.
     - name: Install Bun
       shell: bash
       run: scripts/bun.sh --version
@@ -22,5 +23,5 @@ runs:
       if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/fluxmail-desktop/bun
+        path: ~/.cache/fluxmail-desktop/bun/*.tgz
         key: ${{ steps.cache.outputs.cache-primary-key }}
