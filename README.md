@@ -47,11 +47,11 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 
 ## Useful commands
 
-- `pnpm check` checks types with `bun check`.
-- `pnpm lint` runs `bun lint` with the rules in `.oxlintrc.json`.
-- `pnpm fmt` formats every file with `bun fmt`, and `pnpm fmt --check` only checks.
+- `pnpm typecheck` checks the desktop TypeScript project.
+- `pnpm lint` runs Oxlint with the rules in `.oxlintrc.json`, including the ones that need types.
+- `pnpm format` formats every file with oxfmt, and `pnpm format:check` only checks.
 - `pnpm install` sets up git hooks from `hk.pkl` (Git 2.54 or later). Before a commit they format the staged files and lint them; before a push they run the format, lint, type and unit checks that CI runs. Those checks run on the checked-out files, so the hook refuses a push of a branch other than the checked-out commit, or with uncommitted changes. A push of only tags or branch deletions skips them. `HK=0` skips them.
-- `pnpm test` runs unit and privacy tests with `bun test`, on Bun's JavaScriptCore rather than the V8 engine Electron ships, so `pnpm test:e2e` is what runs the app's code on Electron. `scripts/bun.sh` downloads the Bun that `.bun-version` pins on first use.
+- `pnpm test` runs unit and privacy tests under Electron's Node runtime, in a new random order each run.
 - `pnpm native:start` builds and opens the native app on this worktree's profile.
 - `pnpm native:package` builds the release app bundle for the current architecture, and `bash native/scripts/make.sh` signs it and writes the DMG and ZIP release files.
 

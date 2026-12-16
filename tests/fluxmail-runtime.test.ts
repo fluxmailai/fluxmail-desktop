@@ -2139,6 +2139,8 @@ describe("FluxmailRuntime conversation mutations", () => {
         remote.flags.read = false;
         remote.labels = ["INBOX", "UNREAD"];
       }
+      // The fake stands in for Gmail rejecting the request, not for a TypeError.
+      // oxlint-disable-next-line unicorn/prefer-type-error
       if (typeof action === "object") throw new Error("Gmail rejected a system-label change");
     });
     const runtime = createRuntimeWithCache({

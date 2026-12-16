@@ -12,10 +12,10 @@ Use the latest Opus (the `opus` alias) at `high` effort for every review.
 
 Run a security review as well when the branch changes a file in one of these paths:
 
-- Process isolation and IPC: `src/main/index.ts`, `src/main/ipc-security.ts`, `src/preload.ts`, `src/preload/`, `src/shared/contracts.ts`, `index.html`
-- Untrusted mail and links: `src/renderer/components/EmailHtml.tsx`, `src/renderer/email/`, `src/main/context-menu.ts`, `src/main/quoted-reply.ts`, `src/shared/quoted-reply.ts`, `src/shared/external-url.ts`, `src/shared/mailto.ts`
+- Web views and the mail service's requests: `native/src/web_view.rs`, `native/src/reader.rs`, `native/src/editor.rs`, `native/src/bridge.rs`, `src/reader/`, `src/editor/`, `src/sidecar/`, `src/shared/contracts.ts`
+- Untrusted mail and links: `src/renderer/components/EmailHtml.ts`, `src/renderer/email/`, `src/main/quoted-reply.ts`, `src/shared/quoted-reply.ts`, `src/shared/external-url.ts`, `src/shared/mailto.ts`
 - Accounts, stored data and licensing: `src/main/oauth.ts`, `vite.main.config.ts`, `src/main/cache.ts`, `src/main/cache-cipher.ts`, `src/main/preferences.ts`, `src/main/fluxmail-runtime.ts`
-- Updates, image relay, signing and CI: `src/main/updater.ts`, `src/main/image-relay.ts`, `src/shared/image-relay.ts`, `scripts/update-manifests.mjs`, `build/entitlements.mac.plist`, `.github/workflows/`, `forge.config.ts`
+- Updates, image relay, signing and CI: `src/main/updater.ts`, `src/main/image-relay.ts`, `src/shared/image-relay.ts`, `scripts/update-manifests.mjs`, `src/sidecar/native-updater.ts`, `build/entitlements.mac.plist`, `native/scripts/bundle.sh`, `native/scripts/make.sh`, `.github/workflows/`
 
 Run one too when the diff anywhere renders mail content, opens a URL or file, adds an IPC channel, reads a credential or token, or loads remote content.
 
@@ -23,7 +23,7 @@ Run one too when the diff anywhere renders mail content, opens a URL or file, ad
 
 Report every correctness bug and every High or Medium security finding as Important. Report these as Important too:
 
-- A renderer that gets more reach than it needs: Node integration, a disabled sandbox or context isolation, a loosened Content Security Policy, or a preload or IPC channel that exposes general file, shell or network access. IPC handlers must check the sender and validate every argument.
+- A web view that gets more reach than it needs: script from mail, a loosened Content Security Policy, navigation the shell doesn't cancel, or a message handler or mail service request that exposes general file, shell or network access. The mail service must validate every request's arguments.
 - Mail content that can run script, load remote content the user didn't allow, leak the user's address or IP through tracking pixels, or navigate the app window. Treat every message, attachment name and link as hostile.
 - A link or attachment opened without the URL scheme check in `src/shared/external-url.ts`.
 - Credentials, tokens or cached mail written in plain text, logged, or sent anywhere other than the provider or Fluxmail service that needs them.
@@ -37,7 +37,7 @@ Report every correctness bug and every High or Medium security finding as Import
 ## Skip
 
 - `pnpm-lock.yaml`, `src/main/demo-fixtures/`, `scripts/third-party-license-fallbacks/` and binary files
-- formatting and style that bun fmt, bun lint and bun check already check
+- formatting and style that oxfmt, oxlint and TypeScript already check
 
 ## Reporting
 

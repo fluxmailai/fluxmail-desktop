@@ -63,21 +63,20 @@ jobs:
       - name: Ready to check
         id: ready
         run: "true"
-      # scripts/bun.sh runs the Bun that .bun-version pins. Calling it directly, with --no-script,
-      # skips starting pnpm and the package.json script.
+      # Calling the tools directly skips starting pnpm for each package.json script.
       - name: Format
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh fmt --no-script --check
+        run: node_modules/.bin/oxfmt --check
       - name: Lint
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh lint --no-script --format=github --timing
+        run: node_modules/.bin/oxlint --format=github
       - name: Types
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh check --no-script
+        run: node_modules/.bin/tsc --noEmit
 
-  # Unit tests run under bun test, which needs no Electron or install scripts: better-sqlite3 ships
-  # prebuilt binaries for every platform in its package. The job shares the static job's
-  # node_modules cache.
+  # Unit tests run under Vitest on Electron's Node, as `pnpm test` runs them locally. The job
+  # shares the static job's node_modules cache, installed without scripts: better-sqlite3 ships
+  # prebuilt binaries for every platform in its package, and Electron gets its own step.
   unit:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -106,8 +105,9 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # Bun runs one test file per core at a time, each with a fresh global object.
-      - run: pnpm test --parallel
+      - uses: ./.github/actions/setup-electron
+      # Vitest runs the test files in parallel, each in a fresh module graph.
+      - run: pnpm test
 
   # Third-party notices list the macOS packages, and packaging, the end-to-end tests and a few
   # unit tests need macOS.
