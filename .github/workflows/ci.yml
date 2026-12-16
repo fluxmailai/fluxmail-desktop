@@ -1,7 +1,8 @@
 name: CI
 
 # Pull requests may run only the checks their changes can reach. The merge queue runs every
-# check on the commit that would land, so nothing reaches main without the full suite.
+# check on the commit that would land. Main's ruleset has to require the queue and these checks
+# for that to hold.
 on:
   pull_request:
   merge_group:
@@ -14,7 +15,7 @@ permissions:
 # A new push to a PR cancels its older run. Each push to main gets its own
 # group, so main runs never cancel each other and each one can save caches.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -27,8 +28,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Blobless: fetches file contents for the checked-out commit only, not for history.
-          filter: blob:none
       # Native modules in node_modules are built for the runner image, so the
       # cache keys name it. ImageOS changes when runs-on does.
       - name: Read runner image
@@ -81,8 +80,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Blobless: fetches file contents for the checked-out commit only, not for history.
-          filter: blob:none
       # Native modules in node_modules are built for the runner image, so the
       # cache keys name it. ImageOS changes when runs-on does.
       - name: Read runner image
@@ -156,8 +153,7 @@ jobs:
 
   # Whether the native job has anything to check. A pull request runs it only when it changes a
   # file the native app builds from or a file scripts/native-ci-paths.mjs doesn't know about.
-  # The merge queue and pushes to main always run it, so nothing lands without it and main's Rust
-  # build cache stays current.
+  # The merge queue and pushes to main always run it, so main's Rust build cache stays current.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -168,9 +164,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Blobless: fetches file contents for the checked-out commit only, not for history.
-          filter: blob:none
           fetch-depth: 2
+          # The diff needs both commits' trees but none of their files' contents. A depth-1
+          # checkout needs every file anyway, and a blob filter only adds a second round trip.
+          filter: blob:none
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.22.2
@@ -200,8 +197,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Blobless: fetches file contents for the checked-out commit only, not for history.
-          filter: blob:none
       - name: Read runner image
         id: image
         run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"

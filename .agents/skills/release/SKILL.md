@@ -117,13 +117,13 @@ Keep release notes in the tracked root `CHANGELOG.md`. Move the user-visible cha
 
 ## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v<version>...HEAD)
 
-## [<version>](<release-url>) - YYYY-MM-DD
+## [<version>](release-url) - YYYY-MM-DD
 
 _<Signing and notarization notice, when needed>_
 
 ### Added
 
-- Describe a user-visible change ([#123](<pull-request-url>))
+- Describe a user-visible change ([#123](pull-request-url))
 ```
 
 Include only changes that users can observe. Omit refactors, implementation details, tests, internal documentation, CI work, release tooling, and dependency or code-only changes with no user-visible effect. Describe what changes for the user, not how the code changed. If a changelog entry cannot state a concrete user-facing effect, omit it.
@@ -236,18 +236,19 @@ After approval, confirm that the pull request diff, head SHA, and rendered chang
 
 Use `gh pr view` and `gh pr merge --squash` as appropriate. If branch protection requires human review, report the pull request URL and wait instead of bypassing it.
 
-After merging, fetch `origin/main` again. Wait for the `CI` workflow on the exact release commit to pass. Record the full release SHA:
+When main has a merge queue, `gh pr merge` only adds the pull request to the queue, and `origin/main` stays on the previous commit until the queue lands it. Wait until `gh pr view <number> --json state` reports `MERGED`, then wait for the `CI` workflow on the exact release commit to pass. Record the full release SHA from the merge commit, not from `origin/main`:
 
 ```sh
 git fetch origin --prune --tags
-release_sha=$(git rev-parse origin/main)
+release_sha=$(gh pr view <number> --json mergeCommit --jq .mergeCommit.oid)
+git merge-base --is-ancestor "$release_sha" origin/main
 ```
 
 Do not tag a commit while its main-branch CI run is pending or failing because of code or tests. If GitHub Actions cannot run because of billing, quota, or a service outage, distinguish that infrastructure failure from a test failure. After the complete local preflight passes, ask for explicit authorization to substitute local CI and publish manually unless the approved release packet already named that fallback. Follow [manual publishing and release repair](references/manual-publishing.md) only after the user approves that fallback.
 
 ## 8. Create the release tag
 
-Create an annotated tag on the recorded `origin/main` SHA, then verify it before pushing:
+Create an annotated tag on the recorded release SHA, then verify it before pushing:
 
 ```sh
 git tag -a "<tag>" "$release_sha" -m "Fluxmail <tag>"
