@@ -51,6 +51,7 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/setup-bun
       # Only main saves caches, so a PR can't change what later runs restore.
       - name: Save node_modules
         if: github.event_name == 'push' && steps.modules.outputs.cache-hit != 'true'
@@ -64,16 +65,17 @@ jobs:
         id: ready
         run: "true"
       # scripts/bun.sh runs the Bun that .bun-version pins. Calling it directly, with --no-script,
-      # skips starting pnpm and the package.json script.
+      # skips starting pnpm and the package.json script. scripts/within-budget.sh fails a check
+      # that takes longer than its budget, so one that slows down fails CI instead.
       - name: Format
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh fmt --no-script --check
+        run: scripts/within-budget.sh 1 scripts/bun.sh fmt --no-script --check
       - name: Lint
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh lint --no-script --format=github --timing
+        run: scripts/within-budget.sh 1 scripts/bun.sh lint --no-script --format=github --timing
       - name: Types
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: scripts/bun.sh check --no-script
+        run: scripts/within-budget.sh 5 scripts/bun.sh check --no-script
 
   # Unit tests run under bun test, which needs no Electron or install scripts: better-sqlite3 ships
   # prebuilt binaries for every platform in its package. The job shares the static job's
@@ -108,13 +110,14 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/setup-bun
       # A pull request runs the tests its changes can reach (scripts/select-tests.ts says which
       # changes run them all). The merge queue and main run every test.
       - name: Pick tests
         if: github.event_name == 'pull_request'
         run: scripts/bun.sh scripts/select-tests.ts HEAD^1 > "$RUNNER_TEMP/tests.txt"
       # Bun runs one test file per core at a time, each with a fresh global object. The step
-      # fails unless Bun ran every file it was given.
+      # fails unless Bun ran every file it was given, and when the tests take over 30s.
       - name: Run tests
         run: |
           if [ -s "$RUNNER_TEMP/tests.txt" ] && [ "$(cat "$RUNNER_TEMP/tests.txt")" != all ]; then
@@ -126,7 +129,7 @@ jobs:
           files=()
           while IFS= read -r file; do files+=("./$file"); done <<<"$list"
           set +e
-          pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
+          scripts/within-budget.sh 30 pnpm test --parallel "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/test.log"
           status=${PIPESTATUS[0]}
           set -e
           summary=$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "$RUNNER_TEMP/test.log" | tail -1)
@@ -168,6 +171,7 @@ jobs:
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: ./.github/actions/setup-bun
       - run: scripts/bun.sh scripts/select-tests.ts --audit
 
   # Third-party notices list the macOS packages, and packaging, the end-to-end tests and a few
