@@ -569,8 +569,6 @@ export class FakeFluxmailRuntime {
       if (action.type === "archive") {
         const delay = Number(process.env.FLUXMAIL_DESKTOP_FAKE_ARCHIVE_DELAY_MS ?? 0);
         if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-        // An end-to-end test can hold archives open to check what the app shows meanwhile.
-        await (globalThis as { fluxmailFakeArchiveHold?: Promise<void> }).fluxmailFakeArchiveHold;
       }
       if (action.type === "discardDraft")
         for (const [scheduleId, item] of this.scheduled)

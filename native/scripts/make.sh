@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Signs the release bundle that `pnpm native:package` made, notarizes it when Apple credentials
-# are set, and writes the ZIP the updater downloads and a DMG to native/out/make. Signing follows
-# createMacPackagingConfig in forge.config.ts, with the same variables:
+# are set, and writes the ZIP the updater downloads and a DMG to native/out/make. Signing reads the
+# variables the Electron app's packaging read, so releases keep the same identity:
 #
 # - No APPLE_SIGNING_IDENTITY: an ad hoc signature, as the Electron app's untrusted builds have.
 #   macOS asks before opening it, and the updater refuses it, since it has no stable identity.
@@ -25,7 +25,7 @@ fail() {
 
 [ -d "$app/Contents/MacOS" ] || fail "$app isn't an app bundle. Run pnpm native:package first."
 
-# Trimmed as forge.config.ts trims it. xargs would choke on an apostrophe in the name.
+# Trimmed of surrounding whitespace. xargs would choke on an apostrophe in the name.
 identity="$(printf '%s' "${APPLE_SIGNING_IDENTITY:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 keychain="${APPLE_SIGNING_KEYCHAIN:-}"
 notary=0
