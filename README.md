@@ -47,9 +47,9 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 
 ## Useful commands
 
-- `pnpm typecheck` checks the desktop TypeScript project.
-- `pnpm lint` runs Oxlint.
-- `pnpm format:check` checks formatting.
+- `pnpm check` checks types with `bun check`.
+- `pnpm lint` runs `bun lint` with the rules in `.oxlintrc.json`.
+- `pnpm fmt` formats every file with `bun fmt`, and `pnpm fmt --check` only checks.
 - `pnpm test` runs unit and privacy tests with `bun test`, on Bun's JavaScriptCore rather than the V8 engine Electron ships, so `pnpm test:e2e` is what runs the app's code on Electron. `scripts/bun.sh` downloads the Bun that `.bun-version` pins on first use.
 - `pnpm native:start` builds and opens the native app on this worktree's profile.
 - `pnpm native:package` builds the release app bundle for the current architecture, and `bash native/scripts/make.sh` signs it and writes the DMG and ZIP release files.

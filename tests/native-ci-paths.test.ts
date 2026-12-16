@@ -104,6 +104,7 @@ describe("native CI path filter", () => {
         "forge.config.ts",
         ".github/workflows/release.yml",
         "bunfig.toml",
+        ".oxlintrc.json",
         ".bun-version",
         "scripts/bun.sh",
       ]),

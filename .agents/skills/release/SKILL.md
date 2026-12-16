@@ -156,9 +156,9 @@ Build the exact candidate tree in a temporary clean clone before running tests. 
 pnpm install --frozen-lockfile
 .agents/skills/release/scripts/verify-clean-install.sh
 pnpm notices:generate
-pnpm format:check
+pnpm fmt --check
 pnpm lint
-pnpm typecheck
+pnpm check
 pnpm test
 pnpm release:notes "<version>"
 pnpm test:e2e

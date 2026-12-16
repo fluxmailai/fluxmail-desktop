@@ -37,7 +37,7 @@ Report every correctness bug and every High or Medium security finding as Import
 ## Skip
 
 - `pnpm-lock.yaml`, `src/main/demo-fixtures/`, `scripts/third-party-license-fallbacks/` and binary files
-- formatting and style that oxfmt, oxlint and TypeScript already check
+- formatting and style that bun fmt, bun lint and bun check already check
 
 ## Reporting
 

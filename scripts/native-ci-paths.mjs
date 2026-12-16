@@ -29,6 +29,7 @@ const IGNORED = [
   /^forge\.config\.ts$/,
   /^playwright\.config\.ts$/,
   /^bunfig\.toml$/,
+  /^\.oxlintrc\.json$/,
   /^\.bun-version$/,
   /^scripts\/bun\.sh$/,
   /^vite\.(renderer|preload)\.config\.ts$/,

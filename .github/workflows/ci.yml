@@ -63,12 +63,17 @@ jobs:
       - name: Ready to check
         id: ready
         run: "true"
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm format:check
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm lint
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm typecheck
+      # scripts/bun.sh runs the Bun that .bun-version pins. Calling it directly, with --no-script,
+      # skips starting pnpm and the package.json script.
+      - name: Format
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/bun.sh fmt --no-script --check
+      - name: Lint
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/bun.sh lint --no-script --format=github
+      - name: Types
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/bun.sh check --no-script
 
   # Unit tests run under bun test, which needs no Electron or install scripts: better-sqlite3 ships
   # prebuilt binaries for every platform in its package. The job shares the static job's

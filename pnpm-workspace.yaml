@@ -22,7 +22,7 @@ allowBuilds:
 # sooner, add the exact version to minimumReleaseAgeExclude.
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - '@fluxmail/*'
+  - "@fluxmail/*"
   - fluxmail
 minimumReleaseAgeExcludePrune: true
 trustPolicy: no-downgrade
