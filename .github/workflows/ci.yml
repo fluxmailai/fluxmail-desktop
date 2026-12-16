@@ -1,7 +1,10 @@
 name: CI
 
+# Pull requests may run only the checks their changes can reach. The merge queue runs every
+# check on the commit that would land, so nothing reaches main without the full suite.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 
@@ -24,6 +27,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Blobless: fetches file contents for the checked-out commit only, not for history.
+          filter: blob:none
       # Native modules in node_modules are built for the runner image, so the
       # cache keys name it. ImageOS changes when runs-on does.
       - name: Read runner image
@@ -54,9 +59,17 @@ jobs:
         with:
           path: node_modules
           key: ${{ steps.modules.outputs.cache-primary-key }}
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
+      # Runs only when every step above passed. The checks below each run even when another
+      # one fails, so one run lists every failure.
+      - name: Ready to check
+        id: ready
+        run: "true"
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm format:check
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm lint
+      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: pnpm typecheck
 
   # Third-party notices list the macOS packages, unit tests run under Electron
   # with better-sqlite3 built for it, and packaging needs macOS.
@@ -68,6 +81,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Blobless: fetches file contents for the checked-out commit only, not for history.
+          filter: blob:none
       # Native modules in node_modules are built for the runner image, so the
       # cache keys name it. ImageOS changes when runs-on does.
       - name: Read runner image
@@ -141,7 +156,8 @@ jobs:
 
   # Whether the native job has anything to check. A pull request runs it only when it changes a
   # file the native app builds from or a file scripts/native-ci-paths.mjs doesn't know about.
-  # Pushes to main always run it, so main's Rust build cache stays current.
+  # The merge queue and pushes to main always run it, so nothing lands without it and main's Rust
+  # build cache stays current.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -152,6 +168,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Blobless: fetches file contents for the checked-out commit only, not for history.
+          filter: blob:none
           fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -182,6 +200,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Blobless: fetches file contents for the checked-out commit only, not for history.
+          filter: blob:none
       - name: Read runner image
         id: image
         run: echo "name=$ImageOS" >> "$GITHUB_OUTPUT"
