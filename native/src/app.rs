@@ -2062,7 +2062,11 @@ impl MailWindow {
             FontWeight::NORMAL
         };
         div()
-            .id(("thread", index))
+            // Named for its conversation, not its place, so a row that moves up under the pointer
+            // when the one above leaves starts unhovered and hears the pointer enter it. With the
+            // place as its ID, it would take over the hover and the half-made click of the row
+            // that left, and show no buttons until the pointer left and came back.
+            .id(SharedString::from(format!("thread:{key}")))
             .relative()
             .h(px(ROW_HEIGHT))
             .w_full()

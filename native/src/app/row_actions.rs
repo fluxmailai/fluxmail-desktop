@@ -3,8 +3,9 @@
 //! row alone, without opening it.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Rgba, SharedString, StatefulInteractiveElement as _, Styled as _, div, px, svg,
+    AnyElement, ClickEvent, Context, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, Rgba, SharedString, StatefulInteractiveElement as _,
+    Styled as _, div, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -136,8 +137,22 @@ impl MailWindow {
                     .rounded(px(7.))
                     .hover(|button| button.bg(theme.field_strong))
                     .tooltip(Tooltip::build(button.label, Some(button.shortcut)))
+                    // A press on a button is the button's alone. If it reached the row, the row
+                    // would arm its own click and stop counting as hovered while the button is
+                    // held, so the slightest pointer movement before release would take these
+                    // buttons away, losing the button's click, and the release would open the
+                    // conversation instead. The window still takes keyboard focus, as the press
+                    // would have given it on its way up.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        // The row underneath would open the conversation.
+                        // Keeps the click from the row too, which the press above already does
+                        // for the press itself.
                         cx.stop_propagation();
                         this.act_on(vec![thread.clone()], button.action.clone(), cx);
                     }))
