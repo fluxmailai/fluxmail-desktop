@@ -9,7 +9,6 @@
     "build": "pnpm native:build",
     "release:notes": "node scripts/release-notes.mjs",
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
-    "prepare": "bash scripts/install-hooks.sh",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",

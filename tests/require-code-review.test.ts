@@ -10,15 +10,10 @@ const hook = resolve(
   "../.claude/hooks/require-code-review.mjs",
 );
 let repo: string;
-// Git sets GIT_DIR and similar variables for hooks. Inherited, they would point these git commands
-// at the repository running the tests instead of the temporary one.
-const gitFreeEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-);
 
 beforeAll(() => {
   repo = mkdtempSync(join(tmpdir(), "review-hook-"));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: gitFreeEnv });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
   git("init", "-q");
   git("remote", "add", "origin", "https://github.com/o/r.git");
   git("remote", "add", "upstream", "git@github.com:up/r.git");
@@ -38,7 +33,7 @@ function denied(command: string, env: Record<string, string> = {}): Promise<bool
       [hook],
       {
         encoding: "utf8",
-        env: { ...gitFreeEnv, GH_REPO: "", GH_HOST: "", ...env },
+        env: { ...process.env, GH_REPO: "", GH_HOST: "", ...env },
       },
       (error, out) => (error ? fail(error) : done(out.includes('"permissionDecision":"deny"'))),
     );
@@ -376,7 +371,7 @@ test(
 );
 
 test("allows opening one over REST once the review is recorded", { timeout: 120_000 }, async () => {
-  execFileSync("node", [hook, "--mark", repo], { env: gitFreeEnv });
+  execFileSync("node", [hook, "--mark", repo]);
   await expectDecisions(gated, false);
   await expectDecisions(refused, true);
   for (const [command, env, refuses] of withEnvironment)
