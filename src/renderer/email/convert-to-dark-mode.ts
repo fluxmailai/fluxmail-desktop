@@ -1089,7 +1089,7 @@ function calculateCssSpecificity(
         current[1]++;
       }
     } else if (char === "," && frames.length > 0) {
-      const frame = frames[frames.length - 1];
+      const frame = frames.at(-1)!;
       endArgument(frame);
       current = [0, 0, 0];
       index++;

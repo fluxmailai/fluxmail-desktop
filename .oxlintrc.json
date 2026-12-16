@@ -1,0 +1,315 @@
+// oxlint reads this file. Every category of every plugin that applies to this
+// repository is on. A rule that
+// fails today is off below: for good, with the reason, or until a later change fixes its
+// failures. Rules only get turned on from here.
+{
+  "plugins": [
+    "eslint",
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "promise",
+    "node",
+    "react",
+    "react-perf",
+    "jsx-a11y",
+    "vitest",
+    "jest"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "style": "error",
+    "restriction": "error",
+    "nursery": "error"
+  },
+  "options": { "typeAware": true },
+  "rules": {
+    // Off until a later change fixes their failures: blank lines inside tests, and test fakes
+    // typed as the class they imitate.
+    "jest/padding-around-all": "off",
+    "jest/padding-around-expect-groups": "off",
+    "jest/padding-around-before-each-blocks": "off",
+    "jest/padding-around-after-each-blocks": "off",
+    "vitest/padding-around-all": "off",
+    "vitest/padding-around-expect-groups": "off",
+    "vitest/padding-around-before-each-blocks": "off",
+    "vitest/padding-around-after-each-blocks": "off",
+    "typescript/no-unsafe-class-instance-assignment": "off",
+
+    // Off for good.
+    // Comments often start with a code name, which keeps its case.
+    "eslint/capitalized-comments": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/complexity": "off",
+    // One-line guard clauses such as `if (!x) return;` are the house style.
+    "eslint/curly": "off",
+    // The code uses function declarations and arrow functions where each fits.
+    "eslint/func-style": "off",
+    // Short names such as `a` and `b` in comparators are clear in context.
+    "eslint/id-length": "off",
+    // `let x: T;` assigned in each branch is checked by TypeScript's definite assignment.
+    "eslint/init-declarations": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-classes-per-file": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-depth": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-lines": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-lines-per-function": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-params": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "eslint/max-statements": "off",
+    // `continue` keeps loop guards flat.
+    "eslint/no-continue": "off",
+    // Short comments after a value are clear.
+    "eslint/no-inline-comments": "off",
+    // Layout math, protocol constants and test data read better with the number inline.
+    "eslint/no-magic-numbers": "off",
+    // `i++` in loops is clear.
+    "eslint/no-plusplus": "off",
+    // Contradicts unicorn/prefer-ternary and unicorn/prefer-logical-operator-over-ternary.
+    "eslint/no-ternary": "off",
+    // TypeScript reports undefined names, and this rule doesn't know TypeScript's globals and types.
+    "eslint/no-undef": "off",
+    // With unicorn/no-null it would forbid both empty values. TypeScript's optional values are undefined.
+    "eslint/no-undefined": "off",
+    // TypeScript reports a let or const used before its declaration. Calling a function declared further down is fine.
+    "eslint/no-use-before-define": "off",
+    // typescript/no-floating-promises asks for `void` to mark a promise nobody awaits.
+    "eslint/no-void": "off",
+    // The code declares one variable per statement.
+    "eslint/one-var": "off",
+    // Orders imports by syntax kind; the code orders them by source.
+    "eslint/sort-imports": "off",
+    // Key order carries meaning: the order of fields in contracts, settings and test fixtures.
+    "eslint/sort-keys": "off",
+    // The code exports each declaration where it is defined.
+    "import/exports-last": "off",
+    // The code exports each declaration where it is defined.
+    "import/group-exports": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "import/max-dependencies": "off",
+    // Vite and Vitest read their config files' default export.
+    "import/no-default-export": "off",
+    // Contradicts import/no-default-export and import/prefer-default-export. The code uses named exports.
+    "import/no-named-export": "off",
+    // The main process, sidecar and scripts run on Node.
+    "import/no-nodejs-modules": "off",
+    // The repository has no path aliases, so tests reach src/ through ../.
+    "import/no-relative-parent-imports": "off",
+    // The code uses named exports.
+    "import/prefer-default-export": "off",
+    // A size limit at the rule's default; a flow test checks each step.
+    "jest/max-expects": "off",
+    // beforeEach and afterEach reset shared state between tests, which random order needs.
+    "jest/no-hooks": "off",
+    // Asks for expect.assertions(n) in every test, which only matters in callback-style async tests.
+    "jest/prefer-expect-assertions": "off",
+    // Each test file is the group; a describe around everything adds nothing.
+    "jest/require-top-level-describe": "off",
+    // The FLUXMAIL_* variables configure tests, fake mail and data folders by design.
+    "node/no-process-env": "off",
+    // Forbids syntax that every supported runtime has.
+    "oxc/no-async-await": "off",
+    // Forbids syntax that every supported runtime has.
+    "oxc/no-optional-chaining": "off",
+    // Forbids syntax that every supported runtime has.
+    "oxc/no-rest-spread-properties": "off",
+    // Wrapping events and callbacks in a promise needs `new Promise`.
+    "promise/avoid-new": "off",
+    // Event listeners and Node callbacks are callbacks by design.
+    "promise/prefer-await-to-callbacks": "off",
+    // The code lets TypeScript infer return types.
+    "typescript/explicit-function-return-type": "off",
+    // Members are public unless marked private.
+    "typescript/explicit-member-accessibility": "off",
+    // The code lets TypeScript infer return types.
+    "typescript/explicit-module-boundary-types": "off",
+    // Asks for readonly types on every parameter, including DOM and library types the code can't change.
+    "typescript/prefer-readonly-parameter-types": "off",
+    // React component files are named after their component, in PascalCase.
+    "unicorn/filename-case": "off",
+    // A size limit at the rule's default; meeting it is a redesign, not a fix.
+    "unicorn/max-nested-calls": "off",
+    // DOM, JSON and React APIs use null.
+    "unicorn/no-null": "off",
+    // Asks for uppercase hex digits, and oxfmt prints them in lowercase.
+    "unicorn/number-literal-case": "off",
+    // Same as jest/max-expects.
+    "vitest/max-expects": "off",
+    // Same as jest/no-hooks.
+    "vitest/no-hooks": "off",
+    // Test files import test functions from vitest by design: the config turns on no globals.
+    "vitest/no-importing-vitest-globals": "off",
+    // Contradicts vitest/prefer-called-times, which asks for toHaveBeenCalledTimes(1).
+    "vitest/prefer-called-once": "off",
+    // Same as jest/prefer-expect-assertions.
+    "vitest/prefer-expect-assertions": "off",
+    // Contradicts vitest/prefer-strict-boolean-matchers, which asks for the stricter toBe(false).
+    "vitest/prefer-to-be-falsy": "off",
+    // Contradicts vitest/prefer-strict-boolean-matchers, which asks for the stricter toBe(true).
+    "vitest/prefer-to-be-truthy": "off",
+    // vitest.config.ts sets one timeout for every test.
+    "vitest/require-test-timeout": "off",
+    // Same as jest/require-top-level-describe.
+    "vitest/require-top-level-describe": "off",
+
+    // Off until their failures are fixed. Each fix turns its rule on.
+    "eslint/class-methods-use-this": "off",
+    "eslint/default-case": "off",
+    "eslint/eqeqeq": "off",
+    "eslint/no-await-in-loop": "off",
+    "eslint/no-bitwise": "off",
+    "eslint/no-case-declarations": "off",
+    "eslint/no-console": "off",
+    "eslint/no-duplicate-imports": "off",
+    "eslint/no-else-return": "off",
+    "eslint/no-empty-function": "off",
+    "eslint/no-eq-null": "off",
+    "eslint/no-loop-func": "off",
+    "eslint/no-multi-assign": "off",
+    "eslint/no-negated-condition": "off",
+    "eslint/no-nested-ternary": "off",
+    "eslint/no-param-reassign": "off",
+    "eslint/no-promise-executor-return": "off",
+    "eslint/no-script-url": "off",
+    "eslint/no-shadow": "off",
+    "eslint/no-template-curly-in-string": "off",
+    "eslint/no-underscore-dangle": "off",
+    "eslint/prefer-const": "off",
+    "eslint/prefer-destructuring": "off",
+    "eslint/prefer-exponentiation-operator": "off",
+    "eslint/prefer-named-capture-group": "off",
+    "eslint/prefer-template": "off",
+    "eslint/require-await": "off",
+    "eslint/require-unicode-regexp": "off",
+    "import/consistent-type-specifier-style": "off",
+    "import/no-named-as-default": "off",
+    "import/no-namespace": "off",
+    "import/unambiguous": "off",
+    "jest/expect-expect": "off",
+    "jest/no-conditional-expect": "off",
+    "jest/no-conditional-in-test": "off",
+    "jest/prefer-called-with": "off",
+    "jest/prefer-each": "off",
+    "jest/prefer-ending-with-an-expect": "off",
+    "jest/prefer-expect-resolves": "off",
+    "jest/prefer-lowercase-title": "off",
+    "jest/prefer-mock-return-shorthand": "off",
+    "jest/prefer-spy-on": "off",
+    "jest/prefer-strict-equal": "off",
+    "jest/require-hook": "off",
+    "jest/require-to-throw-message": "off",
+    "jest/valid-expect": "off",
+    "node/callback-return": "off",
+    "node/no-sync": "off",
+    "oxc/no-map-spread": "off",
+    "promise/always-return": "off",
+    "promise/param-names": "off",
+    "promise/prefer-await-to-then": "off",
+    "typescript/array-type": "off",
+    "typescript/await-thenable": "off",
+    "typescript/consistent-return": "off",
+    "typescript/consistent-type-definitions": "off",
+    "typescript/consistent-type-imports": "off",
+    "typescript/dot-notation": "off",
+    "typescript/method-signature-style": "off",
+    "typescript/no-base-to-string": "off",
+    "typescript/no-confusing-void-expression": "off",
+    "typescript/no-deprecated": "off",
+    "typescript/no-dynamic-delete": "off",
+    "typescript/no-floating-promises": "off",
+    "typescript/no-inferrable-types": "off",
+    "typescript/no-misused-promises": "off",
+    "typescript/no-misused-spread": "off",
+    "typescript/no-non-null-assertion": "off",
+    "typescript/no-unnecessary-condition": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "typescript/no-unnecessary-type-conversion": "off",
+    "typescript/no-unsafe-argument": "off",
+    "typescript/no-unsafe-assignment": "off",
+    "typescript/no-unsafe-call": "off",
+    "typescript/no-unsafe-member-access": "off",
+    "typescript/no-unsafe-return": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/non-nullable-type-assertion-style": "off",
+    "typescript/only-throw-error": "off",
+    "typescript/parameter-properties": "off",
+    "typescript/prefer-nullish-coalescing": "off",
+    "typescript/prefer-optional-chain": "off",
+    "typescript/prefer-promise-reject-errors": "off",
+    "typescript/prefer-regexp-exec": "off",
+    "typescript/promise-function-async": "off",
+    "typescript/require-await": "off",
+    "typescript/restrict-template-expressions": "off",
+    "typescript/strict-boolean-expressions": "off",
+    "typescript/strict-void-return": "off",
+    "typescript/unbound-method": "off",
+    "typescript/unified-signatures": "off",
+    "typescript/use-unknown-in-catch-callback-variable": "off",
+    "unicorn/consistent-existence-index-check": "off",
+    "unicorn/consistent-function-scoping": "off",
+    "unicorn/custom-error-definition": "off",
+    "unicorn/error-message": "off",
+    "unicorn/escape-case": "off",
+    "unicorn/explicit-length-check": "off",
+    "unicorn/import-style": "off",
+    "unicorn/no-array-callback-reference": "off",
+    "unicorn/no-array-for-each": "off",
+    "unicorn/no-array-reduce": "off",
+    "unicorn/no-array-reverse": "off",
+    "unicorn/no-array-sort": "off",
+    "unicorn/no-await-expression-member": "off",
+    "unicorn/no-immediate-mutation": "off",
+    "unicorn/no-negated-condition": "off",
+    "unicorn/no-nested-ternary": "off",
+    "unicorn/no-object-as-default-parameter": "off",
+    "unicorn/no-process-exit": "off",
+    "unicorn/no-useless-undefined": "off",
+    "unicorn/no-zero-fractions": "off",
+    "unicorn/numeric-separators-style": "off",
+    "unicorn/prefer-code-point": "off",
+    "unicorn/prefer-dom-node-dataset": "off",
+    "unicorn/prefer-dom-node-remove": "off",
+    "unicorn/prefer-event-target": "off",
+    "unicorn/prefer-export-from": "off",
+    "unicorn/prefer-global-this": "off",
+    "unicorn/prefer-import-meta-properties": "off",
+    "unicorn/prefer-logical-operator-over-ternary": "off",
+    "unicorn/prefer-modern-dom-apis": "off",
+    "unicorn/prefer-module": "off",
+    "unicorn/prefer-number-coercion": "off",
+    "unicorn/prefer-number-properties": "off",
+    "unicorn/prefer-query-selector": "off",
+    "unicorn/prefer-set-has": "off",
+    "unicorn/prefer-spread": "off",
+    "unicorn/prefer-string-raw": "off",
+    "unicorn/prefer-string-replace-all": "off",
+    "unicorn/prefer-ternary": "off",
+    "unicorn/prefer-top-level-await": "off",
+    "unicorn/switch-case-braces": "off",
+    "vitest/expect-expect": "off",
+    "vitest/no-conditional-expect": "off",
+    "vitest/no-conditional-in-test": "off",
+    "vitest/prefer-called-times": "off",
+    "vitest/prefer-called-with": "off",
+    "vitest/prefer-describe-function-title": "off",
+    "vitest/prefer-each": "off",
+    "vitest/prefer-expect-resolves": "off",
+    "vitest/prefer-lowercase-title": "off",
+    "vitest/prefer-mock-return-shorthand": "off",
+    "vitest/prefer-spy-on": "off",
+    "vitest/prefer-strict-boolean-matchers": "off",
+    "vitest/prefer-strict-equal": "off",
+    "vitest/require-hook": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/require-to-throw-message": "off",
+    "vitest/valid-expect": "off"
+  }
+}

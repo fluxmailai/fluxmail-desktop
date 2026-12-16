@@ -51,8 +51,8 @@ Desktop message metadata and interface preferences live in the app's macOS Appli
 ## Useful commands
 
 - `pnpm typecheck` checks the desktop TypeScript project.
-- `pnpm lint` runs Oxlint.
-- `pnpm format:check` checks formatting.
+- `pnpm lint` runs Oxlint with the rules in `.oxlintrc.json`, including the ones that need types.
+- `pnpm format` formats every file with oxfmt, and `pnpm format:check` only checks.
 - `pnpm test` runs the unit and privacy tests with Vitest.
 - `pnpm test:e2e` builds the app and runs every demo in `native/demos` on fake mail.
 - `pnpm dev` (or `pnpm native:start`) builds and opens the app.

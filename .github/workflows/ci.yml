@@ -63,12 +63,16 @@ jobs:
       - name: Ready to check
         id: ready
         run: "true"
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm format:check
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm lint
-      - if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
-        run: pnpm typecheck
+      # Calling the tools directly skips starting pnpm for each package.json script.
+      - name: Format
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: node_modules/.bin/oxfmt --check
+      - name: Lint
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: node_modules/.bin/oxlint --format=github
+      - name: Types
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: node_modules/.bin/tsc --noEmit
 
   # Unit tests run on Linux, as `pnpm test` runs them locally. The job shares the static job's
   # node_modules cache, installed without scripts: better-sqlite3 ships prebuilt binaries for

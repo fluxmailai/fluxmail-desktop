@@ -25,6 +25,8 @@ const IGNORED = [
   /\.md$/,
   /^LICENSE$/,
   /^vitest\.config\.ts$/,
+  /^\.oxlintrc\.json$/,
+  /^\.prettierignore$/,
   /^\.github\/workflows\/(?!ci\.yml$)/,
 ];
 
