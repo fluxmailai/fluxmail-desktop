@@ -54,6 +54,7 @@ describe("reply recipients", () => {
     expect(hasUnsendableReplyRecipient("me@example.com", truncatedCc, false)).toBe(false);
     expect(hasUnsendableReplyRecipient("me@example.com", truncatedCc, true)).toBe(true);
   });
+
   it("sends a reply-all with no one else to reach to the account, as the engine does", () => {
     expect(
       replyRecipients(
