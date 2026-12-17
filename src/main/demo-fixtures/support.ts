@@ -1,4 +1,4 @@
-import type { DemoThreadSpec } from "./helpers";
+import { DEMO_ALIAS_EMAIL, type DemoThreadSpec } from "./helpers";
 import { BILL_LUMBERGH, CHEN_LIU, NINA_PATEL } from "./people";
 import { PRIORITY } from "./labels";
 
@@ -75,6 +75,8 @@ export const SUPPORT_THREADS: DemoThreadSpec[] = [
     messages: [
       {
         from: SUPPORT_PERSON,
+        // Sent to the alias, so Reply all has no one more to reach than Reply.
+        to: DEMO_ALIAS_EMAIL,
         at: { days: 2, time: "09:42" },
         isRead: false,
         html: `<p>Our Slack integration keeps disconnecting itself every couple of days. We reconnect it and then a day or two later it's gone again. Workspace ID: ws_4kk2L.</p>

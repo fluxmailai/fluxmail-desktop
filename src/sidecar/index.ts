@@ -64,6 +64,7 @@ import {
   undoSendDelaySecondsSchema,
   updateStatusSchema,
   type AppEvent,
+  type SendAsIdentity,
   type SyncState,
   type ThreadListInput,
   type UpdateStatus,
@@ -221,6 +222,31 @@ function readable(error: unknown): unknown {
 function requireRuntime(): Runtime {
   if (!runtime) throw new Error("Fluxmail is still starting.");
   return runtime;
+}
+
+/** Each account's send-as addresses as last loaded, for the reply options. */
+const sendAsAddresses = new Map<string, string[]>();
+
+/** Loads an account's send-as identities and remembers their addresses. */
+async function loadSendAs(accountId: string): Promise<SendAsIdentity[]> {
+  const identities = await requireRuntime().sendAs(accountId);
+  sendAsAddresses.set(
+    accountId,
+    identities.map((identity) => identity.email),
+  );
+  return identities;
+}
+
+/**
+ * The addresses an account sends as, with `accountEmail` first. Opening a conversation never
+ * waits for the provider: this uses the list the shell's sender prefetch loaded and refreshes it
+ * in the background. Until a list loads, only the account's own address counts.
+ */
+function ownAddresses(accountId: string, accountEmail: string): string[] {
+  loadSendAs(accountId).catch((error: unknown) =>
+    console.warn("The send-as addresses didn't load for the reply options.", error),
+  );
+  return [accountEmail, ...(sendAsAddresses.get(accountId) ?? [])];
 }
 
 function requireAnalytics(): DesktopAnalytics {
@@ -553,16 +579,18 @@ function registerHandlers(): void {
   );
   // What Reply, Reply all and Forward start with for a message, by the Electron reading pane's
   // rules. A reply names its recipients only when the message has an address the mail service
-  // won't take, so the user can correct it.
+  // won't take, so the user can correct it. The account's aliases count as the account, so mail
+  // sent to an alias alone doesn't offer Reply all.
   handle(
     NATIVE.replyOptions,
     z.object({ accountEmail: z.string(), message: messageSchema }),
     replyOptionsSchema,
     ({ accountEmail, message }) => {
+      const own = ownAddresses(message.accountId, accountEmail);
       const reply = (replyAll: boolean) => {
-        const namesRecipients = hasUnsendableReplyRecipient(accountEmail, message, replyAll);
+        const namesRecipients = hasUnsendableReplyRecipient(own, message, replyAll);
         const recipients = namesRecipients
-          ? replyRecipients(accountEmail, message, replyAll)
+          ? replyRecipients(own, message, replyAll)
           : { to: [], cc: [] };
         return {
           subject: replySubject(message.subject),
@@ -572,7 +600,7 @@ function registerHandlers(): void {
         };
       };
       return {
-        offerReplyAll: shouldOfferReplyAll(accountEmail, message),
+        offerReplyAll: shouldOfferReplyAll(own, message),
         reply: reply(false),
         replyAll: reply(true),
         forwardSubject: forwardSubject(message.subject),
@@ -620,9 +648,7 @@ function registerHandlers(): void {
       }),
     ),
     async ({ accountIds, replyTo }) => {
-      const lists = await Promise.allSettled(
-        accountIds.map((accountId) => requireRuntime().sendAs(accountId)),
-      );
+      const lists = await Promise.allSettled(accountIds.map((accountId) => loadSendAs(accountId)));
       return lists.flatMap((list, index) =>
         list.status === "fulfilled"
           ? [

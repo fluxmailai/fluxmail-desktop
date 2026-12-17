@@ -1,0 +1,23 @@
+# Reply all shows only when it reaches someone Reply doesn't. The Slack support request went to
+# the account's send-as alias alone, so it offers only Reply and Forward, and Reply all opens a
+# plain reply. The Hooli intro has someone in Cc, so it offers Reply all and opens one.
+wait 3000
+search Slack integration
+wait 2500
+open 0
+wait 2500
+reply-all
+wait 1500
+dump-compose
+keys escape
+wait 800
+search Champion intro
+wait 2500
+open 0
+wait 2500
+reply-all
+wait 1500
+dump-compose
+keys escape
+wait 800
+quit
