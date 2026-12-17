@@ -682,9 +682,9 @@ function attachFrame(frame: HTMLIFrameElement): void {
   const frameDocument = frame.contentDocument;
   if (!frameDocument || frameCleanups.has(frame)) return;
   fadeInImages(frame, frameDocument);
+  const root = frameDocument.getElementById("email-root");
   const resize = () => {
     const scale = applyContentScaling(frameDocument, frame.clientWidth);
-    const root = frameDocument.getElementById("email-root");
     const height = root
       ? Math.max(root.scrollHeight, root.offsetHeight) * scale
       : frameDocument.documentElement.scrollHeight;
@@ -692,6 +692,10 @@ function attachFrame(frame: HTMLIFrameElement): void {
   };
   resize();
   const observer = new ResizeObserver(() => requestAnimationFrame(resize));
+  // The email's root, since that is what `resize` measures. A sender stylesheet can pin `html` to
+  // the frame's height, and then images that arrive after this measure, which add height to the
+  // root alone, would leave the frame short and its end out of reach.
+  if (root) observer.observe(root);
   observer.observe(frameDocument.documentElement);
   observer.observe(frame);
   frameDocument.addEventListener("load", resize, true);

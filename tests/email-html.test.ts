@@ -186,7 +186,39 @@ describe("email HTML security", () => {
 
   it("uses a pointer cursor for links inside rendered emails", () => {
     const document = buildEmailDocument('<a href="https://example.com">Example</a>', {}, false);
-    expect(document).toMatch(/a\{color:[^;]+;cursor:pointer;/);
+    expect(document).toMatch(/a\{color:[^;]+;cursor:pointer[;}]/);
+  });
+
+  it("lets only links with a long unbroken word break anywhere", () => {
+    const url = "https://example.com/account/verify?token=abcdefghijklmnopqrstuvwxyz";
+    const parsed = new DOMParser().parseFromString(
+      buildEmailDocument(
+        `<table><tr><td width="44"><a href="https://example.com/buy"> Buy </a></td></tr></table>` +
+          `<p><a href="${url}">${url}</a></p>` +
+          `<table><tr><td><a href="mailto:jane@examplecompany.com">jane@examplecompany.com</a></td></tr></table>` +
+          `<table><tr><td><a href="https://example.com/confirm">Confirm&nbsp;your&nbsp;email</a></td></tr></table>` +
+          `<p><a href="https://example.com/more" data-fluxmail-long-text>Read more</a></p>`,
+        {},
+        false,
+      ),
+      "text/html",
+    );
+    const [buy, long, address, joined, more] = parsed.querySelectorAll("a");
+    const style = parsed.querySelector("style")?.textContent ?? "";
+
+    expect(buy.hasAttribute("data-fluxmail-long-text")).toBe(false);
+    expect(long.hasAttribute("data-fluxmail-long-text")).toBe(true);
+    expect(address.hasAttribute("data-fluxmail-long-text")).toBe(true);
+    // Words joined by non-breaking spaces can't wrap, so they count as one run.
+    expect(joined.hasAttribute("data-fluxmail-long-text")).toBe(true);
+    // A sender can't mark a link itself.
+    expect(more.hasAttribute("data-fluxmail-long-text")).toBe(false);
+    // A short link breaks only between words, so "Buy" doesn't split in a narrow cell.
+    expect(style).toMatch(/a\{color:[^}]+\}/);
+    expect(style.match(/a\{color:[^}]+\}/)?.[0]).not.toContain("overflow-wrap");
+    expect(style).toContain(
+      "a[data-fluxmail-long-text]{overflow-wrap:anywhere;word-break:break-word}",
+    );
   });
 
   it("keeps HTTP links from email newsletters clickable", () => {

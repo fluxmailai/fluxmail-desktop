@@ -1,0 +1,24 @@
+# A dark price alert whose stylesheet pins html and body to the frame's height. Its banners grow
+# after the reader first measures it, as remote images do when they arrive, and the message frame
+# grows with them, so the pane scrolls to the end of the message. Each "Buy" button stays on one
+# line in its narrow column, and the demo fails if one wraps. The log lines compare the frame's
+# height with its content's, which match only in a capture: a hidden window draws no animation
+# frames, so the frame never resizes there and that half is checked by tests/reader.test.ts.
+wait 1500
+search price alert
+wait 2500
+open 0
+wait 3000
+reader-eval (() => { const frame = document.querySelector("iframe.body"); const root = frame.contentDocument.getElementById("email-root"); const scale = root.getBoundingClientRect().height / root.offsetHeight; const buy = [...frame.contentDocument.querySelectorAll("a.button-a-secondary")]; window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify({ type: "log", text: `deal alert: frame ${frame.offsetHeight}px, content ${Math.ceil(root.scrollHeight * scale)}px, Buy heights ${[...new Set(buy.map((link) => link.offsetHeight))].join(",")}px` })); })();
+wait 500
+reader-eval (() => { const doc = document.querySelector("iframe.body").contentDocument; const heights = [...doc.querySelectorAll("a.button-a-secondary")].map((link) => link.offsetHeight); if (heights.some((height) => height > 40)) window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify({ type: "error", message: `a Buy button wrapped: ${heights.join(",")}px` })); })();
+wait 500
+reader-eval (() => { const doc = document.querySelector("iframe.body").contentDocument; for (const image of doc.querySelectorAll("img.g-img")) image.style.setProperty("min-height", "400px", "important"); })();
+wait 1500
+reader-eval (() => { const frame = document.querySelector("iframe.body"); const root = frame.contentDocument.getElementById("email-root"); const scale = root.getBoundingClientRect().height / root.offsetHeight; const buy = [...frame.contentDocument.querySelectorAll("a.button-a-secondary")]; window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify({ type: "log", text: `deal alert: frame ${frame.offsetHeight}px, content ${Math.ceil(root.scrollHeight * scale)}px, Buy heights ${[...new Set(buy.map((link) => link.offsetHeight))].join(",")}px` })); })();
+wait 500
+reader-eval window.scrollTo(0, document.documentElement.scrollHeight)
+wait 1500
+reader-eval window.scrollTo(0, document.documentElement.scrollHeight)
+wait 1500
+quit

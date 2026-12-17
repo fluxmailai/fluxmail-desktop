@@ -509,6 +509,26 @@ describe("reader scrolling", () => {
     reader.render(payload({ thread: thread("thread-2") }));
     expect(window.scrollTo).toHaveBeenCalledTimes(2);
   });
+
+  it("resizes a message frame when its email grows, even with html pinned to the frame", async () => {
+    const observed: Element[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(target: Element) {
+          observed.push(target);
+        }
+        disconnect() {}
+      },
+    );
+    const reader = await loadReader();
+    reader.render(payload());
+    loadFrames();
+    const frame = document.querySelector<HTMLIFrameElement>("iframe.body")!;
+    // Images that arrive later grow the email's root, and a sender's `html{height:100%}` keeps the
+    // frame's document element the same size, so the root itself must be watched.
+    expect(observed).toContain(frame.contentDocument!.getElementById("email-root"));
+  });
 });
 
 describe("reader theme", () => {
