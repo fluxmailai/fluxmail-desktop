@@ -235,7 +235,7 @@ After approval, confirm that the pull request diff, head SHA, and rendered chang
 
 Use `gh pr view` and `gh pr merge --squash` as appropriate. If branch protection requires human review, report the pull request URL and wait instead of bypassing it.
 
-When main has a merge queue, `gh pr merge` only adds the pull request to the queue, and `origin/main` stays on the previous commit until the queue lands it. Wait until `gh pr view <number> --json state` reports `MERGED`, then wait for the `CI` workflow on the exact release commit to pass. Record the full release SHA from the merge commit, not from `origin/main`:
+Wait until `gh pr view <number> --json state` reports `MERGED`, then wait for the `CI` workflow on the exact release commit to pass. Record the full release SHA from the merge commit, not from `origin/main`:
 
 ```sh
 git fetch origin --prune --tags
