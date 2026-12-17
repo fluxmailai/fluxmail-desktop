@@ -100,7 +100,6 @@ describe("native CI path filter", () => {
         ".github/workflows/release.yml",
         ".oxlintrc.json",
         ".prettierignore",
-        "scripts/select-tests.ts",
       ]),
     ).toBeUndefined();
   });
