@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { parseExternalUrl } from "../../shared/external-url";
+import { emailLinkHref } from "../../shared/external-url";
 import { convertEmailToDarkMode, removeSenderDarkModeCSS } from "../email/convert-to-dark-mode";
 import {
   clearQuotedHistoryMarkers,
@@ -84,7 +84,9 @@ function buildEmailContent(
   if (loadImages) rewriteRemoteImageUrls(document, relayUrls);
   for (const link of document.querySelectorAll("a")) {
     const href = link.getAttribute("href") || "";
-    if (!parseExternalUrl(href)) link.removeAttribute("href");
+    const kept = emailLinkHref(href);
+    if (kept === undefined) link.removeAttribute("href");
+    else if (kept !== href) link.setAttribute("href", kept);
     // Set or cleared on every link, so a sender can't set it.
     link.toggleAttribute(LONG_LINK_TEXT_ATTRIBUTE, LONG_LINK_WORD.test(link.textContent ?? ""));
   }
@@ -358,7 +360,26 @@ function escapeRegularExpression(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Adds the scheme to a link written as a bare website address, such as `href="example.com/menu"`,
+ * before DOMPurify checks it: its URI pattern would drop one with a port, path or digit.
+ */
+function schemeBareLink(node: Element, data: { attrName: string; attrValue: string }): void {
+  if (node.nodeName !== "A" || data.attrName !== "href") return;
+  const kept = emailLinkHref(data.attrValue);
+  if (kept !== undefined) data.attrValue = kept;
+}
+
 function sanitizeEmailHtml(rawHtml: string): string {
+  DOMPurify.addHook("uponSanitizeAttribute", schemeBareLink);
+  try {
+    return sanitizeWithHooks(rawHtml);
+  } finally {
+    DOMPurify.removeHook("uponSanitizeAttribute", schemeBareLink);
+  }
+}
+
+function sanitizeWithHooks(rawHtml: string): string {
   return DOMPurify.sanitize(rawHtml, {
     WHOLE_DOCUMENT: true,
     USE_PROFILES: { html: true },

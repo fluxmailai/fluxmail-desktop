@@ -1,0 +1,15 @@
+# A link whose address has no scheme, such as href="ParkviewHomes.example.com" or one with a path,
+# opens that website. Mail tools write a site's address that way, and the reader used to drop it,
+# so a click did nothing. The demo fails unless each link keeps a web address that the page's
+# click handler hands to the shell, and shows that address under the link. It doesn't click the
+# links, which would open the browser.
+wait 1500
+search maintenance request
+wait 2500
+open 0
+wait 3000
+reader-eval (() => { const links = [...document.querySelector("iframe.body").contentDocument.querySelectorAll("a")]; links.at(-1).scrollIntoView({ block: "center" }); for (const link of links) { link.style.outline = "2px solid #e5484d"; link.style.outlineOffset = "3px"; } })();
+wait 1500
+reader-eval (() => { const expected = ["http://parkviewhomes.example.com/requests/4182", "http://parkviewhomes.example.com/"]; [...document.querySelector("iframe.body").contentDocument.querySelectorAll("a")].forEach((link, index) => { const href = link.getAttribute("href"); link.insertAdjacentHTML("afterend", `<div style="margin-top: 8px; font: 600 13px -apple-system; color: ${href ? "#1a7f37" : "#cf222e"};">Opens ${href ?? "nothing"}</div>`); window.webkit.messageHandlers.fluxmail.postMessage(JSON.stringify(href === expected[index] ? { type: "log", text: `bare link: ${link.textContent} opens ${href}` } : { type: "error", message: `bare link: ${link.textContent} opens ${href ?? "nothing"}` })); }); })();
+wait 1500
+quit
