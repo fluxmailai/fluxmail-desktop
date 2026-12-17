@@ -33,6 +33,7 @@ import { replyRecipients } from "../shared/reply-recipients";
 import { readableSnippet, withReadableSnippet } from "../shared/snippet";
 import { threadParticipants } from "../shared/thread-participants";
 import { buildQuotedReplyBody } from "./quoted-reply";
+import { DEAL_ALERT_BANNER, DEAL_ALERT_HTML } from "./fake-deal-alert";
 import { gmailSnippet } from "./demo-fixtures/helpers";
 import {
   buildDemoMessages,
@@ -173,10 +174,36 @@ const e2eMessages: Message[] = [
       },
     ],
   },
+  {
+    // Archived like the brand board. A dark price alert whose banners load after its text and
+    // whose narrow "Buy" column only just fits its button (`native/demos/deal-alert.txt`).
+    id: "deal-alert-message",
+    threadId: "deal-alert-thread",
+    accountId: account.id,
+    folder: { id: "ALL", name: "All mail", role: "all" },
+    from: { name: "Deal Watch", email: "alerts@deals.test" },
+    to: [{ email: account.email }],
+    subject: "Price alert: 5 games on your list",
+    date: todayAt(7),
+    snippet: "Harbor Diver, Moth Lantern, Tango Protocol and 2 more are on sale.",
+    body: { html: DEAL_ALERT_HTML },
+    flags: { read: true, starred: false, draft: false },
+    attachments: [
+      {
+        id: "deal-banner",
+        filename: "banner.png",
+        mimeType: "image/png",
+        sizeBytes: 960,
+        contentId: DEAL_ALERT_BANNER.contentId,
+        disposition: "inline",
+      },
+    ],
+  },
 ];
 
 /** Attachment contents other than the default `test`, by attachment ID. */
 const fakeAttachmentContent: Record<string, string> = {
+  "deal-banner": DEAL_ALERT_BANNER.base64,
   // A 48×48 blue and white checkerboard PNG.
   "brand-mark":
     "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAU0lEQVR42u3WsQ0AIAgEQIZxFtd0RRNbCxfA0lhwCSUJVz0frY905trpvN4PICCgcqBfh2/7QEBA9UCSGggISB/yOoCA9CFJDQQEpA95HUBApUEHnKGVADV94McAAAAASUVORK5CYII=",

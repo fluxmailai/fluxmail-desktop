@@ -15,6 +15,15 @@ import { blockTrackingPixels, type TrackingPixelDetail } from "../email/tracking
 const EMAIL_SOURCE_ATTRIBUTE = "data-fluxmail-source";
 const FIXED_WIDTH_IMAGE_ATTRIBUTE = "data-fluxmail-fixed-width";
 const SHOW_QUOTED_ATTRIBUTE = "data-fluxmail-show-quoted";
+const LONG_LINK_TEXT_ATTRIBUTE = "data-fluxmail-long-text";
+/**
+ * A run of characters this long that can't wrap, such as a URL, an address or words joined by
+ * non-breaking spaces, lets the link break anywhere rather than widen a table and shrink the whole
+ * email. Shorter links break only between words, so a button such as "Buy" in a narrow table cell
+ * keeps its word whole. The class lists only HTML's breakable spaces, so U+00A0 counts as part of
+ * a run.
+ */
+const LONG_LINK_WORD = /[^ \t\n\r\f]{15,}/u;
 
 export function buildEmailDocument(
   rawHtml: string,
@@ -76,6 +85,8 @@ function buildEmailContent(
   for (const link of document.querySelectorAll("a")) {
     const href = link.getAttribute("href") || "";
     if (!parseExternalUrl(href)) link.removeAttribute("href");
+    // Set or cleared on every link, so a sender can't set it.
+    link.toggleAttribute(LONG_LINK_TEXT_ATTRIBUTE, LONG_LINK_WORD.test(link.textContent ?? ""));
   }
   const relayOrigins = relayUrls
     ? [...new Set(Object.values(relayUrls).map((value) => new URL(value).origin))].join(" ")
@@ -104,7 +115,7 @@ function buildEmailContent(
   const senderStyles = [...document.head.querySelectorAll("style")]
     .map((style) => style.outerHTML)
     .join("");
-  const head = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="${darkMode ? "dark" : "light"}"><style>html,body{width:100%;min-width:0;height:auto!important;margin:0!important;padding:0!important;background:${palette.background};color:${palette.color};font:14px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden!important;overflow-wrap:anywhere;box-sizing:border-box}#email-root{display:flow-root;width:100%;min-width:0;max-width:100%;box-sizing:border-box;transform-origin:top left;overflow-wrap:anywhere}#email-root>:first-child{margin-block-start:0!important}#email-root>:last-child{margin-block-end:0!important}a{color:${palette.link};cursor:pointer;overflow-wrap:anywhere;word-break:break-word}table{max-width:100%;overflow-wrap:break-word}td{overflow-wrap:break-word}img{border:0;max-width:100%!important;height:auto!important;object-fit:contain!important}img[${FIXED_WIDTH_IMAGE_ATTRIBUTE}]{max-width:100vw!important}blockquote{border-left:2px solid ${palette.quote};margin-left:4px;padding-left:12px;color:${palette.muted}}pre,pre code{max-width:100%;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}mark[data-fluxmail-find-match]{border-radius:2px;padding:0;background:#f9d65c;color:#191919;box-shadow:0 0 0 1px rgb(132 91 0 / .16)}mark[data-fluxmail-find-match].active{background:#f39a3b;box-shadow:0 0 0 2px rgb(181 90 0 / .4)}#email-root:not([${SHOW_QUOTED_ATTRIBUTE}]) [${QUOTED_HISTORY_ATTRIBUTE}]{display:none!important}</style>${senderStyles}</head>`;
+  const head = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><meta name="color-scheme" content="${darkMode ? "dark" : "light"}"><style>html,body{width:100%;min-width:0;height:auto!important;margin:0!important;padding:0!important;background:${palette.background};color:${palette.color};font:14px/1.6 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden!important;overflow-wrap:anywhere;box-sizing:border-box}#email-root{display:flow-root;width:100%;min-width:0;max-width:100%;box-sizing:border-box;transform-origin:top left;overflow-wrap:anywhere}#email-root>:first-child{margin-block-start:0!important}#email-root>:last-child{margin-block-end:0!important}a{color:${palette.link};cursor:pointer}a[${LONG_LINK_TEXT_ATTRIBUTE}]{overflow-wrap:anywhere;word-break:break-word}table{max-width:100%;overflow-wrap:break-word}td{overflow-wrap:break-word}img{border:0;max-width:100%!important;height:auto!important;object-fit:contain!important}img[${FIXED_WIDTH_IMAGE_ATTRIBUTE}]{max-width:100vw!important}blockquote{border-left:2px solid ${palette.quote};margin-left:4px;padding-left:12px;color:${palette.muted}}pre,pre code{max-width:100%;overflow-x:auto;white-space:pre-wrap;overflow-wrap:anywhere}mark[data-fluxmail-find-match]{border-radius:2px;padding:0;background:#f9d65c;color:#191919;box-shadow:0 0 0 1px rgb(132 91 0 / .16)}mark[data-fluxmail-find-match].active{background:#f39a3b;box-shadow:0 0 0 2px rgb(181 90 0 / .4)}#email-root:not([${SHOW_QUOTED_ATTRIBUTE}]) [${QUOTED_HISTORY_ATTRIBUTE}]{display:none!important}</style>${senderStyles}</head>`;
   const body = document.body.innerHTML;
   // Tag the root with a hash of the content so the component can tell this document apart from
   // the one it replaces while the frame is still navigating.

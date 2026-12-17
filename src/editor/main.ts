@@ -336,7 +336,12 @@ function renderQuoted(): void {
       frame.style.height = `${Math.max(40, Math.ceil(height))}px`;
     };
     resize();
-    new ResizeObserver(() => requestAnimationFrame(resize)).observe(frameDocument.documentElement);
+    const observer = new ResizeObserver(() => requestAnimationFrame(resize));
+    // The email's root too: a sender stylesheet can pin `html` to the frame's height, and then
+    // images that arrive later grow the root alone (see `attachFrame` in the reader).
+    const emailRoot = frameDocument.getElementById("email-root");
+    if (emailRoot) observer.observe(emailRoot);
+    observer.observe(frameDocument.documentElement);
     frameDocument.addEventListener("click", (event) => {
       const link = (event.target as Element | null)?.closest("a");
       if (!link) return;
