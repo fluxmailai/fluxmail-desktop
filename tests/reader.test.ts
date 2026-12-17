@@ -697,6 +697,24 @@ describe("reader links", () => {
 });
 
 describe("reader header", () => {
+  it("shows each recipient's address after their name", async () => {
+    const reader = await loadReader();
+    const shown = thread();
+    shown.messages[0]!.to = [
+      { name: "Richard Chu", email: "richard@example.test" },
+      { email: "team@example.test" },
+      { name: "'OPS@example.test'", email: "ops@example.test" },
+      { name: "Chu, Richard", email: "chu@example.test" },
+      { name: "Front desk", email: "" },
+    ];
+    reader.render(payload({ thread: shown }));
+    const line = document.querySelector<HTMLElement>(".message-header .to")!;
+    const expected =
+      'to Richard Chu <richard@example.test>, team@example.test, ops@example.test, "Chu, Richard" <chu@example.test>, Front desk';
+    expect(line.textContent).toBe(expected);
+    expect(line.title).toBe(expected);
+  });
+
   it("shows the subject with a chip for each label, and a chip click asks to remove its label", async () => {
     document.body.innerHTML =
       '<header id="conversation-title" hidden></header><main id="conversation"></main>';

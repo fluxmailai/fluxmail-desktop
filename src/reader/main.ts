@@ -300,6 +300,23 @@ function addressLabel(address: ReceivedAddress): string {
   return address.name ? address.name : address.email;
 }
 
+/**
+ * A recipient as `Name <email>`, as the compose fields write it: a name with a comma, semicolon
+ * or quote is quoted so the list still reads as one recipient each. The address shows alone when
+ * the name only repeats it, and the name alone when there's no address.
+ */
+function fullAddress(address: ReceivedAddress): string {
+  const name = (address.name ?? "")
+    .trim()
+    .replace(/^(["'])(.*)\1$/, "$2")
+    .trim();
+  const email = address.email.trim();
+  if (!name || name.toLowerCase() === email.toLowerCase()) return email;
+  if (!email) return name;
+  const shown = /[,;"]/.test(name) ? `"${name.replaceAll('"', '\\"')}"` : name;
+  return `${shown} <${email}>`;
+}
+
 function formatDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -352,7 +369,10 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
   if (sender?.name) from.append(element("span", "email", ` <${sender.email}>`));
   meta.append(from);
   if (message.to.length) {
-    meta.append(element("div", "to", `to ${message.to.map(addressLabel).join(", ")}`));
+    const to = element("div", "to", `to ${message.to.map(fullAddress).join(", ")}`);
+    // A long list is cut to one line, as the sender line is, and shows in full on hover.
+    to.title = to.textContent ?? "";
+    meta.append(to);
   }
   header.append(avatar, meta, element("time", "date", formatDate(message.date)));
   section.append(header);
