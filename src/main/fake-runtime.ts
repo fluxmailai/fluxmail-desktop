@@ -34,7 +34,7 @@ import { readableSnippet, withReadableSnippet } from "../shared/snippet";
 import { threadParticipants } from "../shared/thread-participants";
 import { buildQuotedReplyBody } from "./quoted-reply";
 import { DEAL_ALERT_BANNER, DEAL_ALERT_HTML } from "./fake-deal-alert";
-import { gmailSnippet } from "./demo-fixtures/helpers";
+import { DEMO_ALIAS_EMAIL, gmailSnippet } from "./demo-fixtures/helpers";
 import {
   buildDemoMessages,
   DEMO_ACCOUNT_EMAIL,
@@ -43,7 +43,6 @@ import {
 } from "./demo-fixtures";
 
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const DEMO_ALIAS_EMAIL = "hello@acme.example.com";
 
 const account: AccountInfo = {
   id: DEMO_ACCOUNT_ID,
@@ -434,6 +433,11 @@ export class FakeFluxmailRuntime {
     return this.connectGmail(accountId);
   }
 
+  /** Every address the account sends as, primary first, which the engine leaves out of replies. */
+  private async ownAddresses(accountId: string): Promise<string[]> {
+    return (await this.sendAs(accountId)).map((identity) => identity.email);
+  }
+
   async sendAs(accountId: string): Promise<SendAsIdentity[]> {
     if (secondAccount && accountId === secondAccount.id)
       return [{ email: secondAccount.email, name: secondAccount.displayName, isPrimary: true }];
@@ -684,7 +688,7 @@ export class FakeFluxmailRuntime {
     const sender = accountFor(input.accountId);
     const derived =
       replyTarget && !input.to.length
-        ? replyRecipients(sender.email, replyTarget, Boolean(input.replyAll))
+        ? replyRecipients(await this.ownAddresses(sender.id), replyTarget, Boolean(input.replyAll))
         : undefined;
     const cc = input.cc?.length ? input.cc : derived?.cc;
     const draft: Message = {
@@ -763,7 +767,7 @@ export class FakeFluxmailRuntime {
     const sender = accountFor(input.accountId);
     const derived =
       replyTarget && !input.to.length
-        ? replyRecipients(sender.email, replyTarget, Boolean(input.replyAll))
+        ? replyRecipients(await this.ownAddresses(sender.id), replyTarget, Boolean(input.replyAll))
         : undefined;
     const cc = input.cc?.length ? input.cc : derived?.cc;
     this.messages.push({

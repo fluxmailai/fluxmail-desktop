@@ -8,26 +8,30 @@ export function replyTargets(message: Pick<MailMessage, "from" | "replyTo">): Re
 /**
  * Reply recipients, mirroring how the engine derives them from the original message when a
  * reply is sent without explicit ones: the reply targets, plus the original To and Cc for a
- * reply-all, minus the replying account.
+ * reply-all, minus the replying account. `ownAddresses` is the account's address, or every
+ * address it sends as with the account's own first, so a reply-all leaves out the account's
+ * aliases too. A reply-all with no one else to reach goes to the account, as the engine's does.
  */
 export function replyRecipients(
-  accountEmail: string,
+  ownAddresses: string | readonly string[],
   message: MailMessage,
   replyAll: boolean,
 ): { to: ReceivedAddress[]; cc: ReceivedAddress[] } {
-  const own = { email: accountEmail };
+  const own = (typeof ownAddresses === "string" ? [ownAddresses] : ownAddresses).map((email) => ({
+    email,
+  }));
+  const isOwn = (address: ReceivedAddress) => own.some((mine) => sameAddress(address, mine));
   const targets = replyTargets(message);
   if (!replyAll) {
-    const to = dedupe(targets).filter((address) => !sameAddress(address, own));
+    const to = dedupe(targets).filter((address) => !isOwn(address));
     // Replying to yourself, as in a note in Sent: fall back to who the message went to.
     return { to: to.length ? to : dedupe(message.to), cc: [] };
   }
-  const to = dedupe([...targets, ...message.to]).filter((address) => !sameAddress(address, own));
+  const to = dedupe([...targets, ...message.to]).filter((address) => !isOwn(address));
   const cc = dedupe(message.cc ?? []).filter(
-    (address) =>
-      !sameAddress(address, own) && !to.some((recipient) => sameAddress(recipient, address)),
+    (address) => !isOwn(address) && !to.some((recipient) => sameAddress(recipient, address)),
   );
-  return { to, cc };
+  return { to: to.length || !own[0] ? to : [own[0]], cc };
 }
 
 /**
@@ -36,11 +40,11 @@ export function replyRecipients(
  * recipients explicitly so the sender can correct the address first.
  */
 export function hasUnsendableReplyRecipient(
-  accountEmail: string,
+  ownAddresses: string | readonly string[],
   message: MailMessage,
   replyAll: boolean,
 ): boolean {
-  const { to, cc } = replyRecipients(accountEmail, message, replyAll);
+  const { to, cc } = replyRecipients(ownAddresses, message, replyAll);
   return [...to, ...cc].some((address) => !addressSchema.safeParse(address).success);
 }
 
@@ -55,27 +59,22 @@ function sameAddress(left: ReceivedAddress, right: ReceivedAddress): boolean {
   return left.email.trim().toLowerCase() === right.email.trim().toLowerCase();
 }
 
-/** True when Reply all would reach someone Reply would not. */
-export function shouldOfferReplyAll(accountEmail: string, message: MailMessage): boolean {
-  const ownAddress = normalizeAddress(accountEmail);
-  const targets = replyTargets(message);
-  const replyToTargets = uniqueAddresses(targets).filter((address) => address !== ownAddress);
-  const normalRecipients = new Set(
-    replyToTargets.length ? replyToTargets : uniqueAddresses(message.to),
+/**
+ * True when Reply all would reach someone Reply would not. A message sent to one of the
+ * account's aliases has no one more to reach, so pass every address the account sends as. The
+ * account itself counts only when Reply reaches no one, as on sent mail with only Bcc
+ * recipients, where Reply all still goes to the account.
+ */
+export function shouldOfferReplyAll(
+  ownAddresses: string | readonly string[],
+  message: MailMessage,
+): boolean {
+  const own = typeof ownAddresses === "string" ? [ownAddresses] : ownAddresses;
+  const reply = replyRecipients(own, message, false).to;
+  const { to, cc } = replyRecipients(own, message, true);
+  return [...to, ...cc].some(
+    (address) =>
+      !reply.some((other) => sameAddress(other, address)) &&
+      (!reply.length || !own.some((email) => sameAddress(address, { email }))),
   );
-  const replyAllRecipients = uniqueAddresses([
-    ...targets,
-    ...message.to,
-    ...(message.cc ?? []),
-  ]).filter((address) => address !== ownAddress);
-  if (!replyAllRecipients.length) replyAllRecipients.push(ownAddress);
-  return replyAllRecipients.some((address) => !normalRecipients.has(address));
-}
-
-function uniqueAddresses(addresses: Array<{ email: string }>): string[] {
-  return [...new Set(addresses.map((address) => normalizeAddress(address.email)).filter(Boolean))];
-}
-
-function normalizeAddress(address: string): string {
-  return address.trim().toLowerCase();
 }

@@ -5,6 +5,8 @@ import type { DemoPerson } from "./people";
 export const DEMO_ACCOUNT_ID = "demo-gmail-account";
 export const DEMO_ACCOUNT_EMAIL = "john@acme.example.com";
 export const DEMO_ACCOUNT_NAME = "John Carter";
+/** Another address the demo account sends as. */
+export const DEMO_ALIAS_EMAIL = "hello@acme.example.com";
 
 /** Escapes text the way Gmail escapes the snippets it returns, so fake mail reads like Gmail. */
 export function gmailSnippet(text: string): string {
@@ -23,6 +25,7 @@ export interface DemoAttachmentSpec {
 
 export interface DemoMessageSpec {
   from: DemoPerson | "me";
+  /** Who the message went to: the account by default for received mail. */
   to?: string;
   cc?: string;
   at: { days: number; time?: string };
@@ -166,9 +169,10 @@ export function buildMessages(spec: DemoThreadSpec, anchor: Date): Message[] {
       from: isFromUser
         ? { name: DEMO_ACCOUNT_NAME, email: DEMO_ACCOUNT_EMAIL }
         : { name: person!.name, email: person!.email },
-      to: isFromUser
-        ? [address(messageSpec.to ?? DEMO_ACCOUNT_EMAIL)]
-        : [{ name: DEMO_ACCOUNT_NAME, email: DEMO_ACCOUNT_EMAIL }],
+      to:
+        isFromUser || messageSpec.to
+          ? [address(messageSpec.to ?? DEMO_ACCOUNT_EMAIL)]
+          : [{ name: DEMO_ACCOUNT_NAME, email: DEMO_ACCOUNT_EMAIL }],
       ...(messageSpec.cc ? { cc: [address(messageSpec.cc)] } : {}),
       subject: spec.subject ?? "",
       date: dateAt(anchor, messageSpec.at.days, messageSpec.at.time),
