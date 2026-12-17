@@ -118,6 +118,20 @@ impl MailWindow {
                 ..theme.paper
             })
             .shadow_sm()
+            // A press anywhere on the bar is the bar's alone, including its padding and the gaps
+            // between buttons, which a press near a button's edge easily lands in. If it reached
+            // the row, the row would open the conversation on release. On a button it would also
+            // arm the row's own click, so the row would stop counting as hovered while the button
+            // is held, and the slightest pointer movement before release would take these buttons
+            // away, losing the button's click. The window still takes keyboard focus, as the
+            // press would have given it on its way up.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .children(buttons.into_iter().map(|button| {
                 let thread = thread.clone();
                 let group = SharedString::from(button.id);
@@ -137,22 +151,9 @@ impl MailWindow {
                     .rounded(px(7.))
                     .hover(|button| button.bg(theme.field_strong))
                     .tooltip(Tooltip::build(button.label, Some(button.shortcut)))
-                    // A press on a button is the button's alone. If it reached the row, the row
-                    // would arm its own click and stop counting as hovered while the button is
-                    // held, so the slightest pointer movement before release would take these
-                    // buttons away, losing the button's click, and the release would open the
-                    // conversation instead. The window still takes keyboard focus, as the press
-                    // would have given it on its way up.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                            window.focus(&this.focus, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        // Keeps the click from the row too, which the press above already does
-                        // for the press itself.
+                        // Keeps the click from the row too, which the bar's press handler already
+                        // does for the press itself.
                         cx.stop_propagation();
                         this.act_on(vec![thread.clone()], button.action.clone(), cx);
                     }))
