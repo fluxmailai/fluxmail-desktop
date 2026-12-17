@@ -25,5 +25,13 @@ point 563 486
 wait 600
 drag 563 486 565 487
 wait 1500
+# A press on the bar's edge, in the middle of its padding above the Mark read button and outside
+# any button, does nothing: it doesn't open the row under the bar, so dump-thread logs no messages.
+hover 4
+point 589 473.4
+wait 400
+click 589 473.4
+wait 1500
+dump-thread
 dump-list
 quit
