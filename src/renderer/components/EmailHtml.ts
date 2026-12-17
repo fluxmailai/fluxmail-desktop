@@ -360,7 +360,26 @@ function escapeRegularExpression(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Adds the scheme to a link written as a bare website address, such as `href="example.com/menu"`,
+ * before DOMPurify checks it: its URI pattern would drop one with a port, path or digit.
+ */
+function schemeBareLink(node: Element, data: { attrName: string; attrValue: string }): void {
+  if (node.nodeName !== "A" || data.attrName !== "href") return;
+  const kept = emailLinkHref(data.attrValue);
+  if (kept !== undefined) data.attrValue = kept;
+}
+
 function sanitizeEmailHtml(rawHtml: string): string {
+  DOMPurify.addHook("uponSanitizeAttribute", schemeBareLink);
+  try {
+    return sanitizeWithHooks(rawHtml);
+  } finally {
+    DOMPurify.removeHook("uponSanitizeAttribute", schemeBareLink);
+  }
+}
+
+function sanitizeWithHooks(rawHtml: string): string {
   return DOMPurify.sanitize(rawHtml, {
     WHOLE_DOCUMENT: true,
     USE_PROFILES: { html: true },

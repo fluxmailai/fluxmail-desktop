@@ -213,7 +213,7 @@ const e2eMessages: Message[] = [
     snippet: "Maintenance request #4182 has been completed.",
     body: {
       html: `<p>Hello,</p>
-<p>Maintenance request #4182 has been completed.</p>
+<p>Maintenance request #4182 has been completed. <a href="ParkviewHomes.example.com/requests/4182" style="color: #006eb7;">View the request</a></p>
 <p>Thank you for choosing Parkview Homes.</p>
 <p>Parkview Homes<br>(555) 010-4182<br><a href="ParkviewHomes.example.com" style="color: #006eb7;">ParkviewHomes.example.com</a></p>`,
     },

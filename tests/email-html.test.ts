@@ -232,16 +232,21 @@ describe("email HTML security", () => {
   it("opens a website link written with no scheme", () => {
     const parsed = new DOMParser().parseFromString(
       buildEmailDocument(
-        '<a href="ParkviewHomes.example.com">ParkviewHomes.example.com</a><a href="index.html">Home</a>',
+        '<a href="ParkviewHomes.example.com">ParkviewHomes.example.com</a>' +
+          '<a href="shop2.example.com:8443/cart?item=4">Cart</a>' +
+          '<a href="index.html">Home</a>' +
+          '<a href="invoice.zip">Invoice</a>',
         {},
         false,
       ),
       "text/html",
     );
-    const [site, relative] = parsed.querySelectorAll("a");
+    const [site, cart, relative, file] = parsed.querySelectorAll("a");
 
     expect(site.getAttribute("href")).toBe("http://parkviewhomes.example.com/");
+    expect(cart.getAttribute("href")).toBe("http://shop2.example.com:8443/cart?item=4");
     expect(relative.hasAttribute("href")).toBe(false);
+    expect(file.hasAttribute("href")).toBe(false);
   });
 
   it("resolves CID images locally and permits HTTPS images only after consent", () => {
