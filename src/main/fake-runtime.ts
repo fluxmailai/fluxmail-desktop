@@ -198,6 +198,27 @@ const e2eMessages: Message[] = [
       },
     ],
   },
+  {
+    // Archived like the brand board. A property manager's notice whose footer links its website
+    // with no scheme, `href="ParkviewHomes.example.com"`, as some mail tools write it
+    // (`native/demos/bare-link.txt`).
+    id: "bare-link-message",
+    threadId: "bare-link-thread",
+    accountId: account.id,
+    folder: { id: "ALL", name: "All mail", role: "all" },
+    from: { name: "Parkview Homes", email: "donotreply@parkview.test" },
+    to: [{ email: account.email }],
+    subject: "Maintenance request #4182 completed",
+    date: todayAt(6),
+    snippet: "Maintenance request #4182 has been completed.",
+    body: {
+      html: `<p>Hello,</p>
+<p>Maintenance request #4182 has been completed.</p>
+<p>Thank you for choosing Parkview Homes.</p>
+<p>Parkview Homes<br>(555) 010-4182<br><a href="ParkviewHomes.example.com" style="color: #006eb7;">ParkviewHomes.example.com</a></p>`,
+    },
+    flags: { read: true, starred: false, draft: false },
+  },
 ];
 
 /** Attachment contents other than the default `test`, by attachment ID. */

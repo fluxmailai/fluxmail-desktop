@@ -1,5 +1,5 @@
 import DOMPurify from "dompurify";
-import { parseExternalUrl } from "../../shared/external-url";
+import { emailLinkHref } from "../../shared/external-url";
 import { convertEmailToDarkMode, removeSenderDarkModeCSS } from "../email/convert-to-dark-mode";
 import {
   clearQuotedHistoryMarkers,
@@ -84,7 +84,9 @@ function buildEmailContent(
   if (loadImages) rewriteRemoteImageUrls(document, relayUrls);
   for (const link of document.querySelectorAll("a")) {
     const href = link.getAttribute("href") || "";
-    if (!parseExternalUrl(href)) link.removeAttribute("href");
+    const kept = emailLinkHref(href);
+    if (kept === undefined) link.removeAttribute("href");
+    else if (kept !== href) link.setAttribute("href", kept);
     // Set or cleared on every link, so a sender can't set it.
     link.toggleAttribute(LONG_LINK_TEXT_ATTRIBUTE, LONG_LINK_WORD.test(link.textContent ?? ""));
   }
