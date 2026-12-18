@@ -94,7 +94,22 @@ function proxyRequests() {
   return posted.filter((message) => message.type === "proxy");
 }
 
+/**
+ * The real timers the reader started in a test, such as a message's wait for its images. One
+ * still pending when the file ends fires after jsdom's `window` is gone and fails the run.
+ */
+let timers: number[];
+
 beforeEach(() => {
+  timers = [];
+  const setTimeout = window.setTimeout.bind(window);
+  vi.spyOn(window, "setTimeout").mockImplementation(((
+    ...args: Parameters<typeof window.setTimeout>
+  ) => {
+    const timer = setTimeout(...args);
+    timers.push(timer);
+    return timer;
+  }) as typeof window.setTimeout);
   posted = [];
   document.body.innerHTML = "";
   window.webkit = {
@@ -113,6 +128,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const timer of timers) window.clearTimeout(timer);
   vi.unstubAllGlobals();
 });
 
