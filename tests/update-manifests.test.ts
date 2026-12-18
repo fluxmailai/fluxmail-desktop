@@ -5,6 +5,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const updateManifestsScript = path.join(process.cwd(), "scripts/update-manifests.mjs");
+const bundleMinimum = /^minimum_macos="(.+)"$/m.exec(
+  readFileSync(path.join(process.cwd(), "native/scripts/bundle.sh"), "utf8"),
+)?.[1];
 
 describe("update manifests", () => {
   let artifactRoot: string;
@@ -29,6 +32,8 @@ describe("update manifests", () => {
       );
       expect(manifest.currentRelease).toBe("0.9.0");
       expect(manifest.releases[0].version).toBe("0.9.0");
+      // The minimum bundle.sh writes into the app's Info.plist.
+      expect(manifest.releases[0].minimumSystemVersion).toBe(bundleMinimum);
       expect(manifest.releases[0].updateTo.url).toBe(
         `https://github.com/fluxmailai/fluxmail-desktop/releases/download/v0.9.0/Fluxmail-darwin-${arch}-0.9.0.zip`,
       );

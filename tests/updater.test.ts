@@ -67,6 +67,30 @@ describe("DesktopUpdater", () => {
     expect(client.checkForUpdates).toHaveBeenCalledOnce();
   });
 
+  it("reports a newer version that needs a newer macOS, without downloading it", () => {
+    const { client, updater } = createUpdater();
+    updater.start();
+
+    client.emit("update-unsupported", "0.14.0", "13.5");
+    expect(updater.status).toEqual({
+      state: "unsupported",
+      version: "0.14.0",
+      minimumSystemVersion: "13.5",
+    });
+    expect(updater.ready).toBe(false);
+    // A later check, after a macOS update, can still find it.
+    expect(updater.check()).toEqual({ state: "checking" });
+    expect(client.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't call itself current when an unsupported update's details don't validate", () => {
+    const { client, updater } = createUpdater();
+    updater.start();
+
+    client.emit("update-unsupported", "x".repeat(65), "13.5");
+    expect(updater.status).toEqual({ state: "idle" });
+  });
+
   it("leaves out a release name that is not a short version", () => {
     const { client, updater } = createUpdater();
     updater.start();
@@ -248,5 +272,19 @@ describe("FakeUpdateClient", () => {
       "update-downloaded",
     ]);
     expect(exit).toHaveBeenCalledOnce();
+  });
+
+  it("finds an update that needs a newer macOS", () => {
+    const client = new FakeUpdateClient("unsupported", vi.fn());
+    const unsupported = vi.fn();
+    const available = vi.fn();
+    client.on("update-unsupported", unsupported);
+    client.on("update-available", available);
+
+    client.checkForUpdates();
+    vi.runAllTimers();
+
+    expect(unsupported).toHaveBeenCalledWith("99.0.0", "99.0");
+    expect(available).not.toHaveBeenCalled();
   });
 });
