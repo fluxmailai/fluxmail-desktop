@@ -102,38 +102,38 @@ const reviewedLicenseFallbacks = new Map([
 // Prepend the missing declared-license notice while retaining the package's notice.
 const reviewedLicenseConflicts = new Map([
   [
-    "@posthog/core@1.69.2",
+    "@posthog/core@1.73.0",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/packages/core/package.json",
-        "https://github.com/PostHog/posthog-js/blob/5729e0fa7dcb8f221b6664275aa3011e5d4983c4/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/f97b184f48970b9a5b208d0f794de2465f4a413f/packages/core/package.json",
+        "https://github.com/PostHog/posthog-js/blob/f97b184f48970b9a5b208d0f794de2465f4a413f/LICENSE",
       ],
     },
   ],
   [
-    "@posthog/types@1.427.2",
+    "@posthog/types@1.428.2",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/bb26439fea6e6308e82c239bdab6995cf07b570e/packages/types/package.json",
-        "https://github.com/PostHog/posthog-js/blob/bb26439fea6e6308e82c239bdab6995cf07b570e/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/6d7c70240ef789ee49f013a890b28198c9902285/packages/types/package.json",
+        "https://github.com/PostHog/posthog-js/blob/6d7c70240ef789ee49f013a890b28198c9902285/LICENSE",
       ],
     },
   ],
   [
-    "posthog-node@6.2.0",
+    "posthog-node@6.9.0",
     {
       license: "MIT",
       bundledLicense: "Apache-2.0",
       file: "posthog-core.txt",
       sources: [
-        "https://github.com/PostHog/posthog-js/blob/9a2f54e915b81f1771dfc0a7a844e78eed3e1e9c/packages/node/package.json",
-        "https://github.com/PostHog/posthog-js/blob/9a2f54e915b81f1771dfc0a7a844e78eed3e1e9c/LICENSE",
+        "https://github.com/PostHog/posthog-js/blob/f97b184f48970b9a5b208d0f794de2465f4a413f/packages/node/package.json",
+        "https://github.com/PostHog/posthog-js/blob/f97b184f48970b9a5b208d0f794de2465f4a413f/LICENSE",
       ],
     },
   ],
