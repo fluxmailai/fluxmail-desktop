@@ -7,6 +7,7 @@ mod demo;
 mod editor;
 mod model;
 mod native_events;
+mod pdf_view;
 mod reader;
 mod search_suggestions;
 mod system;
@@ -67,10 +68,12 @@ impl AssetSource for Assets {
             "chevron-down",
             "chevrons-up-down",
             "clock-3",
+            "download",
             "ellipsis",
             "external-link",
             "file-text",
             "forward",
+            "image",
             "inbox",
             "italic",
             "link",
@@ -346,9 +349,11 @@ fn main() -> Result<()> {
             // Shortcuts that would type into a text field are off while it has focus, and the
             // mail window's shortcuts are off while Settings or the composer is open.
             let list = Some(
-                "MailWindow && !TextInput && !Settings && !Composer && !Onboarding && !AccountSetup",
+                "MailWindow && !TextInput && !Settings && !Composer && !Onboarding && !AccountSetup && !Preview",
             );
-            let mail = Some("MailWindow && !Settings && !Composer && !Onboarding && !AccountSetup");
+            let mail = Some(
+                "MailWindow && !Settings && !Composer && !Onboarding && !AccountSetup && !Preview",
+            );
             cx.bind_keys([
                 KeyBinding::new("j", SelectNext, list),
                 KeyBinding::new("down", SelectNext, list),
@@ -372,7 +377,7 @@ fn main() -> Result<()> {
                 KeyBinding::new(
                     "cmd-,",
                     OpenSettings,
-                    Some("MailWindow && !Composer && !Onboarding && !AccountSetup"),
+                    Some("MailWindow && !Composer && !Onboarding && !AccountSetup && !Preview"),
                 ),
                 KeyBinding::new(
                     "cmd-enter",
@@ -391,6 +396,7 @@ fn main() -> Result<()> {
                     Some(app::ACCOUNT_SETUP_KEY_CONTEXT),
                 ),
                 KeyBinding::new("escape", CloseMenu, Some(app::MENU_KEY_CONTEXT)),
+                KeyBinding::new("escape", app::ClosePreview, Some(app::PREVIEW_KEY_CONTEXT)),
                 KeyBinding::new("cmd-q", Quit, None),
             ]);
             text_field::bind_keys(cx);

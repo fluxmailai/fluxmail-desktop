@@ -1,0 +1,71 @@
+# A PDF or image attachment opens in a dialog sized to it instead of the save panel. A resume from
+# the demo inbox opens, then the board deck, whose landscape page makes a shorter dialog, then the
+# support thread's screenshot, which the dialog wraps, in light and dark mode, then the inbox
+# receipt's PDF. The brand board's guide opens from its button through the reader and shows its
+# pages in light and dark mode. The window's shortcuts are off while the dialog is open, a click on
+# the PDF keeps it open, and a click outside it closes it. The brand board's damaged-scan.pdf and
+# damaged-photo.jpg can't be read, so their smaller dialogs say so, and Escape closes them.
+# native/demos/attachments.txt saves a file without the panel.
+wait 1500
+search interested in ACME
+wait 2500
+open 0
+wait 2500
+preview 0
+wait 2500
+keys escape
+wait 1000
+search final numbers
+wait 2500
+open 0
+wait 2500
+preview 0
+wait 2500
+keys escape
+wait 1000
+search data freshness
+wait 2500
+open 0
+wait 2500
+preview 0
+wait 2500
+appearance dark
+wait 2000
+appearance light
+wait 1500
+keys escape
+wait 1000
+search receipt
+wait 2500
+open 0
+wait 2500
+preview 0
+wait 2500
+keys escape
+wait 1000
+search brand
+wait 2500
+open 0
+wait 3000
+reader-eval document.querySelector('button.attachment').click()
+wait 3000
+appearance dark
+wait 2000
+appearance light
+wait 1500
+keys j
+wait 1000
+click 720 500
+wait 1500
+click 100 450
+wait 1500
+dump-reader
+preview 1
+wait 2500
+keys escape
+wait 1000
+preview 2
+wait 2500
+keys escape
+wait 1000
+quit

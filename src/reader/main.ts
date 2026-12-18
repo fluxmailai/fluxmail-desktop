@@ -15,7 +15,7 @@
  * `highlightEmailMatches`. While it is open, every message shows expanded with its quotes open,
  * and the page reports the number of matches to the shell.
  */
-import type { MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
+import type { AttachmentInfo, MailMessage, MailThread, ReceivedAddress } from "../shared/contracts";
 import {
   applyContentScaling,
   buildEmailDocument,
@@ -64,6 +64,8 @@ type ShellMessage =
   | { type: "ready"; threadId: string }
   | { type: "error"; message: string }
   | { type: "save"; messageId: string; attachmentId: string }
+  /** The user clicked a PDF or an image, which the shell shows in a dialog. */
+  | { type: "preview"; messageId: string; attachmentId: string }
   /** The user clicked a label chip to take the label off the conversation. */
   | { type: "removeLabel"; label: string }
   /** What the page shows, for the shell's demos. */
@@ -502,14 +504,19 @@ function renderMessage(message: MailMessage, payload: RenderPayload): HTMLElemen
     for (const attachment of files) {
       const button = element("button", "attachment");
       button.type = "button";
-      button.title = `Save ${attachment.filename}`;
+      const preview = previewKind(attachment) !== undefined;
+      button.title = `${preview ? "Open" : "Save"} ${attachment.filename}`;
       button.innerHTML = PAPERCLIP;
       button.append(
         element("span", "name", attachment.filename),
         element("small", "size", formatBytes(attachment.sizeBytes)),
       );
       button.addEventListener("click", () =>
-        post({ type: "save", messageId: message.id, attachmentId: attachment.id }),
+        post({
+          type: preview ? "preview" : "save",
+          messageId: message.id,
+          attachmentId: attachment.id,
+        }),
       );
       list.append(button);
     }
@@ -577,6 +584,44 @@ const ELLIPSIS =
 /** Lucide's paperclip, as on the Electron app's attachment buttons. */
 const PAPERCLIP =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg>';
+
+const PREVIEW_TYPES = new Map<string, "pdf" | "image">([
+  ["application/pdf", "pdf"],
+  ["image/png", "image"],
+  ["image/jpeg", "image"],
+  ["image/jpg", "image"],
+  ["image/pjpeg", "image"],
+  ["image/gif", "image"],
+  ["image/webp", "image"],
+  ["image/bmp", "image"],
+  ["image/x-ms-bmp", "image"],
+  ["image/tiff", "image"],
+]);
+const PREVIEW_EXTENSIONS = new Map<string, "pdf" | "image">([
+  ["pdf", "pdf"],
+  ["png", "image"],
+  ["jpg", "image"],
+  ["jpeg", "image"],
+  ["gif", "image"],
+  ["webp", "image"],
+  ["bmp", "image"],
+  ["tif", "image"],
+  ["tiff", "image"],
+]);
+
+/**
+ * What the shell previews instead of saving: a PDF, or an image in a format it can draw, by the
+ * file's type, or by its name when the sender's mail app sent it as generic data. SVG isn't one,
+ * since a drawing can point at other files. Matches `preview_kind` in
+ * `native/src/app/preview.rs`.
+ */
+export function previewKind(
+  attachment: Pick<AttachmentInfo, "filename" | "mimeType">,
+): "pdf" | "image" | undefined {
+  const type = attachment.mimeType.split(";")[0]!.trim().toLowerCase();
+  const extension = /\.([^.]+)$/.exec(attachment.filename.trim().toLowerCase())?.[1] ?? "";
+  return PREVIEW_TYPES.get(type) ?? PREVIEW_EXTENSIONS.get(extension);
+}
 
 /** Matches `formatBytes` in the Electron reading pane. */
 export function formatBytes(bytes: number): string {

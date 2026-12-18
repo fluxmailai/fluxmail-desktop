@@ -640,21 +640,58 @@ describe("reader attachments", () => {
         disposition: "inline",
       },
       { id: "guide", filename: "guide.pdf", mimeType: "application/pdf", sizeBytes: 48_213 },
+      { id: "notes", filename: "notes.txt", mimeType: "text/plain", sizeBytes: 128 },
     ];
     return value;
   }
 
-  it("lists files as buttons that ask the shell to save them, leaving out inline images", async () => {
+  it("lists files as buttons, leaving out inline images", async () => {
     const reader = await loadReader();
     reader.render(payload({ thread: withAttachments() }));
     const buttons = [...document.querySelectorAll<HTMLButtonElement>("button.attachment")];
-    expect(buttons.map((button) => button.textContent)).toEqual(["guide.pdf47 KB"]);
-    buttons[0]!.click();
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "guide.pdf47 KB",
+      "notes.txt128 B",
+    ]);
+    expect(buttons.map((button) => button.title)).toEqual(["Open guide.pdf", "Save notes.txt"]);
+  });
+
+  it("asks the shell to preview a PDF and to save any other file", async () => {
+    const reader = await loadReader();
+    reader.render(payload({ thread: withAttachments() }));
+    const [pdf, notes] = document.querySelectorAll<HTMLButtonElement>("button.attachment");
+    pdf!.click();
+    notes!.click();
     expect(posted).toContainEqual({
-      type: "save",
+      type: "preview",
       messageId: "thread-1-message",
       attachmentId: "guide",
     });
+    expect(posted).toContainEqual({
+      type: "save",
+      messageId: "thread-1-message",
+      attachmentId: "notes",
+    });
+    expect(posted).not.toContainEqual(
+      expect.objectContaining({ type: "save", attachmentId: "guide" }),
+    );
+  });
+
+  it("previews PDFs and images by type, or by name when they arrive as generic data", async () => {
+    const { previewKind } = await import("../src/reader/main");
+    const kind = (filename: string, mimeType: string) => previewKind({ filename, mimeType });
+    expect(kind("guide", "application/pdf")).toBe("pdf");
+    expect(kind("guide", "Application/PDF; name=guide")).toBe("pdf");
+    expect(kind("Scan.PDF", "application/octet-stream")).toBe("pdf");
+    expect(kind(" scan.pdf ", "")).toBe("pdf");
+    expect(kind("mark.png", "image/png")).toBe("image");
+    expect(kind("photo", "IMAGE/JPEG")).toBe("image");
+    expect(kind("Photo.JPG", "application/octet-stream")).toBe("image");
+    expect(kind("loop.gif", "")).toBe("image");
+    expect(kind("drawing.svg", "image/svg+xml")).toBeUndefined();
+    expect(kind("photo.heic", "image/heic")).toBeUndefined();
+    expect(kind("notes.pdf.zip", "application/zip")).toBeUndefined();
+    expect(kind("constructor", "toString")).toBeUndefined();
   });
 
   it("shows a cid image once the shell has loaded it", async () => {

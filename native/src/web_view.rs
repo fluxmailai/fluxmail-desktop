@@ -271,11 +271,11 @@ impl WebView {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
-struct CGRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+pub(crate) struct CGRect {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 // SAFETY: Matches CoreGraphics' `CGRect`, which is four doubles on 64-bit macOS.
@@ -296,11 +296,11 @@ pub(crate) fn ns_string(text: &str) -> Retained<AnyObject> {
 }
 
 /// The ivar where the message handler and the navigation delegate keep the Rust value they own.
-const SENDER: &CStr = c"sender";
+pub(crate) const SENDER: &CStr = c"sender";
 
 /// Frees the `T` an object keeps in its `SENDER` ivar, then lets NSObject free the object. A
-/// handler or delegate goes away with its web view, so each composer's frees its own.
-extern "C" fn dealloc<T>(this: *mut AnyObject, _: Sel) {
+/// handler or delegate goes away with its view, so each composer's frees its own.
+pub(crate) extern "C" fn dealloc<T>(this: *mut AnyObject, _: Sel) {
     // SAFETY: AppKit calls this once, on an object of a class built below, whose ivar holds a
     // `Box<T>` written when it was made, or null.
     unsafe {

@@ -62,6 +62,13 @@ pub enum ReaderMessage {
         #[serde(rename = "attachmentId")]
         attachment_id: String,
     },
+    /// The user clicked a PDF or image attachment to show it in the preview dialog.
+    Preview {
+        #[serde(rename = "messageId")]
+        message_id: String,
+        #[serde(rename = "attachmentId")]
+        attachment_id: String,
+    },
     /// WebKit's content process ended, from a crash or memory pressure. The page is reloading,
     /// and posts `Loaded` again when it is back. The page never sends this one.
     #[serde(skip)]

@@ -12,7 +12,7 @@
 //! `clipboard <text>` (puts the text on the clipboard), `dump-clipboard` (logs the clipboard's
 //! text), `kill-reader` (ends WebKit's content process, as a crash would), `save <n>` (opens the
 //! save panel for the open conversation's nth file), `save-to <n> <path>` (saves it there without
-//! the panel), `click <x> <y>` (an AppKit click at that point
+//! the panel), `preview <n>` (opens that file in the preview dialog, or saves it if it isn't a PDF or an image), `click <x> <y>` (an AppKit click at that point
 //! in the window, in points from its top left corner, or two with `double-click`), `drag <x> <y> <to x> <to y>` (presses
 //! there, moves to the second point in steps and lets go), `settings` (opens Settings), `setting
 //! <name> <value>` (changes a setting as its control would, such as `setting dock-badge false` or
@@ -47,6 +47,7 @@ pub enum Step {
     FocusReader,
     KillReader,
     Save(usize),
+    Preview(usize),
     SaveTo(usize, std::path::PathBuf),
     Press(String),
     /// Sends the action of the menu bar item with each letter's Command shortcut.
@@ -243,6 +244,7 @@ fn parse(line: &str) -> Result<Step> {
         "focus-reader" => Step::FocusReader,
         "kill-reader" => Step::KillReader,
         "save" => Step::Save(argument.parse()?),
+        "preview" => Step::Preview(argument.parse()?),
         "save-to" => {
             let (index, path) = argument
                 .split_once(' ')

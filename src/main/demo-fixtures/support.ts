@@ -156,7 +156,15 @@ export const SUPPORT_THREADS: DemoThreadSpec[] = [
         from: SUPPORT_PERSON,
         at: { days: 0, time: "15:50" },
         isRead: false,
-        html: `<p>Our dashboards are showing data from 4 hours ago. Normally we see lag of a couple minutes. Status page shows all green. Workspace ID: ws_99kjQ.</p>`,
+        html: `<p>Our dashboards are showing data from 4 hours ago. Normally we see lag of a couple minutes. Status page shows all green. Workspace ID: ws_99kjQ.</p>
+<p>Screenshot attached.</p>`,
+        attachments: [
+          {
+            filename: "dashboard-screenshot.png",
+            mimeType: "image/png",
+            size: 8_722,
+          },
+        ],
       },
     ],
   },
