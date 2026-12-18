@@ -18,7 +18,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use base64::Engine as _;
@@ -61,6 +61,8 @@ const RESIZE_DURATION: Duration = Duration::from_millis(220);
 const MIN_WIDTH: f32 = 400.;
 /// The dialog's size while its file loads, or when it can't show it.
 const MESSAGE_SIZE: (f32, f32) = (480., 300.);
+/// The longest side of an image the preview can draw, the largest texture Metal holds.
+const MAX_IMAGE_SIDE: i32 = 16_384;
 /// The space PDFKit leaves around a page, and below the PDF view at the dialog's rounded
 /// corners.
 const PDF_MARGINS: f32 = 24.;
@@ -93,13 +95,16 @@ pub(super) struct AttachmentPreview {
     /// Takes keyboard input while the PDF loads, and when it can't be shown.
     focus: FocusHandle,
     serial: u64,
-    /// Set once the dialog shows: when its file has loaded, or after `LOAD_WAIT` without it.
-    appeared: bool,
+    /// When the dialog showed: when its file loaded, or after `LOAD_WAIT` without it.
+    appeared: Option<Instant>,
     /// Set once the dialog has grown to its full size, when a PDF can show.
     opened: bool,
     /// Counts the times the dialog has grown from the loading dialog's size to its file's, which
     /// it does when the file loads after the dialog showed.
     resizes: u64,
+    /// How far the loading dialog had grown in, as its scale and opacity, when the file loaded and
+    /// it began to grow to the file's size.
+    resize_from: (f32, f32),
     /// Set once the dialog has closed and is sinking away. It takes no input meanwhile.
     closing: bool,
 }
@@ -247,6 +252,8 @@ impl MailWindow {
                 PreviewKind::Image => "an image attachment",
             }
         );
+        // A preview that's open, as when a demo opens one over another, gives its image back.
+        self.drop_preview(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.preview = Some(AttachmentPreview {
@@ -258,9 +265,10 @@ impl MailWindow {
             state: PreviewState::Loading,
             focus,
             serial: NEXT_SERIAL.fetch_add(1, Ordering::Relaxed),
-            appeared: false,
+            appeared: None,
             opened: false,
             resizes: 0,
+            resize_from: (1., 1.),
             closing: false,
         });
         let serial = self.preview.as_ref().map_or(0, |preview| preview.serial);
@@ -270,7 +278,7 @@ impl MailWindow {
                 if this
                     .preview
                     .as_ref()
-                    .is_some_and(|preview| preview.serial == serial && !preview.appeared)
+                    .is_some_and(|preview| preview.serial == serial && preview.appeared.is_none())
                 {
                     this.appear_preview(OPEN_DURATION, window, cx);
                 }
@@ -284,7 +292,6 @@ impl MailWindow {
             .bridge
             .request::<String>("fluxmail:attachment:inline", request);
         let svg_renderer = cx.svg_renderer();
-        let (message_id, attachment_id) = (message_id.to_string(), attachment_id.to_string());
         cx.spawn_in(window, async move |this, cx| {
             let data = load
                 .await
@@ -306,7 +313,19 @@ impl MailWindow {
                             let format = image_format(&bytes).ok_or_else(|| {
                                 anyhow::anyhow!("the attachment isn't an image that can be shown")
                             })?;
-                            Image::from_bytes(format, bytes).to_image_data(svg_renderer)
+                            let image =
+                                Image::from_bytes(format, bytes).to_image_data(svg_renderer)?;
+                            // Metal can't hold a texture longer than this on a side, so GPUI
+                            // would draw nothing.
+                            let size = image.size(0);
+                            if size.width.0.max(size.height.0) > MAX_IMAGE_SIDE {
+                                anyhow::bail!(
+                                    "the image is {}×{}, larger than a texture can be",
+                                    size.width.0,
+                                    size.height.0
+                                );
+                            }
+                            Ok(image)
                         })
                         .await
                         .map_err(|error| {
@@ -318,9 +337,10 @@ impl MailWindow {
                 }),
             };
             this.update_in(cx, |this, window, cx| {
-                let current = this.preview.as_ref().is_some_and(|preview| {
-                    preview.message_id == message_id && preview.attachment_id == attachment_id
-                });
+                let current = this
+                    .preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.serial == serial);
                 if current {
                     this.show_preview(loaded, window, cx);
                 } else if let Loaded::Image(Ok(image)) = loaded {
@@ -339,8 +359,13 @@ impl MailWindow {
         let Some(preview) = &mut self.preview else {
             return;
         };
-        preview.appeared = true;
+        preview.appeared.get_or_insert_with(Instant::now);
         preview.opened = false;
+        // A click while the dialog waited for its file may have moved keyboard input to the
+        // reader. A PDF takes it once it shows.
+        if !matches!(preview.state, PreviewState::Pdf(_)) && !preview.closing {
+            window.focus(&preview.focus, cx);
+        }
         let serial = preview.serial;
         let resizes = preview.resizes;
         cx.notify();
@@ -374,9 +399,21 @@ impl MailWindow {
         let Some(preview) = &mut self.preview else {
             return;
         };
-        if !preview.appeared {
+        let Some(appeared) = preview.appeared else {
             self.appear_preview(OPEN_DURATION, window, cx);
-        } else if !preview.closing {
+            return;
+        };
+        if !preview.closing {
+            // The loading dialog may still be growing in, so the file's size grows from wherever
+            // it got to.
+            let shown = if cx.reduce_motion() {
+                1.
+            } else {
+                open_easing(
+                    (appeared.elapsed().as_secs_f32() / OPEN_DURATION.as_secs_f32()).min(1.),
+                )
+            };
+            preview.resize_from = (START_SCALE + (1. - START_SCALE) * shown, shown);
             preview.resizes += 1;
             self.appear_preview(RESIZE_DURATION, window, cx);
         }
@@ -461,7 +498,7 @@ impl MailWindow {
             return;
         };
         window.focus(&self.focus, cx);
-        if reduce_motion || !preview.appeared {
+        if reduce_motion || preview.appeared.is_none() {
             self.drop_preview(cx);
             return;
         }
@@ -529,9 +566,9 @@ impl MailWindow {
             window.drop_image(image).ok();
         }
         let preview = self.shown_preview()?;
-        // Until its file loads, or `LOAD_WAIT` passes, the dialog only holds keyboard input, so
-        // Escape still closes it.
-        if !preview.appeared {
+        // Until its file loads, or `LOAD_WAIT` passes, the dialog is an empty layer over the
+        // window that holds keyboard input, so Escape still closes it and nothing else takes it.
+        if preview.appeared.is_none() {
             return Some(
                 div()
                     .id("preview")
@@ -539,6 +576,8 @@ impl MailWindow {
                     .track_focus(&preview.focus)
                     .on_action(cx.listener(Self::close_preview))
                     .absolute()
+                    .inset_0()
+                    .occlude()
                     .into_any_element(),
             );
         }
@@ -551,6 +590,8 @@ impl MailWindow {
         let viewport = window.viewport_size();
         let (width, height) = dialog_size(&preview.state, viewport);
         let (from_width, from_height) = dialog_size(&PreviewState::Loading, viewport);
+        let (from_scale, from_opacity) = preview.resize_from;
+        let (from_width, from_height) = (from_width * from_scale, from_height * from_scale);
         let (message_id, attachment_id) =
             (preview.message_id.clone(), preview.attachment_id.clone());
         let save = secondary_button("save-preview", theme)
@@ -701,7 +742,8 @@ impl MailWindow {
                     if resizes > 0 && !closing {
                         return dialog
                             .w(px(from_width + (width - from_width) * delta))
-                            .h(px(from_height + (height - from_height) * delta));
+                            .h(px(from_height + (height - from_height) * delta))
+                            .opacity(from_opacity + (1. - from_opacity) * delta);
                     }
                     let scale = START_SCALE + (1. - START_SCALE) * shown(delta);
                     dialog

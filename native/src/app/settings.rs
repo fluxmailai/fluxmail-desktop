@@ -239,6 +239,9 @@ impl MailWindow {
         if self.bootstrap.is_none() || self.onboarding() {
             return;
         }
+        // From the app menu, Settings takes the place of an attachment preview, as the composer
+        // does.
+        self.drop_preview(cx);
         self.settings.open = true;
         window.focus(&self.settings.focus, cx);
         cx.notify();
