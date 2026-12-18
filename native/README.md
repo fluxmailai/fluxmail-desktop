@@ -70,7 +70,7 @@ pnpm native:package
 
 This generates the third-party notices, builds the sidecar, the reader and the compose editor, compiles a release build and wraps it in `native/target/release/Fluxmail.app`. Don't start that bundle to try something: a release build ignores the test profile and fake mail, so it opens your real accounts. To launch one safely, set `HOME` and `FLUXMAIL_DATA_DIR` to an empty folder, as the release verifier does.
 
-The release bundle has the bundle identifier `ai.fluxmail.desktop` and the executable name `Fluxmail`, which the Electron app had, so an Electron install takes it as its next update and keeps its profile. Never change them. A debug bundle is `Fluxmail Dev.app` with its own identifier. `bundle.sh` refuses a Node or shell binary that needs a newer macOS than the app's minimum, macOS 13.0, because an update reaches every Mac the installed app runs on.
+The release bundle has the bundle identifier `ai.fluxmail.desktop` and the executable name `Fluxmail`, which the Electron app had, so an Electron install takes it as its next update and keeps its profile. Never change them. A debug bundle is `Fluxmail Dev.app` with its own identifier. `bundle.sh` refuses a Node or shell binary that needs a newer macOS than the app's minimum, macOS 13.5, because an update reaches every Mac the installed app runs on.
 
 `native/scripts/bundle.sh` makes both bundles. A bundle holds everything the shell needs, so it runs without the repository or a Node install:
 

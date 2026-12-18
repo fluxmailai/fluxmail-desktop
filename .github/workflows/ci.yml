@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
-          node-version: 22.22.2
+          node-version: 24.24.0
           package-manager-cache: false
       # package.json holds the pnpm version, so the key changes with it.
       - name: Restore node_modules
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
-          node-version: 22.22.2
+          node-version: 24.24.0
           package-manager-cache: false
       # The static job saves this cache on main.
       - name: Restore node_modules
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
-          node-version: 22.22.2
+          node-version: 24.24.0
           package-manager-cache: false
       # A hit restores node_modules after install scripts have run, so the
       # install is skipped.
@@ -195,7 +195,7 @@ jobs:
           filter: blob:none
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.22.2
+          node-version: 24.24.0
           package-manager-cache: false
       # Anything but a clean `false` from the script, such as a crash, runs the job. Without
       # rename detection, a moved file is listed at its old path too.
@@ -231,7 +231,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
-          node-version: 22.22.2
+          node-version: 24.24.0
           package-manager-cache: false
       # The test job's node_modules, which it saves on main.
       - name: Restore node_modules
