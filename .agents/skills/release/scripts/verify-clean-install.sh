@@ -19,7 +19,8 @@ if [[ ! -f "$repository_root/package.json" || ! -f "$repository_root/pnpm-lock.y
   exit 1
 fi
 
-git -C "$repository_root" diff --check
+# Staged and unstaged changes, both of which the candidate gets.
+git -C "$repository_root" diff --check HEAD
 
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/fluxmail-clean-install.XXXXXX")"
 candidate_root="$temporary_root/repository"
@@ -30,7 +31,12 @@ cleanup() {
 trap cleanup EXIT
 
 git clone --quiet --no-hardlinks "$repository_root" "$candidate_root"
-git -C "$repository_root" diff --binary HEAD | git -C "$candidate_root" apply --whitespace=nowarn
+# The uncommitted changes, if any. git apply refuses an empty patch, so a clean tree skips it.
+changes="$temporary_root/changes.patch"
+git -C "$repository_root" diff --binary HEAD > "$changes"
+if [[ -s "$changes" ]]; then
+  git -C "$candidate_root" apply --whitespace=nowarn "$changes"
+fi
 
 while IFS= read -r -d '' candidate_file; do
   mkdir -p "$candidate_root/$(dirname "$candidate_file")"
