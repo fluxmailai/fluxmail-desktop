@@ -113,9 +113,20 @@ export function feedRelease(feed: unknown): FeedRelease {
   };
 }
 
-/** The macOS version this Mac runs, as `sw_vers` reports it. */
-async function macosVersion(): Promise<string> {
-  const { stdout } = await run("/usr/bin/sw_vers", ["-productVersion"]);
+export type VersionReader = (
+  command: string,
+  args: string[],
+  options: { env: NodeJS.ProcessEnv },
+) => Promise<{ stdout: string }>;
+
+/**
+ * The macOS version this Mac runs, as `sw_vers` reports it. With `SYSTEM_VERSION_COMPAT=1`, which
+ * some people set for older Python tools, macOS 11 and later report 10.16, so it's left out.
+ */
+export async function macosVersion(read: VersionReader = run): Promise<string> {
+  const env = { ...process.env };
+  delete env.SYSTEM_VERSION_COMPAT;
+  const { stdout } = await read("/usr/bin/sw_vers", ["-productVersion"], { env });
   const version = stdout.trim();
   if (!/^\d+(\.\d+){0,2}$/.test(version)) throw new Error("macOS didn't report its version.");
   return version;
@@ -220,9 +231,17 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
       return;
     }
     const minimum = release.minimumSystemVersion;
-    if (minimum && isNewerVersion(minimum, await this.systemVersion())) {
-      this.emit("update-unsupported", release.version, minimum);
-      return;
+    if (minimum) {
+      // A Mac whose version can't be read updates as it did before releases named a minimum,
+      // rather than never updating again.
+      const system = await this.systemVersion().catch((error: unknown) => {
+        console.warn(`Fluxmail couldn't read the macOS version: ${String(error)}`);
+        return undefined;
+      });
+      if (system && isNewerVersion(minimum, system)) {
+        this.emit("update-unsupported", release.version, minimum);
+        return;
+      }
     }
     // Checked before anything downloads, so a build that can't update never fetches one.
     const requirement = await this.designatedRequirement();

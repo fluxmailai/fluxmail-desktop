@@ -15,6 +15,7 @@ import {
   feedRelease,
   INSTALL_SCRIPT,
   isNewerVersion,
+  macosVersion,
   NativeUpdateClient,
   type Runner,
 } from "../src/sidecar/native-updater";
@@ -189,6 +190,28 @@ describe("native updates", () => {
       await check.settled();
       expect(check.events).toEqual(["available", "downloaded"]);
     }
+  });
+
+  it("updates as before when the macOS version can't be read", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const check = client({ feedBody: feed("1.3.0", "13.5") });
+    check.systemVersion.mockRejectedValueOnce(new Error("sw_vers failed"));
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.errors).toEqual([]);
+    expect(check.events).toEqual(["available", "downloaded"]);
+  });
+
+  it("reads the real macOS version even when old tools asked for 10.16", async () => {
+    vi.stubEnv("SYSTEM_VERSION_COMPAT", "1");
+    const read = vi.fn(
+      async (_command: string, _args: string[], options: { env: NodeJS.ProcessEnv }) => ({
+        stdout: options.env.SYSTEM_VERSION_COMPAT === "1" ? "10.16\n" : "14.6.1\n",
+      }),
+    );
+    await expect(macosVersion(read)).resolves.toBe("14.6.1");
+    expect(read).toHaveBeenCalledWith("/usr/bin/sw_vers", ["-productVersion"], expect.anything());
+    await expect(macosVersion(async () => ({ stdout: "unknown\n" }))).rejects.toThrow();
   });
 
   it("only asks for the macOS version when the feed names a minimum", async () => {

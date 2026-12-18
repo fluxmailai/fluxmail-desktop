@@ -20,6 +20,8 @@ export async function minimumSystemVersion() {
  * The feed in Squirrel.Mac's JSON format. Each release also names the oldest macOS it runs on,
  * beside its version, where Squirrel.Mac doesn't read, so the native updater can skip a release
  * the Mac can't open. Squirrel.Mac reads only `version` and `updateTo` from a release.
+ * Electron installs (0.11 and earlier) and native ones before 0.14 don't check it, so a release
+ * that raises the minimum still reaches those on an older macOS, and won't open there.
  */
 export function renderUpdateManifest(tag, arch, publishedAt, minimumMacos) {
   const version = tag.replace(/^v/, "");

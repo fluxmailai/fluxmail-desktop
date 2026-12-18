@@ -102,7 +102,8 @@ export class DesktopUpdater {
         version,
         minimumSystemVersion,
       });
-      this.setStatus(unsupported.success ? unsupported.data : { state: "current" });
+      // A newer version exists, so a status that doesn't validate never says this one is current.
+      this.setStatus(unsupported.success ? unsupported.data : { state: "idle" });
     });
     this.client.on("update-downloaded", (_event, _releaseNotes, releaseName) => {
       this.manualCheck = false;

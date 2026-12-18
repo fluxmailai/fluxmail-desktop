@@ -83,6 +83,14 @@ describe("DesktopUpdater", () => {
     expect(client.checkForUpdates).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't call itself current when an unsupported update's details don't validate", () => {
+    const { client, updater } = createUpdater();
+    updater.start();
+
+    client.emit("update-unsupported", "x".repeat(65), "13.5");
+    expect(updater.status).toEqual({ state: "idle" });
+  });
+
   it("leaves out a release name that is not a short version", () => {
     const { client, updater } = createUpdater();
     updater.start();
