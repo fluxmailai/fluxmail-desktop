@@ -23,9 +23,9 @@ if [ "$profile" = "debug" ]; then
 fi
 # The shell reports the desktop app's version, which releases bump in package.json.
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$root/package.json" | head -1)"
-# The oldest macOS the bundle supports, which the Electron app also declared. An update reaches
-# every Mac the installed app runs on, so nothing in the bundle may need a newer one.
-minimum_macos="13.0"
+# The oldest macOS the bundle supports. Official Node 24 builds need macOS 13.5. An update
+# reaches every Mac the installed app runs on, so nothing in the bundle may need a newer one.
+minimum_macos="13.5"
 
 fail() {
   echo "bundle.sh: $*" >&2
@@ -58,9 +58,13 @@ minimum_of() {
     legacy && $1 == "version" { print $2; exit }
   '
 }
-# Whether version $1 is at most version $2, comparing each part as a number.
+# Whether version $1 is at most version $2, comparing each part as a number. Both are padded to
+# three parts first, so 13.5.0 and 13.5 compare as equal.
 at_most() {
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
+  local first second
+  first="$(printf '%s.0.0' "$1" | cut -d. -f1-3)"
+  second="$(printf '%s.0.0' "$2" | cut -d. -f1-3)"
+  [ "$(printf '%s\n%s\n' "$first" "$second" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$first" ]
 }
 # Only a release bundle ships, so a debug bundle can carry a newer Node.
 if [ "$profile" = "release" ]; then
@@ -68,7 +72,7 @@ if [ "$profile" = "release" ]; then
     needs="$(minimum_of "$binary")"
     [ -n "$needs" ] || fail "couldn't read the macOS version $binary needs."
     at_most "$needs" "$minimum_macos" ||
-      fail "$binary needs macOS $needs, but the app supports macOS $minimum_macos. Use a build for macOS $minimum_macos or earlier, such as Node 22 from nodejs.org."
+      fail "$binary needs macOS $needs, but the app supports macOS $minimum_macos. Use a build for macOS $minimum_macos or earlier, such as Node 24 from nodejs.org."
   done
 fi
 

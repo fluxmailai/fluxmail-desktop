@@ -40,7 +40,9 @@
       enabled: false,
     },
     {
-      // These match the minimum Node.js version Fluxmail requires.
+      // The release bundles the Node.js that setup-node installs. A new Node
+      // release can need a newer macOS than the app supports, so update these
+      // by hand and check the release build.
       matchDepNames: ["node"],
       matchDepTypes: ["engines", "uses-with"],
       enabled: false,

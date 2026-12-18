@@ -35,7 +35,7 @@ pnpm native:package
 bash native/scripts/make.sh
 ```
 
-The bundle carries the Node on `PATH`. Use the official Node 22 build from nodejs.org that `.github/workflows/release.yml` installs. `bundle.sh` refuses a Node that links libraries outside macOS, such as Homebrew's, or that needs a newer macOS than the app supports.
+The bundle carries the Node on `PATH`. Use the official Node 24 build from nodejs.org that `.github/workflows/release.yml` installs. `bundle.sh` refuses a Node that links libraries outside macOS, such as Homebrew's, or that needs a newer macOS than the app supports.
 
 ## Verify the app bundles
 
