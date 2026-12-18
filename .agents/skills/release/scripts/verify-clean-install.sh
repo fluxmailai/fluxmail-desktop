@@ -19,7 +19,8 @@ if [[ ! -f "$repository_root/package.json" || ! -f "$repository_root/pnpm-lock.y
   exit 1
 fi
 
-git -C "$repository_root" diff --check
+# Staged and unstaged changes, both of which the candidate gets.
+git -C "$repository_root" diff --check HEAD
 
 temporary_root="$(mktemp -d "${TMPDIR:-/tmp}/fluxmail-clean-install.XXXXXX")"
 candidate_root="$temporary_root/repository"
