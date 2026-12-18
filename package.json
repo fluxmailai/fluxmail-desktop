@@ -23,7 +23,7 @@
     "native:capture": "bash native/scripts/capture.sh"
   },
   "dependencies": {
-    "@fluxmail/core": "0.35.2",
+    "@fluxmail/core": "0.37.0",
     "@tiptap/core": "^3.35.1",
     "@tiptap/extension-link": "^3.35.1",
     "@tiptap/extension-underline": "^3.35.1",
@@ -31,7 +31,7 @@
     "better-sqlite3": "13.2.0",
     "colord": "^2.14.1",
     "dompurify": "^3.5.1",
-    "fluxmail": "0.35.2",
+    "fluxmail": "0.37.0",
     "google-auth-library": "11.3.4",
     "lucide": "1.88.0",
     "parse5": "8.1.1",
