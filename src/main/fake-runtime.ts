@@ -33,6 +33,12 @@ import { replyRecipients } from "../shared/reply-recipients";
 import { readableSnippet, withReadableSnippet } from "../shared/snippet";
 import { threadParticipants } from "../shared/thread-participants";
 import { buildQuotedReplyBody } from "./quoted-reply";
+import {
+  BRAND_GUIDE_PDF,
+  DASHBOARD_SCREENSHOT_PNG,
+  RECEIPT_PDF,
+  samplePdf,
+} from "./fake-attachments";
 import { DEAL_ALERT_BANNER, DEAL_ALERT_HTML } from "./fake-deal-alert";
 import { DEMO_ALIAS_EMAIL, gmailSnippet } from "./demo-fixtures/helpers";
 import {
@@ -111,7 +117,7 @@ const e2eMessages: Message[] = [
         id: "receipt-pdf",
         filename: "receipt.pdf",
         mimeType: "application/pdf",
-        sizeBytes: 128,
+        sizeBytes: RECEIPT_PDF.sizeBytes,
       },
     ],
   },
@@ -169,7 +175,22 @@ const e2eMessages: Message[] = [
         id: "brand-guide",
         filename: "brand-guide.pdf",
         mimeType: "application/pdf",
-        sizeBytes: 48_213,
+        sizeBytes: BRAND_GUIDE_PDF.sizeBytes,
+      },
+      {
+        // Its content is a few bytes of text (`fakeAttachmentContent`), so the PDF preview says it
+        // can't show it (`native/demos/attachment-preview.txt`).
+        id: "brand-scan",
+        filename: "damaged-scan.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 4,
+      },
+      {
+        // Also a few bytes of text, so the image preview says it can't show it.
+        id: "brand-photo",
+        filename: "damaged-photo.jpg",
+        mimeType: "image/jpeg",
+        sizeBytes: 4,
       },
     ],
   },
@@ -224,6 +245,11 @@ const e2eMessages: Message[] = [
 /** Attachment contents other than the default `test`, by attachment ID. */
 const fakeAttachmentContent: Record<string, string> = {
   "deal-banner": DEAL_ALERT_BANNER.base64,
+  "brand-guide": BRAND_GUIDE_PDF.base64,
+  "receipt-pdf": RECEIPT_PDF.base64,
+  "brand-scan": Buffer.from("test").toString("base64"),
+  "brand-photo": Buffer.from("test").toString("base64"),
+  "demo-thread-support-008-att1-1": DASHBOARD_SCREENSHOT_PNG.base64,
   // A 48×48 blue and white checkerboard PNG.
   "brand-mark":
     "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAU0lEQVR42u3WsQ0AIAgEQIZxFtd0RRNbCxfA0lhwCSUJVz0frY905trpvN4PICCgcqBfh2/7QEBA9UCSGggISB/yOoCA9CFJDQQEpA95HUBApUEHnKGVADV94McAAAAASUVORK5CYII=",
@@ -943,19 +969,21 @@ export class FakeFluxmailRuntime {
     meta: { filename: string; mimeType: string };
     content: Buffer;
   }> {
-    const attachment = this.messages
-      .find((message) => message.id === messageId)
-      ?.attachments?.find((candidate) => candidate.id === attachmentId);
-    return {
-      meta: {
-        filename: attachment?.filename ?? "attachment.bin",
-        mimeType: attachment?.mimeType ?? "application/octet-stream",
-      },
-      content:
-        attachmentId in fakeAttachmentContent
-          ? Buffer.from(fakeAttachmentContent[attachmentId]!, "base64")
-          : Buffer.from("test"),
-    };
+    // Lets a check see what a slow download looks like, such as the attachment preview's loading
+    // dialog.
+    const delay = Number(process.env.FLUXMAIL_DESKTOP_FAKE_ATTACHMENT_DELAY_MS ?? 0);
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+    const message = this.messages.find((candidate) => candidate.id === messageId);
+    const attachment = message?.attachments?.find((candidate) => candidate.id === attachmentId);
+    const filename = attachment?.filename ?? "attachment.bin";
+    const mimeType = attachment?.mimeType ?? "application/octet-stream";
+    let content: Buffer = Buffer.from("test");
+    if (attachmentId in fakeAttachmentContent) {
+      content = Buffer.from(fakeAttachmentContent[attachmentId]!, "base64");
+    } else if (mimeType === "application/pdf") {
+      content = samplePdf(filename, message?.subject ?? "");
+    }
+    return { meta: { filename, mimeType }, content };
   }
 
   async refresh(

@@ -111,6 +111,38 @@ describe("desktop demo fixtures", () => {
     expect(runtime.unreadCount()).toBeGreaterThan(1);
   });
 
+  it("serves a real file for every PDF and image attachment in the demo inbox", async () => {
+    const runtime = new FakeFluxmailRuntime({
+      analytics: {} as DesktopAnalytics,
+      onCacheChanged() {},
+      onLicenseChanged() {},
+    });
+    const files = buildDemoMessages().flatMap((message) =>
+      (message.attachments ?? [])
+        .filter((attachment) => /^(application\/pdf|image\/)/.test(attachment.mimeType))
+        .map((attachment) => ({ message, attachment })),
+    );
+
+    expect(files.filter(({ attachment }) => attachment.mimeType.startsWith("image/"))).toHaveLength(
+      1,
+    );
+    expect(files.length).toBeGreaterThan(5);
+    for (const { message, attachment } of files) {
+      const { content } = await runtime.attachment(message.accountId, message.id, attachment.id);
+      const text = content.toString("latin1");
+      if (attachment.mimeType === "image/png") {
+        expect(content.subarray(0, 8)).toEqual(
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        );
+        expect(content).toHaveLength(attachment.sizeBytes);
+      } else {
+        expect(text.startsWith("%PDF-")).toBe(true);
+        expect(text).toContain(`(${attachment.filename})`);
+        expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
+      }
+    }
+  });
+
   it("shows scheduled drafts until they are canceled", async () => {
     vi.useFakeTimers();
     vi.setSystemTime("2026-07-23T12:00:00.000Z");

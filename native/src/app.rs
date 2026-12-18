@@ -33,6 +33,7 @@ mod find;
 mod labels;
 mod menu;
 mod panes;
+mod preview;
 mod reply;
 mod row_actions;
 mod row_menu;
@@ -54,6 +55,7 @@ pub use find::FindInConversation;
 use menu::Menu;
 pub use menu::{CloseMenu, KEY_CONTEXT as MENU_KEY_CONTEXT};
 pub use panes::{Panes, ToggleSidebar};
+pub use preview::{ClosePreview, KEY_CONTEXT as PREVIEW_KEY_CONTEXT};
 use search::Suggestions;
 use selection::CheckState;
 use settings::Settings;
@@ -258,6 +260,10 @@ pub struct MailWindow {
     view_syncing: bool,
     /// The find bar, while find in the conversation is open.
     find: Option<find::FindBar>,
+    /// A PDF or image attachment shown in a dialog over the window.
+    preview: Option<preview::AttachmentPreview>,
+    /// Images from closed previews, which leave GPUI's texture atlas on the next frame.
+    released_preview_images: Vec<std::sync::Arc<gpui::RenderImage>>,
     /// The panes' widths and which are hidden.
     panes: panes::PaneLayout,
     /// The file the layout saves to.
@@ -437,6 +443,8 @@ impl MailWindow {
             }),
             view_syncing: false,
             find: None,
+            preview: None,
+            released_preview_images: Vec::new(),
             update_status: Default::default(),
             prefetch: Task::ready(()),
             panes: panes.layout,
@@ -504,6 +512,7 @@ impl MailWindow {
             reader.set_dark_mode(theme.dark);
         }
         self.theme = theme;
+        self.update_preview_theme(cx);
         self.search
             .update(cx, |search, cx| search.set_theme(theme, cx));
         self.settings.set_theme(theme, cx);
@@ -689,6 +698,11 @@ impl MailWindow {
                     Step::Save(index) => {
                         if let Some((message, attachment)) = this.demo_attachment(index) {
                             this.save_attachment(&message, &attachment, cx);
+                        }
+                    }
+                    Step::Preview(index) => {
+                        if let Some((message, attachment)) = this.demo_attachment(index) {
+                            this.preview_attachment(&message, &attachment, window, cx);
                         }
                     }
                     Step::SaveTo(index, path) => {
@@ -921,6 +935,22 @@ impl MailWindow {
                 message_id,
                 attachment_id,
             } => self.save_attachment(&message_id, &attachment_id, cx),
+            // The PDF view needs the window, which is busy with the page's message.
+            ReaderMessage::Preview {
+                message_id,
+                attachment_id,
+            } => {
+                let (handle, entity) = (self.window, cx.entity());
+                cx.defer(move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.preview_attachment(&message_id, &attachment_id, window, cx)
+                            })
+                        })
+                        .ok();
+                });
+            }
             // The reloaded page posts `Loaded`, which shows the open conversation again.
             ReaderMessage::Ended => {
                 if let Some(reader) = &mut self.reader {
@@ -1574,6 +1604,7 @@ impl MailWindow {
         self.finished_draft = None;
         self.forget_undone_draft();
         self.drop_find(cx);
+        self.drop_preview(cx);
         self.selected = None;
         self.open_summary = None;
         self.open_thread = None;
@@ -1595,6 +1626,7 @@ impl MailWindow {
         if switching {
             self.reply_context = None;
             self.drop_find(cx);
+            self.drop_preview(cx);
             if self
                 .pending_reply
                 .as_ref()
@@ -2901,6 +2933,7 @@ impl Render for MailWindow {
                     .child(self.render_reading_pane(cx))
                     .children(self.render_pane_handles(widths, cx))
                     .children(self.render_pane_drag(cx))
+                    .children(self.render_preview(window, cx))
                     .children(self.render_settings(window, cx))
                     .children(account_setup)
                     .children(self.composer.as_ref().map(|(composer, _)| composer.clone()))

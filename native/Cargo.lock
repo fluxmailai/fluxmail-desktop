@@ -1216,6 +1216,7 @@ name = "fluxmail-native"
 version = "0.13.0"
 dependencies = [
  "anyhow",
+ "base64",
  "block2 0.6.2",
  "chrono",
  "env_logger",

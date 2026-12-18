@@ -18,7 +18,7 @@ use super::{MailWindow, compose::Composer, toasts::cubic_bezier};
 pub(super) const DURATION: Duration = Duration::from_millis(160);
 /// How much longer a closing composer stays than its animation takes. The animation starts when
 /// the composer is next drawn, a frame or so after it closes, and its last frame must show.
-const SETTLE: Duration = Duration::from_millis(34);
+pub(super) const SETTLE: Duration = Duration::from_millis(34);
 /// The height of the reply under the conversation.
 pub(super) const REPLY_HEIGHT: f32 = 330.;
 /// The height of the row of Reply and Forward buttons, which a reply rises from and sinks into.
