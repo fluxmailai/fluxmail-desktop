@@ -111,6 +111,9 @@ for demo in "$@"; do
     updates)
       extra=(FLUXMAIL_DESKTOP_FAKE_UPDATES=current,available FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS=1500)
       ;;
+    update-unsupported)
+      extra=(FLUXMAIL_DESKTOP_FAKE_UPDATES=current,unsupported FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS=1500)
+      ;;
     delete-forever)
       extra=(FLUXMAIL_DESKTOP_FAKE_PERMANENT_DELETE=1)
       ;;

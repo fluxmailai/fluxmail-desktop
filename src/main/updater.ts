@@ -10,6 +10,11 @@ export interface UpdateClient {
   on(event: "error", listener: (error: Error) => void): unknown;
   on(event: "update-available", listener: () => void): unknown;
   on(event: "update-not-available", listener: () => void): unknown;
+  /** A newer version needs a newer macOS. Only the native app's client reports this. */
+  on(
+    event: "update-unsupported",
+    listener: (version: string, minimumSystemVersion: string) => void,
+  ): unknown;
   on(
     event: "update-downloaded",
     listener: (event: unknown, releaseNotes: string, releaseName: string) => void,
@@ -88,6 +93,16 @@ export class DesktopUpdater {
     this.client.on("update-not-available", () => {
       this.manualCheck = false;
       if (!this.ready) this.setStatus({ state: "current" });
+    });
+    this.client.on("update-unsupported", (version, minimumSystemVersion) => {
+      this.manualCheck = false;
+      if (this.ready) return;
+      const unsupported = updateStatusSchema.safeParse({
+        state: "unsupported",
+        version,
+        minimumSystemVersion,
+      });
+      this.setStatus(unsupported.success ? unsupported.data : { state: "current" });
     });
     this.client.on("update-downloaded", (_event, _releaseNotes, releaseName) => {
       this.manualCheck = false;

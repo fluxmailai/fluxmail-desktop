@@ -1,0 +1,12 @@
+# Runs the updater with its fake client, which finds version 99.0.0 that needs macOS 99.0. Start
+# with FLUXMAIL_DESKTOP_FAKE_UPDATES=current,unsupported and FLUXMAIL_DESKTOP_FAKE_UPDATE_DELAY_MS=1500:
+# the first check finds nothing, and Check for updates shows that the new version needs a newer
+# macOS, without downloading it or offering Restart to update.
+wait 4000
+settings
+wait 500
+scroll-settings 2000
+wait 300
+check-for-updates
+wait 3500
+quit

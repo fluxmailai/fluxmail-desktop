@@ -26,10 +26,16 @@ const ZIP_URL =
 const REQUIREMENT =
   'identifier "ai.fluxmail.desktop" and anchor apple generic and certificate leaf[subject.OU] = TEAM1234';
 
-function feed(version = "1.3.0") {
+function feed(version = "1.3.0", minimumSystemVersion?: string) {
   return {
     currentRelease: version,
-    releases: [{ version, updateTo: { version, name: version, url: ZIP_URL } }],
+    releases: [
+      {
+        version,
+        ...(minimumSystemVersion ? { minimumSystemVersion } : {}),
+        updateTo: { version, name: version, url: ZIP_URL },
+      },
+    ],
   };
 }
 
@@ -61,6 +67,8 @@ describe("native updates", () => {
     recheckFails?: boolean;
     verifyFails?: boolean;
     version?: string;
+    /** The macOS the Mac runs. */
+    macos?: string;
   }) {
     const fetch = vi.fn(async (url: string | URL | Request) =>
       String(url) === FEED_URL
@@ -81,6 +89,7 @@ describe("native updates", () => {
       return { stdout: "" };
     });
     const startInstaller = vi.fn();
+    const systemVersion = vi.fn(async () => options.macos ?? "26.2");
     const runSync = vi.fn((_command: string, args: string[]) => {
       if (options.recheckFails && args.some((arg) => arg.startsWith("-R="))) {
         throw new Error("a sealed resource is missing or invalid");
@@ -95,6 +104,7 @@ describe("native updates", () => {
       run,
       runSync,
       startInstaller,
+      systemVersion,
     });
     updates.setFeedURL({ url: FEED_URL });
     const events: string[] = [];
@@ -102,6 +112,9 @@ describe("native updates", () => {
     let downloadedName: unknown;
     updates.on("update-available", () => events.push("available"));
     updates.on("update-not-available", () => events.push("not-available"));
+    updates.on("update-unsupported", (version: string, minimum: string) =>
+      events.push(`unsupported ${version} on macOS ${minimum}`),
+    );
     updates.on("update-downloaded", (_event, _notes, name) => {
       events.push("downloaded");
       downloadedName = name;
@@ -119,6 +132,7 @@ describe("native updates", () => {
       run,
       runSync,
       startInstaller,
+      systemVersion,
       events,
       errors,
       settled,
@@ -149,6 +163,40 @@ describe("native updates", () => {
       }),
     ).toThrow();
     expect(feedRelease(feed())).toEqual({ version: "1.3.0", name: "1.3.0", url: ZIP_URL });
+  });
+
+  it("reads the oldest macOS a release opens on, when the feed names one", () => {
+    expect(feedRelease(feed("1.3.0", "13.5")).minimumSystemVersion).toBe("13.5");
+    // Squirrel.Mac never reads it there, so Electron installs parse the feed as before.
+    expect(feed("1.3.0", "13.5").releases[0]!.updateTo).not.toHaveProperty("minimumSystemVersion");
+    expect(feedRelease(feed("1.3.0", "macOS 13")).minimumSystemVersion).toBeUndefined();
+  });
+
+  it("doesn't download a release that needs a newer macOS", async () => {
+    const check = client({ feedBody: feed("1.3.0", "13.10"), macos: "13.5.2" });
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.errors).toEqual([]);
+    expect(check.events).toEqual(["unsupported 1.3.0 on macOS 13.10"]);
+    expect(check.fetch).toHaveBeenCalledTimes(1);
+    expect(check.run).not.toHaveBeenCalled();
+  });
+
+  it("downloads a release whose minimum macOS the Mac meets", async () => {
+    for (const macos of ["13.5", "13.5.0", "14.0"]) {
+      const check = client({ feedBody: feed("1.3.0", "13.5"), macos });
+      check.updates.checkForUpdates();
+      await check.settled();
+      expect(check.events).toEqual(["available", "downloaded"]);
+    }
+  });
+
+  it("only asks for the macOS version when the feed names a minimum", async () => {
+    const check = client({});
+    check.updates.checkForUpdates();
+    await check.settled();
+    expect(check.events).toEqual(["available", "downloaded"]);
+    expect(check.systemVersion).not.toHaveBeenCalled();
   });
 
   it("reports no update when the feed's release isn't newer", async () => {

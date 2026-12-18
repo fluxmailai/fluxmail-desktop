@@ -26,7 +26,7 @@ esac
 
 artifact_root="$(cd "$artifact_root" && pwd -P)"
 
-for required_command in awk codesign ditto file find grep hdiutil jq pgrep pkill sed shasum stat unzip; do
+for required_command in awk codesign ditto file find grep hdiutil jq pgrep pkill plutil sed shasum stat unzip; do
   if ! command -v "$required_command" >/dev/null 2>&1; then
     echo "Required command is unavailable: $required_command" >&2
     exit 1
@@ -399,6 +399,13 @@ for architecture in arm64 x64; do
     '.currentRelease == $version and .releases[0].version == $version and .releases[0].updateTo.url == $url' \
     "$manifest_path" >/dev/null; then
     echo "Update manifest does not match Fluxmail ${version}: $manifest_path" >&2
+    exit 1
+  fi
+  # The native updater skips a release whose minimum macOS is newer than the Mac's, so the
+  # manifest must name the minimum the app itself declares.
+  bundle_minimum="$(plutil -extract LSMinimumSystemVersion raw "$verification_root/zip-$architecture/Fluxmail.app/Contents/Info.plist")"
+  if ! jq -e --arg minimum "$bundle_minimum" '.releases[0].minimumSystemVersion == $minimum' "$manifest_path" >/dev/null; then
+    echo "Update manifest's minimum macOS differs from the ${architecture} app's ($bundle_minimum): $manifest_path" >&2
     exit 1
   fi
 done

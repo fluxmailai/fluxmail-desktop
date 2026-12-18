@@ -28,6 +28,12 @@ pub(super) enum UpdateStatus {
     Failed {
         stage: String,
     },
+    /// A newer version needs a newer macOS than this Mac runs, so it wasn't downloaded.
+    Unsupported {
+        version: String,
+        #[serde(rename = "minimumSystemVersion")]
+        minimum_system_version: String,
+    },
 }
 
 impl UpdateStatus {
@@ -55,6 +61,12 @@ impl UpdateStatus {
                 "Fluxmail couldn't check for updates. Check your internet connection and try again."
                     .into()
             }
+            Self::Unsupported {
+                version,
+                minimum_system_version,
+            } => format!(
+                "Version {version} needs macOS {minimum_system_version} or later. Update macOS to install it."
+            ),
         }
     }
 
@@ -197,6 +209,15 @@ mod tests {
         assert_eq!(
             status(json!({ "state": "failed", "stage": "download" })).message(),
             "Fluxmail couldn't download the update. Try again later."
+        );
+        assert_eq!(
+            status(json!({
+                "state": "unsupported",
+                "version": "99.0.0",
+                "minimumSystemVersion": "13.5"
+            }))
+            .message(),
+            "Version 99.0.0 needs macOS 13.5 or later. Update macOS to install it."
         );
         assert_eq!(
             status(json!({ "state": "checking" })).busy_label(),

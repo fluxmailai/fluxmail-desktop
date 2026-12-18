@@ -540,6 +540,12 @@ export const updateStatusSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("downloading") }),
   z.object({ state: z.literal("ready"), version: z.string().min(1).max(64).optional() }),
   z.object({ state: z.literal("failed"), stage: z.enum(["check", "download"]) }),
+  // A newer version needs a newer macOS than the Mac runs, so it isn't downloaded.
+  z.object({
+    state: z.literal("unsupported"),
+    version: z.string().min(1).max(64),
+    minimumSystemVersion: z.string().regex(/^\d+(\.\d+){0,2}$/),
+  }),
 ]);
 export type UpdateStatus = z.infer<typeof updateStatusSchema>;
 

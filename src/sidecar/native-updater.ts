@@ -6,7 +6,8 @@
  * requirement names its own code hash, so it never accepts an update.
  *
  * Installing starts a detached script that waits for the shell to quit, swaps the bundles, and
- * opens the new one.
+ * opens the new one. A release that names a newer minimum macOS than the Mac runs is never
+ * downloaded, because macOS won't open it and the old app is gone once the bundles swap.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -35,12 +36,16 @@ interface NativeUpdateClientOptions {
   runSync?: SyncRunner;
   /** Starts the install script. Tests replace it. */
   startInstaller?: (script: string, args: string[]) => void;
+  /** The macOS version the Mac runs, such as 13.4.1. Tests replace it. */
+  systemVersion?: () => Promise<string>;
 }
 
 interface FeedRelease {
   version: string;
   name: string;
   url: string;
+  /** The oldest macOS the release opens on, when the feed names one. */
+  minimumSystemVersion?: string;
 }
 
 /**
@@ -81,7 +86,11 @@ export function isNewerVersion(candidate: string, current: string): boolean {
 export function feedRelease(feed: unknown): FeedRelease {
   const value = feed as {
     currentRelease?: unknown;
-    releases?: { version?: unknown; updateTo?: { name?: unknown; url?: unknown } }[];
+    releases?: {
+      version?: unknown;
+      minimumSystemVersion?: unknown;
+      updateTo?: { name?: unknown; url?: unknown };
+    }[];
   };
   const current = value?.currentRelease;
   const release = Array.isArray(value?.releases)
@@ -92,7 +101,24 @@ export function feedRelease(feed: unknown): FeedRelease {
     throw new Error("The update feed has no release to install.");
   }
   const name = release?.updateTo?.name;
-  return { version: current, name: typeof name === "string" ? name : current, url };
+  const minimum = release?.minimumSystemVersion;
+  return {
+    version: current,
+    name: typeof name === "string" ? name : current,
+    url,
+    // Feeds before Fluxmail 0.14 name no minimum, and those releases open on any supported macOS.
+    ...(typeof minimum === "string" && /^\d+(\.\d+){0,2}$/.test(minimum)
+      ? { minimumSystemVersion: minimum }
+      : {}),
+  };
+}
+
+/** The macOS version this Mac runs, as `sw_vers` reports it. */
+async function macosVersion(): Promise<string> {
+  const { stdout } = await run("/usr/bin/sw_vers", ["-productVersion"]);
+  const version = stdout.trim();
+  if (!/^\d+(\.\d+){0,2}$/.test(version)) throw new Error("macOS didn't report its version.");
+  return version;
 }
 
 export class NativeUpdateClient extends EventEmitter implements UpdateClient {
@@ -103,6 +129,7 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
   private readonly fetch: typeof fetch;
   private readonly run: Runner;
   private readonly runSync: SyncRunner;
+  private readonly systemVersion: () => Promise<string>;
 
   constructor(private readonly options: NativeUpdateClientOptions) {
     super();
@@ -110,6 +137,7 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
     this.run = options.run ?? ((command, args) => run(command, args));
     this.runSync =
       options.runSync ?? ((command, args) => void execFileSync(command, args, { stdio: "ignore" }));
+    this.systemVersion = options.systemVersion ?? macosVersion;
   }
 
   setFeedURL(options: { url: string }): void {
@@ -189,6 +217,11 @@ export class NativeUpdateClient extends EventEmitter implements UpdateClient {
     const release = feedRelease(await response.json());
     if (!isNewerVersion(release.version, this.options.version)) {
       this.emit("update-not-available");
+      return;
+    }
+    const minimum = release.minimumSystemVersion;
+    if (minimum && isNewerVersion(minimum, await this.systemVersion())) {
+      this.emit("update-unsupported", release.version, minimum);
       return;
     }
     // Checked before anything downloads, so a build that can't update never fetches one.
