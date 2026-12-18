@@ -2,7 +2,41 @@
 
 Fluxmail Desktop records user-facing changes in this file. The format follows [Common Changelog](https://common-changelog.org/).
 
-## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.13.0...HEAD)
+## [Unreleased](https://github.com/fluxmailai/fluxmail-desktop/compare/v0.14.0...HEAD)
+
+## [0.14.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.14.0) - 2026-12-18
+
+_These artifacts use Fluxmail's self-signed certificate and have not been notarized by Apple, so macOS will require approval before opening the app._
+
+### Changed
+
+- **Breaking:** Require macOS 13.5 or later instead of 13.0. On macOS 13.0 to 13.4, Fluxmail updates to this version and then won't open until you install the free macOS 13 update from Software Update. Your accounts, mail and settings are kept ([#238](https://github.com/fluxmailai/fluxmail-desktop/pull/238))
+- Show the toast for archiving, starring or another change you can undo as soon as you make it, instead of after the mail provider answers. Toasts now slide in and fade out ([#205](https://github.com/fluxmailai/fluxmail-desktop/pull/205))
+- Show each recipient's address on the To line of a message header, not only their name ([#231](https://github.com/fluxmailai/fluxmail-desktop/pull/231))
+- Show a draft's Saving and Saved status next to its trash button, in place of the red Draft title ([#210](https://github.com/fluxmailai/fluxmail-desktop/pull/210))
+- Keep an IMAP account's connection open for a minute after a list or search loads, so the next one starts without signing in again ([#236](https://github.com/fluxmailai/fluxmail-desktop/pull/236))
+
+### Added
+
+- Preview PDF and image attachments in a dialog when you click them, with a Save button in its header. Other files still save as before ([#237](https://github.com/fluxmailai/fluxmail-desktop/pull/237))
+- Pick an account at the top of the sidebar to see only its mail, counts and labels ([#211](https://github.com/fluxmailai/fluxmail-desktop/pull/211))
+- Resize the sidebar and the conversation list by dragging their edges, and double-click an edge to reset it. Hide the sidebar with the button beside Compose or with `[` ([#208](https://github.com/fluxmailai/fluxmail-desktop/pull/208))
+- Animate the reply composer and the new message dialog as they open and close ([#210](https://github.com/fluxmailai/fluxmail-desktop/pull/210))
+- Say in Settings when an update needs a newer version of macOS than this Mac has, instead of downloading it ([#240](https://github.com/fluxmailai/fluxmail-desktop/pull/240))
+
+### Fixed
+
+- Check for new mail in the background when you open All mail, Sent, a label or another mailbox. Before, it showed the list from its last sync until you pressed Refresh ([#213](https://github.com/fluxmailai/fluxmail-desktop/pull/213))
+- Show a reply in the conversation as soon as you send it, during the undo delay. Before, it appeared only once the undo delay ended ([#209](https://github.com/fluxmailai/fluxmail-desktop/pull/209))
+- Archive, mark read or star from a row's hover buttons every time. Before, moving the pointer slightly during the click, or pressing near a button's edge, could open the conversation instead ([#217](https://github.com/fluxmailai/fluxmail-desktop/pull/217), [#233](https://github.com/fluxmailai/fluxmail-desktop/pull/233))
+- Open website links that a message writes without `http://`, such as `example.com` ([#235](https://github.com/fluxmailai/fluxmail-desktop/pull/235))
+- Show the whole message when its images load late. Before, the reading pane could cut off the end. Short link buttons such as "Buy" no longer break across two lines ([#230](https://github.com/fluxmailai/fluxmail-desktop/pull/230))
+- Hide Reply all on mail sent only to one of your send-as aliases, where it would reach no one that Reply doesn't ([#232](https://github.com/fluxmailai/fluxmail-desktop/pull/232))
+- Style newsletters correctly in dark mode when their stylesheets use `:is()`, `:where()` or a comma inside an attribute value ([#218](https://github.com/fluxmailai/fluxmail-desktop/pull/218))
+- Open a composer in dark mode without a white flash, and show From from its first frame ([#210](https://github.com/fluxmailai/fluxmail-desktop/pull/210))
+- Highlight every clickable control under the pointer, including sidebar mailboxes and the settings gear in light mode ([#207](https://github.com/fluxmailai/fluxmail-desktop/pull/207))
+- Fail a scheduled IMAP send right away when the mail server's copy of its draft can't be read, instead of retrying until it runs out of attempts ([#236](https://github.com/fluxmailai/fluxmail-desktop/pull/236))
+- Close an IMAP account's old connections when the Fluxmail CLI changes its sign-in details. Before, they stayed open and could use up the mail server's connection limit ([#236](https://github.com/fluxmailai/fluxmail-desktop/pull/236))
 
 ## [0.13.0](https://github.com/fluxmailai/fluxmail-desktop/releases/tag/v0.13.0) - 2026-12-14
 
