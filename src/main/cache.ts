@@ -11,7 +11,11 @@ import type {
   ThreadSummary,
 } from "../shared/contracts";
 import { readableSnippet } from "../shared/snippet";
-import { threadParticipants, type ParticipantLabel } from "../shared/thread-participants";
+import {
+  threadParticipants,
+  withDraftsSent,
+  type ParticipantLabel,
+} from "../shared/thread-participants";
 
 interface BodyCipher {
   encrypt(value: string): Buffer | undefined;
@@ -667,8 +671,18 @@ export class MailCache {
            LIMIT 1`,
         )
       : undefined;
+    const sendingDrafts = new Map<string, Set<string>>();
+    for (const { accountId, draftId, pendingSend } of input.scheduledDrafts ?? []) {
+      if (!pendingSend) continue;
+      const draftIds = sendingDrafts.get(accountId) ?? new Set<string>();
+      sendingDrafts.set(accountId, draftIds.add(draftId));
+    }
     return rows.map((row) => {
-      const summary = this.toSummary(row);
+      const sending = row.draft ? sendingDrafts.get(row.account_id) : undefined;
+      const summary = {
+        ...this.toSummary(row),
+        ...(sending ? this.summaryWhileSending(row, sending) : {}),
+      };
       const draft = (
         input.view === "drafts"
           ? latestDraft?.get(row.account_id, row.thread_id, scheduledDraftKeys)
@@ -692,6 +706,38 @@ export class MailCache {
           }
         : summary;
     });
+  }
+
+  /**
+   * What a row says while drafts in its conversation are being sent: it names the account as a
+   * sender, and is a draft only when another draft is left. The stored row can't say so, because
+   * the cache doesn't record which drafts are being sent.
+   */
+  private summaryWhileSending(
+    row: CachedThreadRow,
+    sending: ReadonlySet<string>,
+  ): Partial<ThreadSummary> {
+    const stored = this.threadMessages(row.account_id, row.thread_id);
+    if (!stored.some((message) => message.draftId && sending.has(message.draftId))) return {};
+    const messages = withDraftsSent(stored, sending);
+    const participants = threadParticipants(messages, row.account_email);
+    return {
+      senderName: participants.text,
+      senderEmail: participants.email,
+      participants: participants.labels,
+      draft: messages.some((message) => message.flags.draft),
+    };
+  }
+
+  /** A conversation's cached messages, oldest first. */
+  private threadMessages(accountId: string, threadId: string): Message[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT payload_json FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY date ASC",
+        )
+        .all(accountId, threadId) as Array<{ payload_json: string }>
+    ).map((row) => JSON.parse(row.payload_json) as Message);
   }
 
   countThreads(input: {
@@ -1347,13 +1393,7 @@ export class MailCache {
       )
       .get(account.id, threadId) as { mutation_id: string } | undefined;
     if (owner && owner.mutation_id !== mutationId) return;
-    const messages = (
-      this.db
-        .prepare(
-          "SELECT payload_json FROM messages WHERE account_id = ? AND thread_id = ? ORDER BY date ASC",
-        )
-        .all(account.id, threadId) as Array<{ payload_json: string }>
-    ).map((row) => JSON.parse(row.payload_json) as Message);
+    const messages = this.threadMessages(account.id, threadId);
     if (!messages.length) {
       this.hideThread(account.id, threadId);
       this.db

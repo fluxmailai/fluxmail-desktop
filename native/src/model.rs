@@ -96,11 +96,8 @@ pub struct Folder {
     pub role: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Participant {
-    pub label: String,
-}
+/// What `src/shared/thread-participants.ts` calls a message with no one to name.
+const NO_RECIPIENTS: &str = "No recipients";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,12 +105,14 @@ pub struct ThreadSummary {
     pub id: String,
     pub account_id: String,
     pub subject: String,
+    /// The conversation's names, Gmail style, such as "Steven, me" or "To: Steven Park"
+    /// (`src/shared/thread-participants.ts`).
     pub sender_name: String,
-    pub participants: Option<Vec<Participant>>,
     pub snippet: String,
     pub date: String,
     pub unread: bool,
     pub starred: bool,
+    /// Whether the conversation has a draft that isn't being sent.
     pub draft: bool,
     pub has_attachments: bool,
     pub message_count: u32,
@@ -137,6 +136,24 @@ impl ThreadSummary {
             _ => &self.id,
         };
         format!("{}:{id}", self.account_id)
+    }
+
+    /// The red word after the row's names, as in Gmail's "Steven, me, Draft". A message in its
+    /// undo delay is on its way, so it has none unless the conversation has another draft.
+    pub fn draft_label(&self) -> Option<&'static str> {
+        if !self.draft {
+            None
+        } else if self.schedule_id.is_some() && !self.pending_send {
+            Some("Scheduled")
+        } else {
+            Some("Draft")
+        }
+    }
+
+    /// The names the row shows. A draft with no recipients yet has none to show beside its label.
+    pub fn names(&self) -> Option<&str> {
+        let nobody = self.draft && self.sender_name == NO_RECIPIENTS;
+        (!nobody).then_some(self.sender_name.as_str())
     }
 }
 
@@ -272,6 +289,35 @@ mod tests {
         assert_eq!(row("a", Some("s1"), false).key(), "a:s1");
         assert_eq!(row("a", Some("s2"), false).key(), "a:s2");
         assert_eq!(row("a", Some("s1"), true).key(), "a:t1");
+    }
+
+    #[test]
+    fn labels_a_draft_until_it_is_being_sent() {
+        let label = |draft: bool, schedule: Option<&str>, pending_send: bool| {
+            let mut row = row("a", schedule, pending_send);
+            row.draft = draft;
+            row.draft_label()
+        };
+        assert_eq!(label(true, None, false), Some("Draft"));
+        assert_eq!(label(false, None, false), None);
+        // The mail service leaves a draft being sent out of `draft`.
+        assert_eq!(label(false, Some("s1"), true), None);
+        // Another draft in the conversation is still a draft.
+        assert_eq!(label(true, Some("s1"), true), Some("Draft"));
+        assert_eq!(label(true, Some("s1"), false), Some("Scheduled"));
+    }
+
+    #[test]
+    fn names_everyone_but_a_draft_without_recipients() {
+        let mut row = row("a", None, false);
+        row.sender_name = "Steven, me".into();
+        assert_eq!(row.names(), Some("Steven, me"));
+        row.draft = true;
+        assert_eq!(row.names(), Some("Steven, me"));
+        row.sender_name = NO_RECIPIENTS.into();
+        assert_eq!(row.names(), None);
+        row.draft = false;
+        assert_eq!(row.names(), Some(NO_RECIPIENTS));
     }
 
     #[test]

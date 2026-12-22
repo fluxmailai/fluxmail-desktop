@@ -3862,6 +3862,8 @@ describe("FluxmailRuntime draft mutations", () => {
 
     scheduled.status = "sent";
     scheduled.sentThreadId = original.threadId;
+    // The runtime polls for the delivery, so until it notices the row still says it's sending.
+    await expect(inbox()).resolves.toMatchObject([{ draft: false, pendingSend: true }]);
     await vi.advanceTimersByTimeAsync(5_100);
     expect(getThread).toHaveBeenCalledWith(account.id, original.threadId);
     const changesBeforeDelivery = onCacheChanged.mock.calls.length;
@@ -3958,6 +3960,51 @@ describe("FluxmailRuntime draft mutations", () => {
     const [thread] = await runtime.listThreads({ view: "inbox" }).then((page) => page.items);
     expect(thread?.pendingSend).toBeUndefined();
     expect(cache.hasDraft(account.id, draft.draftId!)).toBe(false);
+    cache.close();
+  });
+
+  it("shows a draft again when its delivery can't be confirmed", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime("2026-07-21T12:00:00.000Z");
+    const cache = createCache();
+    const scheduled = {
+      scheduleId: "schedule-1",
+      accountId: account.id,
+      draftId: "draft-1",
+      sendAt: "2026-07-21T12:00:05.000Z",
+      status: "pending" as "pending" | "uncertain",
+      attempts: 0,
+    };
+    const onCacheChanged = vi.fn();
+    const runtime = createRuntimeWithCache({
+      cache,
+      service: {
+        createDraft: vi.fn(async () => draftMessage()),
+        scheduleSend: vi.fn(async () => scheduled),
+        listScheduled: vi.fn(() => [scheduled]),
+        listMessages: vi.fn(async () => ({ items: [draftMessage()] })),
+      },
+      onCacheChanged,
+    });
+    await runtime.schedule({
+      accountId: account.id,
+      to: [{ email: "friend@example.com" }],
+      subject: "Unconfirmed",
+      text: "Body",
+      delaySeconds: 5,
+    });
+    const all = () => runtime.listThreads({ view: "all" }).then((page) => page.items);
+    await expect(all()).resolves.toMatchObject([{ draft: false, pendingSend: true }]);
+
+    scheduled.status = "uncertain";
+    const changes = onCacheChanged.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_100);
+
+    // The list hears about it, so the row doesn't go on reading as sent.
+    expect(onCacheChanged).toHaveBeenCalledTimes(changes + 1);
+    const [row] = await all();
+    expect(row?.draft).toBe(true);
+    expect(row?.pendingSend).toBeUndefined();
     cache.close();
   });
 

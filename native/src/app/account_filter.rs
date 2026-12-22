@@ -187,7 +187,19 @@ impl MailWindow {
         let rows: Vec<String> = self
             .threads
             .iter()
-            .map(|thread| format!("{} ({})", thread.subject, thread.account_id))
+            .map(|thread| {
+                let names: Vec<&str> = thread
+                    .names()
+                    .into_iter()
+                    .chain(thread.draft_label())
+                    .collect();
+                format!(
+                    "{} ({}) from {:?}",
+                    thread.subject,
+                    thread.account_id,
+                    names.join(", ")
+                )
+            })
             .collect();
         format!(
             "account {}, {}, inbox {} drafts {} scheduled {}, labels {:?}, {} rows: {}",

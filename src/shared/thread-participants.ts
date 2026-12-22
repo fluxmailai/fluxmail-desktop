@@ -33,6 +33,21 @@ export interface ThreadParticipants {
   search: string;
 }
 
+/**
+ * A conversation's messages with the drafts now being sent counted as the account's sent mail, so
+ * its row reads as it will once they go. `sending` holds their draft IDs.
+ */
+export function withDraftsSent(
+  messages: Array<ParticipantMessage & { draftId?: string }>,
+  sending: ReadonlySet<string>,
+): ParticipantMessage[] {
+  return messages.map((message) =>
+    message.flags.draft && message.draftId && sending.has(message.draftId)
+      ? { ...message, folder: { role: "sent" }, flags: { ...message.flags, draft: false } }
+      : message,
+  );
+}
+
 interface Person {
   name: string;
   email: string;

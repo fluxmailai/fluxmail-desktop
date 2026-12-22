@@ -31,7 +31,7 @@ import type {
 import type { DesktopAnalytics } from "./analytics";
 import { replyRecipients } from "../shared/reply-recipients";
 import { readableSnippet, withReadableSnippet } from "../shared/snippet";
-import { threadParticipants } from "../shared/thread-participants";
+import { threadParticipants, withDraftsSent } from "../shared/thread-participants";
 import { buildQuotedReplyBody } from "./quoted-reply";
 import {
   BRAND_GUIDE_PDF,
@@ -1019,6 +1019,9 @@ export class FakeFluxmailRuntime {
       messagesByThread.set(message.threadId, messages);
     }
 
+    const sending = new Set(
+      [...this.scheduled.values()].filter((item) => !item.visible).map((item) => item.draftId),
+    );
     return [...messagesByThread.entries()]
       .map(([threadId, threadMessages]): ThreadSummary => {
         const sortedMessages = [...threadMessages].sort(
@@ -1026,7 +1029,8 @@ export class FakeFluxmailRuntime {
         );
         const latest = sortedMessages.at(-1)!;
         const owner = accountFor(latest.accountId);
-        const participants = threadParticipants(sortedMessages, owner.email);
+        const shownMessages = withDraftsSent(sortedMessages, sending);
+        const participants = threadParticipants(shownMessages, owner.email);
         return {
           id: threadId,
           accountId: owner.id,
@@ -1039,7 +1043,7 @@ export class FakeFluxmailRuntime {
           date: latest.date,
           unread: sortedMessages.some((message) => !message.flags.read),
           starred: sortedMessages.some((message) => message.flags.starred),
-          draft: sortedMessages.some((message) => message.flags.draft),
+          draft: shownMessages.some((message) => message.flags.draft),
           hasAttachments: sortedMessages.some((message) => Boolean(message.attachments?.length)),
           messageCount: sortedMessages.length,
           labels: [...new Set<string>(sortedMessages.flatMap((message) => message.labels ?? []))],

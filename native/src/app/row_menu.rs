@@ -67,6 +67,7 @@ impl MailWindow {
         // Drafts open in their own editor, so only sent and received mail can be answered here.
         if let [thread] = targets
             && !thread.draft
+            && !thread.pending_send
             && view != "drafts"
             && view != "scheduled"
         {
