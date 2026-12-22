@@ -1403,7 +1403,7 @@ export class FluxmailRuntime {
     const canceled: CanceledSchedule[] = [];
     // A completing schedule has already sent, so there is nothing to cancel.
     for (const scheduled of this.activeScheduled([accountId], true).filter(
-      (item) => item.draftId === draftId && !this.completingScheduleIds.has(item.scheduleId),
+      (item) => item.draftId === draftId && !item.completing,
     )) {
       const undo = this.undoScheduleIds.has(scheduled.scheduleId);
       this.context.service.cancelScheduled(scheduled.scheduleId);
@@ -1589,31 +1589,43 @@ export class FluxmailRuntime {
     }
   }
 
+  /**
+   * Whether a schedule has sent and its draft still waits for the Sent copy to replace it. The
+   * cache timer notices a send up to a poll later, so its schedule counts from when it sent.
+   */
+  private isCompleting(item: { scheduleId: string; status: string }): boolean {
+    return (
+      this.completingScheduleIds.has(item.scheduleId) ||
+      (item.status === "sent" && this.scheduledCacheTimers.has(item.scheduleId))
+    );
+  }
+
   private activeScheduled(
     accountIds?: string[],
     includeUndo = false,
-  ): Array<ScheduledDraftRef & { scheduleId: string }> {
+  ): Array<ScheduledDraftRef & { scheduleId: string; completing: boolean }> {
     const includedAccounts = accountIds ? new Set(accountIds) : undefined;
     return this.context.service
       .listScheduled()
       .filter((item) => {
-        const completing = this.completingScheduleIds.has(item.scheduleId);
+        const completing = this.isCompleting(item);
         return (
           (item.status === "pending" || item.status === "sending" || completing) &&
           (includeUndo || (!this.undoScheduleIds.has(item.scheduleId) && !completing)) &&
           (!includedAccounts || includedAccounts.has(item.accountId))
         );
       })
-      .map((item) => ({
-        scheduleId: item.scheduleId,
-        accountId: item.accountId,
-        draftId: item.draftId,
-        sendAt: item.sendAt,
-        ...(this.undoScheduleIds.has(item.scheduleId) ||
-        this.completingScheduleIds.has(item.scheduleId)
-          ? { pendingSend: true }
-          : {}),
-      }));
+      .map((item) => {
+        const completing = this.isCompleting(item);
+        return {
+          scheduleId: item.scheduleId,
+          accountId: item.accountId,
+          draftId: item.draftId,
+          sendAt: item.sendAt,
+          completing,
+          ...(completing || this.undoScheduleIds.has(item.scheduleId) ? { pendingSend: true } : {}),
+        };
+      });
   }
 
   private trackScheduledCache(
@@ -1659,7 +1671,14 @@ export class FluxmailRuntime {
       this.trackScheduledCache(target, pollMs, Math.min(pollMs * 2, 30_000));
       return;
     }
-    if (scheduled.sentThreadId) await this.completeScheduledCache(target, scheduled.sentThreadId);
+    if (scheduled.sentThreadId) {
+      await this.completeScheduledCache(target, scheduled.sentThreadId);
+      return;
+    }
+    // Nothing says where the message went, such as when the connection dropped while it was being
+    // delivered, so it may still be a draft. Its row must not go on reading as sent.
+    this.undoScheduleIds.delete(target.scheduleId);
+    this.options.onCacheChanged();
   }
 
   private async completeScheduledCache(

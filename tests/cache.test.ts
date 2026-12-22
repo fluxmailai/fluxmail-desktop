@@ -362,6 +362,51 @@ describe("MailCache", () => {
     cache.close();
   });
 
+  it("names the account on a row whose reply is being sent, and calls only other drafts drafts", () => {
+    const cache = createCache();
+    const draft = (draftId: string, date: string) =>
+      message({
+        id: `${draftId}-message`,
+        threadId: "shared-thread",
+        draftId,
+        from: { email: primary.email },
+        to: [{ name: "Taylor", email: "taylor@example.net" }],
+        date,
+        folder: { id: "DRAFT", name: "Drafts", role: "drafts" },
+        flags: { read: true, starred: false, draft: true },
+      });
+    cache.putMessages(primary, [
+      message({ id: "theirs", threadId: "shared-thread" }),
+      draft("sending", "2026-07-15T10:00:00Z"),
+    ]);
+    const row = (pendingSend: boolean) =>
+      cache.listThreads({
+        view: "inbox",
+        scheduledDrafts: [
+          {
+            scheduleId: "schedule",
+            accountId: primary.id,
+            draftId: "sending",
+            sendAt: "2026-07-15T10:00:10Z",
+            ...(pendingSend ? { pendingSend } : {}),
+          },
+        ],
+        offset: 0,
+        limit: 20,
+      })[0];
+
+    expect(row(true)).toMatchObject({ senderName: "Taylor, me", draft: false, pendingSend: true });
+    // One scheduled for later is still a draft.
+    expect(row(false)).toMatchObject({ senderName: "Taylor", draft: true });
+
+    // Whichever of the two is newer, the other draft keeps the row a draft.
+    for (const date of ["2026-07-15T09:30:00Z", "2026-07-15T11:00:00Z"]) {
+      cache.putMessages(primary, [draft("kept", date)]);
+      expect(row(true)).toMatchObject({ senderName: "Taylor, me", draft: true });
+    }
+    cache.close();
+  });
+
   it("keeps scheduled drafts in the same conversation distinct", () => {
     const cache = createCache();
     cache.putMessages(primary, [

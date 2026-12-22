@@ -2076,18 +2076,7 @@ impl MailWindow {
         let selected = self.selected.as_deref() == Some(key.as_str());
         let context_open = self.menu_row() == Some(key.as_str());
         let hovered = self.hovered_row.as_deref() == Some(key.as_str());
-        let senders: String = thread
-            .participants
-            .as_ref()
-            .filter(|participants| !participants.is_empty())
-            .map(|participants| {
-                participants
-                    .iter()
-                    .map(|participant| participant.label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            })
-            .unwrap_or_else(|| thread.sender_name.clone());
+        let label = thread.draft_label();
         let weight = if thread.unread {
             FontWeight::SEMIBOLD
         } else {
@@ -2178,13 +2167,20 @@ impl MailWindow {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
+                                    .flex()
+                                    .gap(px(4.))
                                     .font_weight(weight)
                                     .text_color(theme.ink)
-                                    .when(thread.draft, |name| {
-                                        name.child(div().text_color(theme.danger).child("Draft"))
-                                    })
-                                    .when(!thread.draft, |name| name.child(senders)),
+                                    // Long names are cut short, so the label always shows.
+                                    .children(thread.names().map(|names| {
+                                        div().min_w_0().truncate().child(match label {
+                                            Some(_) => format!("{names},"),
+                                            None => names.to_string(),
+                                        })
+                                    }))
+                                    .children(label.map(|label| {
+                                        div().flex_none().text_color(theme.danger).child(label)
+                                    })),
                             )
                             .child(
                                 div()

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   joinLabels,
   threadParticipants,
+  withDraftsSent,
   type ParticipantMessage,
 } from "../src/shared/thread-participants";
 
@@ -77,6 +78,19 @@ describe("threadParticipants", () => {
   it("leaves drafts out when other messages are sent", () => {
     const result = threadParticipants([msg(steven), msg(self, { to: [steven], draft: true })], me);
     expect(result.text).toBe("Steven Park");
+  });
+
+  it("names the account once its reply is being sent, from an alias too", () => {
+    const reply = (draftId: string) => ({
+      ...msg({ email: "alias@example.com" }, { to: [steven], draft: true }),
+      draftId,
+    });
+    const messages = withDraftsSent(
+      [msg(steven), reply("sending"), reply("kept")],
+      new Set(["sending"]),
+    );
+    expect(threadParticipants(messages, me).text).toBe("Steven, me");
+    expect(messages.map((message) => message.flags.draft)).toEqual([false, false, true]);
   });
 
   it("takes the first name from a Last, First display name", () => {

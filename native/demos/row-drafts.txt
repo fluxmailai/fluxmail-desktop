@@ -1,0 +1,48 @@
+# How a conversation's row names it while a reply goes from sending, to a draft, to sent. The row
+# reads "Alex, me" while the reply waits out its undo delay, "Alex Kim, Draft" once Undo makes it a
+# draft, and "Alex, me" again once it is sent. A new message, the saved draft in Drafts and a
+# message scheduled for later follow.
+wait 3000
+open 3
+wait 2000
+reply
+wait 1500
+compose-body Thanks, sounds good.
+wait 400
+send
+wait 3000
+dump-list
+undo-send
+wait 3000
+dump-list
+send
+wait 3000
+dump-list
+wait 9500
+dump-list
+compose
+wait 1000
+compose-field to grace@example.com
+compose-field subject Notes
+compose-body Here are the notes.
+wait 400
+send
+wait 1500
+mailbox sent
+wait 2500
+dump-list
+mailbox drafts
+wait 2500
+dump-list
+compose
+wait 1000
+compose-field to lin@example.com
+compose-field subject Next week
+compose-body See you then.
+wait 400
+schedule-send
+wait 1500
+mailbox scheduled
+wait 2500
+dump-list
+quit
