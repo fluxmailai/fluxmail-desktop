@@ -22,7 +22,7 @@ base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "b0c463b31c2548c3387f92b499a9b180a73968be" }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "b0c463b31c2548c3387f92b499a9b180a73968be", features = ["font-kit"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "5973233faa1d998b62fbe534d8a97866c0e1b5ba", features = ["font-kit"] }
 libc = "0.2"
 log = "0.4"
 env_logger = "0.11"
